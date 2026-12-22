@@ -181,6 +181,13 @@ HTTPS로 제공한다. `C:\Users\PC\docker_http\conf\httpd.conf`로 디렉터리
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소 등 민감 정보는 이 문서에 절대 기록하지 않는다.
 
+### [2026-12-23 #88] 전체 홈서버 스택·Android 앱 소스 공개 GitHub 저장소(`https://github.com/bulldak02/yhlee.cloud`) 보안 감사 및 초기 푸시
+- **생성·변경 파일**: `.gitignore`, `README.md`, `{auth-sso,delivery-earnings,webmail}/.env.example`, `webmail/rspamd/local.d/worker-controller.inc.example`
+- **내용**:
+  - 루트 `.gitignore`로 모든 `.env`, Android 서명 키(`release.keystore`, `.keystore_pass`), 실제 비밀번호 해시 파일(`webmail/initial_users.txt`, `webmail/rspamd/local.d/worker-controller.inc`), 운영 SQLite DB·로그(`*/data/`, `*.db*`, `*.log`), 대용량 바이너리(`*.apk`, `arcade-web/{roms,media,tools/fbneo_arcade.dat}`, `docker_http/htdocs/files/*.pdf`), 개인/별도 폴더(`discord-bot/`, `mac-migration/`, `/*.txt`)를 완전 차단하고 `.env.example` 3종·`worker-controller.inc.example`·아키텍처 루트 `README.md`를 추가.
+  - 저장소 로컬 Git 작성자 이메일을 프라이버시 주소(`bulldak02@users.noreply.github.com`)로 설정하고, 기존 등록 SSH 키(`~/.ssh/id_ed25519`)로 `git@github.com:bulldak02/yhlee.cloud.git` (`main`)에 푸시.
+- **검증**: 209개 스테이징 파일 대상 금지 파일명·정규식 해시/토큰 검사 및 로컬 실제 비밀값 14종 메모리 교차 대조(유출 0건) 통과, `git push -u origin main` (`7af9b92`, `827.96 KiB`) 및 GitHub 원격 반영 확인.
+
 ### [2026-12-22 #87] 배달 동선 동영상·지도 8건 끊김 근본 해결 + `yhlee.cloud` 엔딩 아웃트로 추가 (웹·서버 · 로컬 `v2.1.9` · 웹 연동 `v1.7.9`)
 - **변경 파일**: `delivery-earnings/{src/{main.rs,db.rs},static/{app.js,index.html},README.md}`, `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus,RideTrackerService,RouteVideoExporter,RideTimelineView}.kt},out/{delivery-ledger-local.apk,version.json},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus,RiderRideService,RiderRouteVideoExporter,RiderRouteMapView}.kt},out/{delivery-rider-notifier.apk,version.json},README.md}`
 - **원인 및 수정**:
