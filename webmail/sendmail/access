@@ -1,0 +1,17 @@
+# SMTP relay policy for the internal mailnet.
+# Only the webmail container may relay to external domains.
+# Do not add broad private ranges (172.18, 192.168, 10): every container on
+# mailnet would become an open relay.
+Connect:localhost		RELAY
+Connect:127.0.0.1		RELAY
+Connect:webmail.mailnet		RELAY
+Connect:delivery-earnings.mailnet		RELAY
+
+# Skip GreetPause delay for trusted internal senders
+GreetPause:localhost		0
+GreetPause:127.0.0.1		0
+GreetPause:webmail.mailnet	0
+GreetPause:delivery-earnings.mailnet	0
+GreetPause:arcade-web.mailnet	0
+GreetPause:auth-sso.mailnet	0
+GreetPause:omok-web.mailnet	0

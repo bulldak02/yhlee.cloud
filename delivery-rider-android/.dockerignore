@@ -1,0 +1,8 @@
+.keystore_pass
+keystore.properties
+out/
+.git/
+.DS_Store
+build/
+app/build/
+.gradle/

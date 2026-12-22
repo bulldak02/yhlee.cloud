@@ -1,0 +1,8 @@
+.keystore_pass
+keystore.properties
+release.keystore
+out/*.apk
+.DS_Store
+build/
+app/build/
+.gradle/

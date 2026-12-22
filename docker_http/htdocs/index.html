@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="이영희 (yhlee.cloud) — Docker 12개 컨테이너 홈서버 운영 및 AI 협업 기반 웹·메일·보안 서비스 구축 기록">
+  <meta name="author" content="이영희">
+  <meta name="robots" content="index, follow">
+  <meta name="naver-site-verification" content="465af0c02bbd7493efe321788a6bbe9a8c98e4f6">
+  <title>이영희 — yhlee.cloud · Docker &amp; AI Ops</title>
+  <link rel="canonical" href="https://yhlee.cloud/">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="ko_KR">
+  <meta property="og:site_name" content="yhlee.cloud">
+  <meta property="og:title" content="이영희 — yhlee.cloud · Docker &amp; AI Ops">
+  <meta property="og:description" content="이영희 (yhlee.cloud) — Docker 12개 컨테이너 홈서버 운영 및 AI 협업 기반 웹·메일·보안 서비스 구축 기록">
+  <meta property="og:url" content="https://yhlee.cloud/">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="이영희 — yhlee.cloud · Docker &amp; AI Ops">
+  <meta name="twitter:description" content="이영희 (yhlee.cloud) — Docker 12개 컨테이너 홈서버 운영 및 AI 협업 기반 웹·메일·보안 서비스 구축 기록">
+  <link rel="stylesheet" href="style.css?v=20261209c">
+</head>
+<body>
+  <!-- Sticky Compact Top Link Bar (Naver-style single-row pill) -->
+  <div class="quick-bar-wrap">
+    <nav class="quick-bar" aria-label="운영 서버 빠른 바로가기">
+      <div class="quick-bar-scroll">
+        <a class="qb-item qb-primary" href="https://mail.yhlee.cloud">
+          <span class="qb-ico qb-ico-mail" aria-hidden="true">
+            <svg class="qb-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2.5" y="4.5" width="15" height="11" rx="2"/>
+              <path d="M3.5 6l6.5 4.8L16.5 6"/>
+            </svg>
+          </span>
+          <span class="qb-label">메일</span>
+        </a>
+
+        <a class="qb-item qb-primary" href="https://delivery.yhlee.cloud">
+          <span class="qb-ico qb-ico-delivery" aria-hidden="true">
+            <svg class="qb-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3.5 14.5h13"/>
+              <path d="M5 11.5l3.5-3.5 3 2.5 4-4.5"/>
+              <path d="M13 6h2.5v2.5"/>
+            </svg>
+          </span>
+          <span class="qb-label">배달</span>
+        </a>
+
+        <a class="qb-item qb-primary" href="https://blog.naver.com/PostList.naver?blogId=bulldak02&amp;from=postList&amp;categoryNo=50" target="_blank" rel="noopener noreferrer">
+          <span class="qb-ico qb-ico-blog" aria-hidden="true">
+            <svg class="qb-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4.5 3.5h8l3 3v10a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1v-12a1 1 0 0 1 1-1z"/>
+              <path d="M7 9.5h6M7 13h4"/>
+            </svg>
+          </span>
+          <span class="qb-label">블로그</span>
+        </a>
+
+        <span class="qb-sep" aria-hidden="true"></span>
+
+        <a class="qb-item qb-text qb-active" href="https://yhlee.cloud" aria-current="page">홈</a>
+        <a class="qb-item qb-text" href="https://auth.yhlee.cloud">로그인</a>
+        <a class="qb-item qb-text" href="https://omok.yhlee.cloud">오목</a>
+        <a class="qb-item qb-text" href="https://omok.yhlee.cloud/janggi">장기</a>
+        <a class="qb-item qb-text" href="https://omok.yhlee.cloud/chess">체스</a>
+        <a class="qb-item qb-text" href="https://tetris.yhlee.cloud">테트리스</a>
+        <a class="qb-item qb-text" href="https://arcade.yhlee.cloud">오락실</a>
+        <a class="qb-item qb-text" href="https://github.com/bulldak02" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </div>
+    </nav>
+  </div>
+
+  <div class="page">
+    <div class="layout">
+      <!-- Left Sticky Rail -->
+      <aside class="rail" aria-label="프로필 및 목차">
+        <div class="rail-inner">
+          <header class="identity">
+            <div class="monogram" aria-hidden="true">YH</div>
+            <div class="name-group">
+              <h1><a href="/" class="name-link">이영희</a></h1>
+              <span class="name-en">yhlee.cloud</span>
+            </div>
+            <p class="role">Docker 서버 운영 · AI 활용 서비스 구축</p>
+            <p class="bio">
+              전산·데이터센터 운영 경험을 바탕으로, 현재는 개인 Docker 서버 위에서 AI 도구를 적극 활용해
+              메일·SSO·웹 애플리케이션과 안드로이드 앱까지 직접 설계하고 운영하고 있습니다.
+            </p>
+          </header>
+
+          <hr class="rule">
+
+          <nav class="toc" aria-label="섹션 바로가기">
+            <a href="#server"><span class="toc-num">01</span><span>운영 중인 Docker 서버</span></a>
+            <a href="#ai-ops"><span class="toc-num">02</span><span>AI 활용 구축·운영 방식</span></a>
+            <a href="#reports"><span class="toc-num">03</span><span>보안 · 클라우드 보고서</span></a>
+            <a href="#background"><span class="toc-num">04</span><span>배경 · 자격 · 학력</span></a>
+          </nav>
+
+          <hr class="rule">
+
+          <div class="channels">
+            <p class="eyebrow">CONTACT &amp; LINKS</p>
+            <ul class="channel-list">
+              <li><a href="mailto:yhlee-02@naver.com">yhlee-02@naver.com</a></li>
+              <li><a href="https://github.com/bulldak02" target="_blank" rel="noopener noreferrer">github.com/bulldak02</a></li>
+              <li><a href="https://blog.naver.com/PostList.naver?blogId=bulldak02&amp;from=postList&amp;categoryNo=50" target="_blank" rel="noopener noreferrer">Naver Blog · IT 기록</a></li>
+            </ul>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Right Main Column -->
+      <main class="content">
+        <!-- 01. Docker Server & Live Services (Centerpiece) -->
+        <section id="server" class="section section-first" aria-labelledby="server-heading">
+          <p class="lead">
+            직접 구축한 Docker 서버 위에서, AI와 협업하며 필요한 서비스를 만들고 보안까지 챙기며 운영합니다.
+          </p>
+          <p class="prose">
+            이 웹사이트(<code>yhlee.cloud</code>) 자체가 개인 ARM64 서버 한 대 위에서 <code>docker-compose</code>로
+            운영 중인 실제 환경입니다. Cloudflare DNS와 Caddy 자동 HTTPS를 앞단에 두고,
+            내부 <code>mailnet</code> 네트워크로 12개 컨테이너를 분리해 메일 서버·중앙 로그인(SSO)·실사용 웹앱을 24시간 돌리고 있습니다.
+          </p>
+
+          <!-- Server Stack Snapshot -->
+          <div class="stack-bar" role="list" aria-label="서버 구성 요약">
+            <div class="stack-cell" role="listitem">
+              <span class="stack-k">RUNTIME</span>
+              <strong>Docker Compose · 12 Containers</strong>
+              <span class="stack-v">ARM64 네이티브 · 내부 네트워크 격리</span>
+            </div>
+            <div class="stack-cell" role="listitem">
+              <span class="stack-k">EDGE &amp; DNS</span>
+              <strong>Cloudflare DNS · Caddy 2</strong>
+              <span class="stack-v">7개 서브도메인 자동 TLS · 엄격한 CSP</span>
+            </div>
+            <div class="stack-cell" role="listitem">
+              <span class="stack-k">MAIL &amp; AUTH</span>
+              <strong>Sendmail · Dovecot · Rspamd</strong>
+              <span class="stack-v">DKIM/SPF/DMARC · 자체 OAuth2 SSO</span>
+            </div>
+          </div>
+
+          <div class="sec-head sec-head-sub">
+            <span class="sec-num">01</span>
+            <h2 id="server-heading">운영 중인 서비스 <span class="sec-sub">6개 서브도메인 · 상시 가동</span></h2>
+          </div>
+
+          <div class="index-box">
+            <a class="svc-row" href="https://mail.yhlee.cloud" target="_blank" rel="noopener noreferrer">
+              <div class="svc-left">
+                <span class="svc-domain">mail.yhlee.cloud</span>
+                <span class="svc-tag">Mail Stack</span>
+              </div>
+              <div class="svc-body">
+                <strong>자체 메일 서버 &amp; 웹메일</strong>
+                <p>Sendmail · Dovecot · Rspamd 스팸 필터 · 관리자 승인제 웹메일, 안드로이드 실시간 SSE 새 메일 푸시 API 포함</p>
+              </div>
+              <span class="svc-arrow" aria-hidden="true">→</span>
+            </a>
+
+            <a class="svc-row" href="https://auth.yhlee.cloud" target="_blank" rel="noopener noreferrer">
+              <div class="svc-left">
+                <span class="svc-domain">auth.yhlee.cloud</span>
+                <span class="svc-tag">SSO IdP</span>
+              </div>
+              <div class="svc-body">
+                <strong>중앙 통합 로그인 (OAuth2 SSO)</strong>
+                <p>메일 계정(<code>dovecot-users</code> 읽기 전용 마운트)을 중심으로 연동 서비스에 한 번에 로그인하는 Rust 기반 인증 서버</p>
+              </div>
+              <span class="svc-arrow" aria-hidden="true">→</span>
+            </a>
+
+            <a class="svc-row" href="https://delivery.yhlee.cloud" target="_blank" rel="noopener noreferrer">
+              <div class="svc-left">
+                <span class="svc-domain">delivery.yhlee.cloud</span>
+                <span class="svc-tag">Rust + APK</span>
+              </div>
+              <div class="svc-body">
+                <strong>배달 수익 · 주유비 통합 대시보드</strong>
+                <p>Rust(Axum) + SQLite 백엔드, 명세서 PDF/영수증 OCR, 직접 빌드한 Android APK(자동 수집·웹메일 알림) 연동</p>
+              </div>
+              <span class="svc-arrow" aria-hidden="true">→</span>
+            </a>
+
+            <a class="svc-row" href="https://omok.yhlee.cloud" target="_blank" rel="noopener noreferrer">
+              <div class="svc-left">
+                <span class="svc-domain">omok.yhlee.cloud</span>
+                <span class="svc-tag">WebSocket</span>
+              </div>
+              <div class="svc-body">
+                <strong>실시간 한글 오목 · 장기 · 체스</strong>
+                <p>중앙 SSO 로그인 연동 · 초/중/고급 Rust AI(오목 렌주 금수 · 장기 4대 포진 · FIDE 체스), 1:1 멀티 대전·실시간 접속자·채팅</p>
+              </div>
+              <span class="svc-arrow" aria-hidden="true">→</span>
+            </a>
+
+            <a class="svc-row" href="https://omok.yhlee.cloud/janggi" target="_blank" rel="noopener noreferrer">
+              <div class="svc-left">
+                <span class="svc-domain">omok.yhlee.cloud/janggi</span>
+                <span class="svc-tag">Board AI</span>
+              </div>
+              <div class="svc-body">
+                <strong>실시간 한글 장기 (4대 포진)</strong>
+                <p>궁성 대각선·포 다리·멱·빅장·한수 쉼·덤 1.5 정통 규칙, 초/중/고급 Rust AI 및 WebSocket 1:1 대전·채팅</p>
+              </div>
+              <span class="svc-arrow" aria-hidden="true">→</span>
+            </a>
+
+            <a class="svc-row" href="https://omok.yhlee.cloud/chess" target="_blank" rel="noopener noreferrer">
+              <div class="svc-left">
+                <span class="svc-domain">omok.yhlee.cloud/chess</span>
+                <span class="svc-tag">Board AI</span>
+              </div>
+              <div class="svc-body">
+                <strong>실시간 정통 체스 (FIDE)</strong>
+                <p>캐슬링·앙파상·프로모션·체크메이트 정통 규칙, 초/중/고급 Rust AI 및 WebSocket 1:1 대전·채팅</p>
+              </div>
+              <span class="svc-arrow" aria-hidden="true">→</span>
+            </a>
+
+            <a class="svc-row" href="https://tetris.yhlee.cloud" target="_blank" rel="noopener noreferrer">
+              <div class="svc-left">
+                <span class="svc-domain">tetris.yhlee.cloud</span>
+                <span class="svc-tag">Anti-Cheat</span>
+              </div>
+              <div class="svc-body">
+                <strong>웹 테트리스 아케이드</strong>
+                <p>서버 리플레이 검증으로 점수 조작을 차단하고 256-bit 세션 바인딩을 적용한 Rust 기반 웹 게임</p>
+              </div>
+              <span class="svc-arrow" aria-hidden="true">→</span>
+            </a>
+
+            <a class="svc-row" href="https://arcade.yhlee.cloud" target="_blank" rel="noopener noreferrer">
+              <div class="svc-left">
+                <span class="svc-domain">arcade.yhlee.cloud</span>
+                <span class="svc-tag svc-tag-muted">Private</span>
+              </div>
+              <div class="svc-body">
+                <strong>프라이빗 오락실 런처</strong>
+                <p>승인 계정 전용 개인 아케이드 · 자체 호스팅 WASM 코어, 경로별 CSP 분리, 읽기 전용 볼륨 마운트</p>
+              </div>
+              <span class="svc-arrow" aria-hidden="true">→</span>
+            </a>
+          </div>
+        </section>
+
+        <!-- 02. How I Work with AI + Docker -->
+        <section id="ai-ops" class="section" aria-labelledby="ai-heading">
+          <div class="sec-head">
+            <span class="sec-num">02</span>
+            <h2 id="ai-heading">AI를 활용한 구축 · 운영 방식</h2>
+          </div>
+          <p class="sec-intro">
+            모든 코드를 혼자 처음부터 작성하기보다, AI 도구를 실무 파트너로 활용해 기획·구현 속도를 높이고
+            실제 서버 배포·보안 점검·장애 대응은 직접 눈으로 검증하며 운영합니다.
+          </p>
+
+          <div class="ops-grid">
+            <article class="ops-card">
+              <span class="ops-label">01 · Container Hardening</span>
+              <h3>컨테이너 격리와 최소 권한 운영</h3>
+              <p>
+                서비스마다 <code>read_only</code>, <code>cap_drop: ALL</code>, 비루트 계정 실행, 메모리·PID 제한을 적용하고,
+                외부 포트는 Caddy(443)와 메일(25)만 열어 내부 네트워크를 보호합니다.
+              </p>
+            </article>
+
+            <article class="ops-card">
+              <span class="ops-label">02 · AI-Assisted Development</span>
+              <h3>아이디어에서 실서비스 배포까지</h3>
+              <p>
+                필요한 기능이 생기면 AI와 구조를 먼저 설계한 뒤 Rust·Python·Kotlin(Android)으로 빠르게 구현하고,
+                Figma MCP로 UI를 다듬어 Docker 컨테이너로 바로 배포합니다.
+              </p>
+            </article>
+
+            <article class="ops-card">
+              <span class="ops-label">03 · Security Verification</span>
+              <h3>배포 전 취약점 점검과 패치</h3>
+              <p>
+                단순 동작 확인에서 끝내지 않고 CSP·CSRF·XSS·Open Redirect·Rate-Limit·권한 우회 항목을
+                실제 HTTP 요청으로 점검해 취약점을 보완한 뒤 운영에 반영합니다.
+              </p>
+            </article>
+
+            <article class="ops-card">
+              <span class="ops-label">04 · Documentation &amp; Continuity</span>
+              <h3>운영 기록과 재현 가능한 구성</h3>
+              <p>
+                모든 컨테이너 구성은 <code>docker-compose.yml</code>과 서비스별 <code>README</code>에 작업 이력을 남겨,
+                서버 이전이나 재구축 시에도 민감정보 노출 없이 동일 환경을 복원할 수 있게 관리합니다.
+              </p>
+            </article>
+          </div>
+        </section>
+
+        <!-- 03. Security & Cloud Reports (PDF) -->
+        <section id="reports" class="section" aria-labelledby="reports-heading">
+          <div class="sec-head">
+            <span class="sec-num">03</span>
+            <h2 id="reports-heading">보안 · 클라우드 프로젝트 보고서 <span class="sec-sub">PDF 다운로드</span></h2>
+          </div>
+          <p class="sec-intro">
+            Microsoft Cybersecurity School 과정에서 수행한 5개 실습 프로젝트 보고서입니다.
+            원본 PDF를 이 서버에서 직접 내려받을 수 있습니다.
+          </p>
+
+          <div class="index-box">
+            <article class="doc-row">
+              <span class="doc-num" aria-hidden="true">01</span>
+              <div class="doc-body">
+                <div class="doc-meta">
+                  <span>모의해킹</span>
+                  <span>2026.07 — 2026.08 · 5명</span>
+                </div>
+                <h3>시스템 모의해킹 프로젝트 보고서</h3>
+                <p>
+                  Metasploitable3(Windows Server 2008 R2 / Ubuntu 14.04) 환경에서 Kali Linux 취약점 진단,
+                  공격 시나리오 검증 및 계층별 대응 방안을 정리했습니다.
+                </p>
+                <p class="doc-stack">Metasploitable3 · Kali Linux · 취약점 진단 · 대응 방안</p>
+              </div>
+              <div class="doc-act">
+                <a class="doc-btn" href="files/01-system-pentest-report.pdf" download="시스템모의해킹_이영희.pdf">PDF 받기 ↓</a>
+                <span class="doc-size">64쪽 · 10.3 MB</span>
+              </div>
+            </article>
+
+            <article class="doc-row">
+              <span class="doc-num" aria-hidden="true">02</span>
+              <div class="doc-body">
+                <div class="doc-meta">
+                  <span>클라우드 인프라</span>
+                  <span>2026.09 · 4명</span>
+                </div>
+                <h3>Azure 클라우드 인프라 및 M365 Defender 보안 구축</h3>
+                <p>
+                  Korea Central(주) · Japan East(대기) 다중 리전에 Terraform으로 3-Tier 인프라를 구축하고,
+                  Azure Bastion 통제와 M365 Defender 연동·리전 전환을 검증했습니다.
+                </p>
+                <p class="doc-stack">Microsoft Azure · Terraform IaC · M365 Defender · Azure Bastion</p>
+              </div>
+              <div class="doc-act">
+                <a class="doc-btn" href="files/02-azure-infra-m365-defender.pdf" download="2팀_Azure_클라우드_인프라_및_M365_Defender_보안_구축.pdf">PDF 받기 ↓</a>
+                <span class="doc-size">93쪽 · 7.2 MB</span>
+              </div>
+            </article>
+
+            <article class="doc-row">
+              <span class="doc-num" aria-hidden="true">03</span>
+              <div class="doc-body">
+                <div class="doc-meta">
+                  <span>하이브리드 보안</span>
+                  <span>2026.08 — 2026.09 · 4명</span>
+                </div>
+                <h3>하이브리드 클라우드 보안 구축</h3>
+                <p>
+                  온프레미스(VLAN · 방화벽 · MySQL 이중화 · ELK)와 Azure 웹 계층을
+                  Site-to-Site IPsec VPN으로 연결하고 Traffic Manager 리전 전환을 구현했습니다.
+                </p>
+                <p class="doc-stack">Hybrid Cloud · IPsec S2S VPN · Traffic Manager · MySQL · ELK</p>
+              </div>
+              <div class="doc-act">
+                <a class="doc-btn" href="files/03-hybrid-cloud-security.pdf" download="2팀_하이브리드_클라우드_보안구축.pdf">PDF 받기 ↓</a>
+                <span class="doc-size">87쪽 · 5.0 MB</span>
+              </div>
+            </article>
+
+            <article class="doc-row">
+              <span class="doc-num" aria-hidden="true">04</span>
+              <div class="doc-body">
+                <div class="doc-meta">
+                  <span>데이터 · 앱 보안</span>
+                  <span>2026.09 · 4명</span>
+                </div>
+                <h3>Azure 클라우드 데이터 및 App 보안</h3>
+                <p>
+                  Application Gateway WAF, Private Endpoint(SQL·Storage·Key Vault),
+                  Managed Identity 최소 권한과 호스트 ASR 규칙으로 18개 보호 통제를 검증했습니다.
+                </p>
+                <p class="doc-stack">App Gateway WAF · Private Endpoint · Key Vault · Managed Identity · ASR</p>
+              </div>
+              <div class="doc-act">
+                <a class="doc-btn" href="files/04-azure-data-app-security.pdf" download="2팀_Azure_클라우드_데이터_및_App보안.pdf">PDF 받기 ↓</a>
+                <span class="doc-size">82쪽 · 5.5 MB</span>
+              </div>
+            </article>
+
+            <article class="doc-row">
+              <span class="doc-num" aria-hidden="true">05</span>
+              <div class="doc-body">
+                <div class="doc-meta">
+                  <span>탐지 · 대응</span>
+                  <span>2026.09 — 2026.10 · 4명</span>
+                </div>
+                <h3>Azure 클라우드 행위기반 보안탐지 및 대응</h3>
+                <p>
+                  호스트·SQL·WAF·Key Vault·Storage 로그를 Log Analytics와 Microsoft Sentinel로 수집하고,
+                  KQL 분석 규칙 6종 배포 및 인시던트 대응 체계를 구축했습니다.
+                </p>
+                <p class="doc-stack">Microsoft Sentinel · Log Analytics · KQL · 행위기반 탐지</p>
+              </div>
+              <div class="doc-act">
+                <a class="doc-btn" href="files/05-azure-behavior-detection-response.pdf" download="2팀_Azure_클라우드_행위기반_보안탐지_및_대응.pdf">PDF 받기 ↓</a>
+                <span class="doc-size">70쪽 · 4.7 MB</span>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- 04. Concise, Honest Background -->
+        <section id="background" class="section" aria-labelledby="bg-heading">
+          <div class="sec-head">
+            <span class="sec-num">04</span>
+            <h2 id="bg-heading">배경 · 자격 · 학력</h2>
+          </div>
+
+          <dl class="kv-table">
+            <div class="kv-row">
+              <dt>주요 운영 경험</dt>
+              <dd>
+                <strong>한국수력원자력 본사 데이터센터</strong> 서버 모니터링·WAS/OS 재기동·SGTray·스토리지/VDI 운영 (2022.07 — 2024.06),
+                <strong>명화공업 · 한국석유공사 · 현대중공업</strong> 등 전산 인프라·상용 SW(NAC·PMS·ERP 클라이언트)·OA 유지운영
+              </dd>
+            </div>
+            <div class="kv-row">
+              <dt>다루는 기술</dt>
+              <dd>
+                Docker · Docker Compose, Linux (Ubuntu · Rocky · CentOS), Windows Server, Caddy · Cloudflare DNS,
+                Microsoft Azure · NAVER Cloud(NCP) · AWS · OpenStack, Terraform, Git, AI 코딩·운영 도구 활용
+              </dd>
+            </div>
+            <div class="kv-row">
+              <dt>자격증</dt>
+              <dd>
+                <strong>NAVER Cloud Platform Certified Professional</strong> (2024.09),
+                NAVER Cloud Platform Certified Associate, 정보처리산업기사, 인공지능 개발 전문가 2급, JLPT N3
+              </dd>
+            </div>
+            <div class="kv-row">
+              <dt>교육 수료</dt>
+              <dd>
+                [Microsoft] Cybersecurity School 정보보안 / Azure 클라우드 930시간 (2026.03 — 2026.10),
+                Cisco Networking Academy CCNA 3과정, OpenStack 구축, AWS 보안 설계, Docker·K8s CI/CD,
+                아이티윌 부산교육센터 정보보안 시스템 구축·운영 910시간
+              </dd>
+            </div>
+            <div class="kv-row">
+              <dt>학력</dt>
+              <dd>
+                한국방송통신대학교 컴퓨터과학과 졸업 (2024.02) · 부산과학기술대학교 전산행정공무원과 졸업
+              </dd>
+            </div>
+          </dl>
+        </section>
+
+        <footer class="site-footer">
+          <div class="footer-contact">
+            <span>연락처</span>
+            <a class="footer-mail" href="mailto:yhlee-02@naver.com">yhlee-02@naver.com</a>
+          </div>
+          <div class="footer-copy">
+            <span>Copyright © 2026 이영희 (yhlee.cloud). All rights reserved.</span>
+          </div>
+        </footer>
+      </main>
+    </div>
+  </div>
+</body>
+</html>

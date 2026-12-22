@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mac &amp; Docker 서버 모니터 · yhlee.cloud</title>
+  <link rel="stylesheet" href="styles.css?v=20261213a">
+</head>
+<body>
+  <div class="quick-bar-wrap">
+    <nav class="quick-bar" aria-label="yhlee.cloud 서비스 바로가기">
+      <div class="quick-bar-scroll">
+        <a class="qb-item qb-primary" href="https://mail.yhlee.cloud">
+          <span class="qb-ico qb-ico-mail" aria-hidden="true">M</span>
+          <span class="qb-label">메일</span>
+        </a>
+        <a class="qb-item qb-primary" href="https://delivery.yhlee.cloud">
+          <span class="qb-ico qb-ico-delivery" aria-hidden="true">D</span>
+          <span class="qb-label">배달</span>
+        </a>
+        <span class="qb-sep" aria-hidden="true"></span>
+        <a class="qb-item qb-text" href="https://yhlee.cloud">홈</a>
+        <a class="qb-item qb-text" href="https://auth.yhlee.cloud">통합로그인</a>
+        <a class="qb-item qb-text qb-active" href="./" aria-current="page">서버모니터</a>
+        <a class="qb-item qb-text" href="https://omok.yhlee.cloud">오목</a>
+        <a class="qb-item qb-text" href="https://arcade.yhlee.cloud">오락실</a>
+      </div>
+    </nav>
+  </div>
+
+  <main class="shell">
+    <!-- 상단 헤더 -->
+    <header class="topbar card">
+      <div class="topbar-left">
+        <div class="brand-badge" aria-hidden="true">M1</div>
+        <div>
+          <h1 id="host-title">Mac &amp; Docker 서버 모니터</h1>
+          <p id="host-meta" class="muted">시스템 정보를 불러오는 중...</p>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <span id="live-pill" class="pill pill-live">
+          <span class="live-dot" aria-hidden="true"></span>
+          <span id="live-status-text">LIVE · 2초 갱신</span>
+        </span>
+        <span id="viewer-pill" class="pill pill-muted">관리자</span>
+        <button id="btn-pause" type="button" class="btn btn-ghost btn-sm">일시정지</button>
+        <button id="btn-refresh" type="button" class="btn btn-primary btn-sm">즉시 갱신</button>
+      </div>
+    </header>
+
+    <!-- 핵심 4종 KPI 요약 -->
+    <section class="kpi-grid" aria-label="핵심 시스템 지표">
+      <article class="card kpi-card">
+        <div class="kpi-head">
+          <span class="kpi-label">CPU 사용률</span>
+          <span id="kpi-cpu-badge" class="badge badge-ok">정상</span>
+        </div>
+        <div id="kpi-cpu-val" class="kpi-value">0.0%</div>
+        <progress id="bar-cpu" class="meter meter-cyan" max="100" value="0"></progress>
+        <div id="kpi-cpu-sub" class="kpi-sub">User 0% · Sys 0% · Load 0.00</div>
+      </article>
+
+      <article class="card kpi-card">
+        <div class="kpi-head">
+          <span class="kpi-label">통합 메모리 (RAM)</span>
+          <span id="kpi-ram-badge" class="badge badge-ok">여유</span>
+        </div>
+        <div id="kpi-ram-val" class="kpi-value">0.0%</div>
+        <progress id="bar-ram" class="meter meter-emerald" max="100" value="0"></progress>
+        <div id="kpi-ram-sub" class="kpi-sub">0 GB / 16 GB · 스왑 0 MB</div>
+      </article>
+
+      <article class="card kpi-card">
+        <div class="kpi-head">
+          <span class="kpi-label">내장 SSD 여유 공간</span>
+          <span id="kpi-disk-badge" class="badge badge-ok">정상</span>
+        </div>
+        <div id="kpi-disk-val" class="kpi-value">- GB</div>
+        <progress id="bar-disk" class="meter meter-amber" max="100" value="0"></progress>
+        <div id="kpi-disk-sub" class="kpi-sub">외장 M.2 SSD 확인 중...</div>
+      </article>
+
+      <article class="card kpi-card">
+        <div class="kpi-head">
+          <span class="kpi-label">네트워크 &amp; Docker</span>
+          <span id="kpi-docker-badge" class="badge badge-ok">0 / 0</span>
+        </div>
+        <div id="kpi-net-val" class="kpi-value">↓0 / ↑0</div>
+        <progress id="bar-docker-ram" class="meter meter-violet" max="100" value="0"></progress>
+        <div id="kpi-net-sub" class="kpi-sub">en0 · 지연시간 측정 중...</div>
+      </article>
+    </section>
+
+    <!-- 실시간 추이 차트 (CPU / RAM / Network) -->
+    <section class="charts-grid" aria-label="실시간 추이 그래프">
+      <article class="card chart-card">
+        <div class="section-head">
+          <h2>실시간 CPU · RAM 추이</h2>
+          <div class="legend">
+            <span class="leg-item"><i class="dot dot-cyan"></i>CPU</span>
+            <span class="leg-item"><i class="dot dot-emerald"></i>RAM</span>
+          </div>
+        </div>
+        <div id="chart-cpu-ram" class="svg-chart-wrap" aria-label="CPU 및 RAM 실시간 그래프"></div>
+      </article>
+
+      <article class="card chart-card">
+        <div class="section-head">
+          <h2>실시간 네트워크 대역폭 (KB/s)</h2>
+          <div class="legend">
+            <span class="leg-item"><i class="dot dot-sky"></i>수신 (RX)</span>
+            <span class="leg-item"><i class="dot dot-amber"></i>송신 (TX)</span>
+          </div>
+        </div>
+        <div id="chart-network" class="svg-chart-wrap" aria-label="네트워크 실시간 그래프"></div>
+      </article>
+    </section>
+
+    <!-- 상세 패널 3열: 메모리 세부 · 스토리지 · 네트워크/서비스 상태 -->
+    <section class="detail-grid">
+      <article class="card panel">
+        <div class="section-head">
+          <h2>메모리 &amp; 압박 상세</h2>
+          <span id="mem-pressure-pill" class="badge badge-ok">여유 0%</span>
+        </div>
+        <div id="mem-detail-grid" class="kv-grid"></div>
+      </article>
+
+      <article class="card panel">
+        <div class="section-head">
+          <h2>저장용량 (내장 · 외장 · Docker VM)</h2>
+          <span id="docker-raw-pill" class="badge badge-muted">Docker.raw -</span>
+        </div>
+        <div id="disk-list" class="stack-list"></div>
+      </article>
+
+      <article class="card panel">
+        <div class="section-head">
+          <h2>네트워크 상태 &amp; 지연시간</h2>
+          <span id="net-iface-pill" class="badge badge-muted">en0</span>
+        </div>
+        <div id="net-detail-grid" class="kv-grid"></div>
+        <div id="tcp-state-row" class="tcp-chips"></div>
+      </article>
+    </section>
+
+    <!-- 7개 운영 웹서비스 HTTPS 헬스 체크 -->
+    <section class="card panel">
+      <div class="section-head">
+        <h2>yhlee.cloud HTTPS 서비스 상태 (15초 주기 점검)</h2>
+        <span id="svc-health-summary" class="muted">점검 중...</span>
+      </div>
+      <div id="svc-health-grid" class="svc-health-grid"></div>
+    </section>
+
+    <!-- Docker 디스크 사용량 & 관리자 유지보수 도구 -->
+    <section class="card panel">
+      <div class="section-head wrap-head">
+        <div>
+          <h2>Docker 엔진 용량 및 관리자 유지보수</h2>
+          <p class="muted">데이터 볼륨은 보호하며 빌드 캐시와 미사용(dangling) 이미지만 안전하게 정리합니다.</p>
+        </div>
+        <div class="maint-actions">
+          <button id="btn-prune-builder" type="button" class="btn btn-warn btn-sm">🧹 빌드 캐시 정리</button>
+          <button id="btn-prune-images" type="button" class="btn btn-ghost btn-sm">🗑️ 미사용 이미지 정리</button>
+        </div>
+      </div>
+      <div id="docker-df-grid" class="docker-df-grid"></div>
+    </section>
+
+    <!-- Docker 컨테이너 실시간 테이블 -->
+    <section class="card panel">
+      <div class="section-head wrap-head">
+        <div>
+          <h2>Docker 컨테이너 상태 &amp; 리소스</h2>
+          <p id="docker-total-sub" class="muted">컨테이너 정보 불러오는 중...</p>
+        </div>
+        <input id="container-search" type="search" class="search-input" placeholder="컨테이너 이름 검색..." autocomplete="off">
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>컨테이너</th>
+              <th>상태</th>
+              <th class="num">CPU</th>
+              <th>메모리 (사용 / 제한)</th>
+              <th class="num">네트워크 I/O</th>
+              <th class="num">디스크 I/O</th>
+              <th class="num">PIDs</th>
+              <th class="actions-col">관리</th>
+            </tr>
+          </thead>
+          <tbody id="docker-tbody">
+            <tr><td colspan="8" class="empty-cell">컨테이너 목록을 불러오는 중...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- macOS 상위 프로세스 -->
+    <section class="card panel">
+      <div class="section-head">
+        <h2>macOS 호스트 상위 프로세스 (CPU 순)</h2>
+        <span id="proc-summary" class="muted">프로세스 0개 · 스레드 0개</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>PID</th>
+              <th>프로세스</th>
+              <th class="num">CPU %</th>
+              <th class="num">RAM %</th>
+              <th class="num">실메모리 (RSS)</th>
+            </tr>
+          </thead>
+          <tbody id="proc-tbody">
+            <tr><td colspan="5" class="empty-cell">불러오는 중...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer class="foot muted">
+      <span id="last-updated-text">마지막 갱신: -</span>
+      <span>Zero-Trust Admin Monitor · 127.0.0.1:8089</span>
+    </footer>
+  </main>
+
+  <!-- 로그 뷰어 모달 -->
+  <div id="logs-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="logs-modal-title">
+    <div class="modal-backdrop" data-close-modal="logs-modal"></div>
+    <div class="modal-card card">
+      <div class="modal-head">
+        <h3 id="logs-modal-title">컨테이너 로그</h3>
+        <div class="modal-head-actions">
+          <select id="logs-tail-select" aria-label="로그 줄 수">
+            <option value="80">최근 80줄</option>
+            <option value="150" selected>최근 150줄</option>
+            <option value="300">최근 300줄</option>
+          </select>
+          <button id="btn-logs-reload" type="button" class="btn btn-primary btn-sm">새로고침</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-close-modal="logs-modal">닫기</button>
+        </div>
+      </div>
+      <pre id="logs-content" class="logs-pre">로그를 불러오는 중...</pre>
+    </div>
+  </div>
+
+  <!-- 관리자 작업 확인 모달 -->
+  <div id="confirm-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+    <div class="modal-backdrop" data-close-modal="confirm-modal"></div>
+    <div class="modal-card modal-card-sm card">
+      <div class="modal-head">
+        <h3 id="confirm-title">작업 확인</h3>
+      </div>
+      <p id="confirm-message" class="confirm-msg"></p>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="confirm-modal">취소</button>
+        <button id="btn-confirm-exec" type="button" class="btn btn-danger btn-sm">실행하기</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <script src="app.js?v=20261213a"></script>
+</body>
+</html>

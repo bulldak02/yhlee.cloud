@@ -1,0 +1,71 @@
+# ==============================================================================
+# yhlee.cloud Homelab Monorepo — Strict Security & Artifact .gitignore
+# ==============================================================================
+
+# 1. Secrets, Environment Files, Signing Keys & Credential Stores (NEVER COMMIT)
+**/.env
+**/.env.*
+!**/.env.example
+**/*.keystore
+**/*.jks
+**/*.p12
+**/*.pfx
+**/*.pem
+**/*.key
+**/*.crt
+**/.keystore_pass
+**/secrets/
+webmail/initial_users.txt
+webmail/rspamd/local.d/worker-controller.inc
+**/dovecot-users
+**/pending-users.json
+**/push-tokens.json
+**/read-receipts.json
+
+# 2. Runtime Databases, Caches & Logs
+**/data/
+**/*.db
+**/*.db-wal
+**/*.db-shm
+**/*.sqlite
+**/*.sqlite3
+**/*.log
+**/tile_cache/
+
+# 3. Build Outputs, Dependencies & Compiled Binaries
+**/target/
+**/build/
+**/.gradle/
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+**/node_modules/
+**/*.apk
+**/*.aab
+**/*.ipa
+
+# 4. Large Media, Game ROMs, Raw DATs & Portfolio PDFs
+arcade-web/roms/
+arcade-web/media/
+arcade-web/tools/fbneo_arcade.dat
+docker_http/htdocs/files/*.pdf
+docker_http/backup/
+
+# 5. Personal / Local-Only Top-Level Directories & Files
+/*.txt
+discord-bot/
+mac-migration/
+
+# 6. OS & Editor Artifacts
+.DS_Store
+**/.DS_Store
+._*
+**/._*
+*.swp
+*.swo
+*.tmp
+*.bak
+*.old
+*.orig
+.idea/
+.vscode/

@@ -1,0 +1,1225 @@
+package cloud.yhlee.rider
+
+import android.accessibilityservice.AccessibilityService
+import android.content.Context
+import android.graphics.Rect
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.time.LocalDate
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+
+data class ParsedScreenEntry(
+    val platform: String,
+    val workDate: String,
+    val deliveryCount: Int,
+    val basePay: Int,
+    val memo: String
+)
+
+data class ParsedMissionEntry(
+    val platform: String,
+    val workDate: String,
+    val amount: Int,
+    val title: String,
+    val claimKey: String
+)
+
+/**
+ * 순수 읽기 전용 접근성 자동 수집 서비스.
+ * - canPerformGestures = false (터치/클릭/제스처 조작 불가)
+ * - 배민커넥트 '배달내역'/'배달미션·정산내역' 및 쿠팡이츠 '내 수입'/'프로모션·미션' 화면에서
+ *   일별 배달 건수·금액(/api/webhook/screen-sync)과 미션보상금(/api/webhook/mission)을 중복 없이 전송한다.
+ */
+class RiderAccessibilityService : AccessibilityService() {
+
+    private data class SyncRecord(val sig: String, val atMs: Long)
+    private enum class CtaKind { ARRIVE_STORE, PICKUP_COMPLETE, DELIVER_COMPLETE }
+    private data class CtaCandidate(
+        val kind: CtaKind,
+        val label: String,
+        val bottomY: Int,
+        val topY: Int,
+        val clickable: Boolean,
+        val isPrimaryContainer: Boolean = false
+    )
+
+    private val executor = Executors.newSingleThreadExecutor()
+    private var lastCapturedAtMs: Long = 0L
+    private var lastPhaseScanAtMs: Long = 0L
+    private var lastMissionDumpAtMs: Long = 0L
+    private var lastSignature: String = ""
+    private var lastSeenOrderCode: String = ""
+    private var cookWaitOrderCode: String = ""
+    private var lastClickOrderCode: String = ""
+    private val lastSyncedMap = ConcurrentHashMap<String, SyncRecord>()
+    private val lastMissionSentAt = ConcurrentHashMap<String, Long>()
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        event ?: return
+        val eventPkg = event.packageName?.toString()?.trim().orEmpty()
+        if (eventPkg != PKG_BAEMIN && eventPkg != PKG_COUPANG) return
+
+        val now = System.currentTimeMillis()
+        val rideRunning = RiderRideStateBus.isRunning
+
+        // 활성 창이 실제 배민·쿠팡인지 먼저 검증 (홈 화면·타 앱 위 플로팅 아이콘 이벤트 오인식 원천 차단)
+        val root = rootInActiveWindow ?: return
+        val rootPkg = root.packageName?.toString()?.trim().orEmpty()
+        if (rootPkg != PKG_BAEMIN && rootPkg != PKG_COUPANG) {
+            root.recycle()
+            return
+        }
+        val pkg = rootPkg
+
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED && rideRunning) {
+            if (handleRideButtonClick(pkg, event)) {
+                root.recycle()
+                return
+            }
+        }
+
+        val needEarningsScan = (now - lastCapturedAtMs >= 2000L)
+        val needFastPhaseScan = rideRunning && (now - lastPhaseScanAtMs >= 450L)
+        if (!needEarningsScan && !needFastPhaseScan) {
+            root.recycle()
+            return
+        }
+
+        val rootRect = Rect()
+        val rawLines = ArrayList<String>(120)
+        val ctaCandidates = ArrayList<CtaCandidate>(10)
+        val walkStats = IntArray(2) // [0]=visitedNodes, [1]=maxDepth
+        val mainWindowId = root.windowId
+        try {
+            root.getBoundsInScreen(rootRect)
+            val screenH = rootRect.bottom.takeIf { it > 0 } ?: 2400
+            collectVisibleTextAndCtas(
+                node = root,
+                outLines = rawLines,
+                outCtas = ctaCandidates,
+                depth = 0,
+                screenH = screenH,
+                ancestorEnabled = true,
+                ancestorClickable = false,
+                ancestorInBaeminCta = false,
+                stats = walkStats
+            )
+            runCatching {
+                for (win in windows) {
+                    if (win.id == mainWindowId) continue
+                    val wRoot = win.root ?: continue
+                    try {
+                        if (wRoot.packageName?.toString()?.trim() == pkg) {
+                            collectVisibleTextAndCtas(
+                                node = wRoot,
+                                outLines = rawLines,
+                                outCtas = ctaCandidates,
+                                depth = 0,
+                                screenH = screenH,
+                                ancestorEnabled = true,
+                                ancestorClickable = false,
+                                ancestorInBaeminCta = false,
+                                stats = walkStats
+                            )
+                        }
+                    } finally {
+                        wRoot.recycle()
+                    }
+                }
+            }
+        } finally {
+            root.recycle()
+        }
+
+        if (rawLines.isEmpty()) return
+
+        val normalizedLines = rawLines.map { it.removePrefix("[desc] ").trim() }
+        val cleanLines = normalizedLines.filter { it.isNotEmpty() && !it.contains("_") }
+        val screenH = rootRect.bottom.takeIf { it > 0 } ?: 2400
+
+        if (needFastPhaseScan) {
+            lastPhaseScanAtMs = now
+            detectLiveRidePhase(pkg, cleanLines, ctaCandidates, screenH)
+        }
+
+        if (!needEarningsScan) return
+
+        val signature = "$pkg|${rawLines.joinToString("|")}"
+        if (signature == lastSignature && now - lastCapturedAtMs < 20_000L) return
+
+        lastCapturedAtMs = now
+        lastSignature = signature
+
+        val parsed = when (pkg) {
+            PKG_BAEMIN -> parseBaeminDaily(normalizedLines)
+            PKG_COUPANG -> parseCoupangDaily(normalizedLines)
+            else -> emptyList()
+        }
+        val parsedMissions = when (pkg) {
+            PKG_BAEMIN -> parseBaeminMissions(normalizedLines)
+            PKG_COUPANG -> parseCoupangMissions(normalizedLines)
+            else -> emptyList()
+        }
+
+        val isMissionScreen = looksLikeMissionScreen(normalizedLines)
+        val diagOn = isDiagModeEnabled(applicationContext)
+        val shouldAutoDumpMission = isMissionScreen && parsedMissions.isEmpty() && (now - lastMissionDumpAtMs > 60_000L)
+        if (shouldAutoDumpMission) lastMissionDumpAtMs = now
+
+        if (diagOn || parsed.isNotEmpty() || parsedMissions.isNotEmpty() || shouldAutoDumpMission) {
+            val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date(now))
+            val snap = RiderRideStateBus.snapshot()
+            val diagOrd = extractOrderCode(cleanLines)
+            val block = buildString {
+                append("=== [$ts] $pkg (배달 ${parsed.size}건 · 미션 ${parsedMissions.size}건 · 상태 ${snap.phase.label} · d=${walkStats[1]}/n=${walkStats[0]}${if (diagOrd.isNotBlank()) " · ord=$diagOrd" else ""}) ===\n")
+                for (item in parsed) {
+                    append("  [배달] ${item.workDate} | ${item.platform} | ${item.deliveryCount}건 | ${item.basePay}원\n")
+                }
+                for (m in parsedMissions) {
+                    append("  [미션] ${m.workDate} | ${m.platform} | +${m.amount}원 | ${m.title}\n")
+                }
+                if (diagOn && ctaCandidates.isNotEmpty()) {
+                    for (c in ctaCandidates.take(6)) {
+                        append("  [CTA] ${c.kind} | \"${c.label}\" | y=${c.topY}..${c.bottomY} | click=${c.clickable} | pri=${c.isPrimaryContainer}\n")
+                    }
+                }
+                if (parsed.isEmpty() && parsedMissions.isEmpty()) {
+                    for (line in rawLines.take(100)) {
+                        append(line).append('\n')
+                    }
+                }
+            }
+            appendDump(applicationContext, block)
+        }
+
+        if (parsed.isNotEmpty()) dispatchSync(pkg, parsed, now)
+        if (parsedMissions.isNotEmpty()) dispatchMissionSync(pkg, parsedMissions, now)
+    }
+
+    override fun onInterrupt() {
+        // 읽기 전용 서비스
+    }
+
+    private fun extractClickedText(event: AccessibilityEvent): String {
+        val parts = ArrayList<String>(10)
+        for (t in event.text) {
+            val s = t?.toString()?.trim().orEmpty()
+            if (s.isNotBlank() && parts.lastOrNull() != s) parts.add(s)
+        }
+
+        val source = event.source
+        if (source != null) {
+            try {
+                collectShortNodeText(source, parts, 0)
+                if (parts.none { hasKorean(it) }) {
+                    val parent = source.parent
+                    if (parent != null) {
+                        try {
+                            collectShortNodeText(parent, parts, 0)
+                        } finally {
+                            parent.recycle()
+                        }
+                    }
+                }
+            } finally {
+                source.recycle()
+            }
+        }
+
+        val koreanParts = parts.filter { hasKorean(it) }
+        if (koreanParts.isNotEmpty()) {
+            return koreanParts.joinToString(" ").trim()
+        }
+        val desc = event.contentDescription?.toString()?.trim().orEmpty()
+        if (desc.isNotBlank() && parts.isEmpty()) return desc
+        return parts.joinToString(" ").trim()
+    }
+
+    private fun hasKorean(s: String): Boolean = s.any { it in '\uAC00'..'\uD7A3' }
+
+    private fun collectShortNodeText(node: AccessibilityNodeInfo?, out: MutableList<String>, depth: Int) {
+        if (node == null || depth > 10 || out.size >= 12) return
+        val t = node.text?.toString()?.trim().orEmpty()
+        val d = node.contentDescription?.toString()?.trim().orEmpty()
+        if (t.isNotBlank()) {
+            val cleaned = t.replace("\n", " ").replace(Regex("\\s+"), " ").take(40)
+            if (out.lastOrNull() != cleaned) out.add(cleaned)
+        } else if (d.isNotBlank() && hasKorean(d) && !d.contains("_")) {
+            val cleaned = d.replace("\n", " ").replace(Regex("\\s+"), " ").take(40)
+            if (out.lastOrNull() != cleaned) out.add(cleaned)
+        }
+        val count = node.childCount
+        for (i in 0 until count) {
+            val child = node.getChild(i) ?: continue
+            try {
+                collectShortNodeText(child, out, depth + 1)
+            } finally {
+                child.recycle()
+            }
+        }
+    }
+
+    private fun handleRideButtonClick(pkg: String, event: AccessibilityEvent): Boolean {
+        val label = if (pkg == PKG_COUPANG) "쿠팡" else "배민"
+        val raw = extractClickedText(event)
+        if (raw.isBlank() || raw.length > 36) return false
+        val compact = raw.replace(Regex("\\s+"), "")
+
+        if (compact.contains("예정") || compact.contains("내역") || compact.contains("완료됨") ||
+            compact.contains("되었") || compact.contains("이력") || compact.contains("안내") ||
+            compact.contains("취소")
+        ) return false
+
+        val isPhotoStep = compact.contains("사진") || compact.contains("촬영")
+        val isQrStep = isQrPickupActionText(compact)
+
+        val handled = when {
+            !isPhotoStep && isDeliverCompleteActionText(compact) -> {
+                val clickKey = if (lastSeenOrderCode.isNotBlank()) "$label|$lastSeenOrderCode" else ""
+                if (RiderRideStateBus.onAccessibilityPhaseHint(
+                        hintPhase = RiderPhase.WAIT_CALL,
+                        orderCompleted = true,
+                        platformLabel = label,
+                        fromButtonClick = true,
+                        completionKey = clickKey
+                    )
+                ) {
+                    logPhaseChange(label, "클릭감지[$raw] → 콜대기(완료+1)")
+                }
+                "→ 콜대기(완료+1)"
+            }
+            isPhotoStep && (compact.contains("전달") || compact.contains("배달")) -> {
+                if (RiderRideStateBus.onAccessibilityPhaseHint(RiderPhase.DELIVERING, false, label, true)) {
+                    logPhaseChange(label, "클릭감지[$raw] → 배달중")
+                }
+                "→ 배달중"
+            }
+            isQrStep -> {
+                if (lastSeenOrderCode.isNotBlank()) cookWaitOrderCode = lastSeenOrderCode
+                if (RiderRideStateBus.onAccessibilityPhaseHint(RiderPhase.WAIT_COOK, false, label, true)) {
+                    logPhaseChange(label, "클릭감지[$raw] → 조리대기(QR스캔)")
+                }
+                "→ 조리대기(QR스캔)"
+            }
+            !isPhotoStep && isPickupCompleteActionText(compact) -> {
+                if (RiderRideStateBus.onAccessibilityPhaseHint(RiderPhase.DELIVERING, false, label, true)) {
+                    logPhaseChange(label, "클릭감지[$raw] → 배달중")
+                }
+                "→ 배달중"
+            }
+            isArriveStoreActionText(compact) -> {
+                if (lastSeenOrderCode.isNotBlank()) cookWaitOrderCode = lastSeenOrderCode
+                if (RiderRideStateBus.onAccessibilityPhaseHint(RiderPhase.WAIT_COOK, false, label, true)) {
+                    logPhaseChange(label, "클릭감지[$raw] → 조리대기")
+                }
+                "→ 조리대기"
+            }
+            else -> null
+        }
+        if (handled != null && lastSeenOrderCode.isNotBlank()) {
+            lastClickOrderCode = lastSeenOrderCode
+        }
+        if (isDiagModeEnabled(applicationContext)) {
+            val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
+            appendDump(applicationContext, "[$ts] [CLICK] $pkg | \"$raw\" ${handled ?: "(미매칭)"}\n")
+        }
+        return handled != null
+    }
+
+    private fun extractOrderCode(cleanLines: List<String>): String {
+        val orderInfoIdx = cleanLines.indexOf("주문정보")
+        if (orderInfoIdx >= 0) {
+            val part1 = cleanLines.getOrNull(orderInfoIdx + 1)?.trim().orEmpty()
+            val part2 = cleanLines.getOrNull(orderInfoIdx + 2)?.trim().orEmpty()
+            if (ORDER_CODE_REGEX.matches(part1) && part1.any { it.isDigit() }) {
+                if (SHORT_ORDER_SUFFIX_REGEX.matches(part2)) {
+                    return "$part1-$part2"
+                }
+                return part1
+            }
+        }
+        for (line in cleanLines) {
+            val t = line.trim()
+            if (ORDER_CODE_REGEX.matches(t) && t.any { it.isDigit() }) return t
+        }
+        val storeIdx = cleanLines.indexOf("가게명")
+        if (storeIdx >= 0) {
+            val storeName = cleanLines.getOrNull(storeIdx + 1)?.trim().orEmpty()
+            if (storeName.length in 2..32) return "store:$storeName"
+        }
+        return ""
+    }
+
+    private fun detectLiveRidePhase(
+        pkg: String,
+        cleanLines: List<String>,
+        ctas: List<CtaCandidate>,
+        screenH: Int
+    ) {
+        val label = if (pkg == PKG_COUPANG) "쿠팡" else "배민"
+        val cleanJoined = cleanLines.joinToString(" ")
+        val isNonRideScreen = cleanLines.any { line ->
+            NON_RIDE_SCREEN_MARKERS.any { marker -> line == marker || line.startsWith("$marker ") || line.contains("일별 배달 수수료") }
+        }
+        if (isNonRideScreen) return
+
+        // 수락 전 신규 콜 제안 팝업 및 '배달리스트' 대기 탭(미배정 목록)은 배차 확정 전이므로 현재 상태 유지.
+        // 주의: 배민 진행 중 화면 하단 고정 안내문("배차 수락시점부터 배달 완료 시까지...")이 오탐되지 않도록
+        // 반드시 단독 줄(정확 일치) 또는 짧은 수락·거절 버튼 조합만 판별한다.
+        val isOfferPopup = cleanLines.any { line ->
+            line in OFFER_BUTTON_EXACT_LINES ||
+                line.endsWith("모두 수락") ||
+                line.startsWith("배차 수락,") ||
+                line.startsWith("배차수락,")
+        } || (
+            cleanLines.any { it == "거절" || it == "거절하기" } &&
+                cleanLines.any { it.length <= 16 && it.contains("수락") }
+        )
+        if (isOfferPopup) return
+
+        val currentOrderCode = extractOrderCode(cleanLines)
+        if (currentOrderCode.isNotBlank()) lastSeenOrderCode = currentOrderCode
+
+        // 1) 명시적 배달/전달 완료 팝업 (사진 촬영 안내 팝업 제외 + 다건 '다음 배달 시작하기'/'배달 이어서 하기' 시 배달중 유지)
+        val isPhotoGuidePopup =
+            cleanJoined.contains("사진 촬영") || cleanJoined.contains("인증 사진") || cleanJoined.contains("도착하셨나요")
+        val isCoupangCompletePopup = cleanJoined.contains("배달 완료") && cleanJoined.contains("기본 수수료")
+        val isBaeminCompletePopup =
+            cleanLines.any { it == "배달완료" || it == "배달 완료" || it == "전달완료" || it == "전달 완료" } &&
+                cleanLines.any { it == "배달료" || it.startsWith("배달료 ") }
+        if (!isPhotoGuidePopup && (isCoupangCompletePopup || isBaeminCompletePopup || DELIVER_DONE_BANNERS.any { cleanJoined.contains(it) })) {
+            val hasNextDelivery =
+                cleanJoined.contains("다음 배달 시작") || cleanJoined.contains("다음 배달") ||
+                    cleanJoined.contains("배달 이어서") ||
+                    cleanJoined.contains("다음 픽업") || cleanJoined.contains("남은 배달")
+            val doneLine = cleanLines.firstOrNull { it.contains("배달 완료") && it.contains("원") }.orEmpty()
+            val feeLine = cleanLines.firstOrNull { WON_REGEX.containsMatchIn(it) }.orEmpty()
+            val completionKey = when {
+                doneLine.isNotBlank() -> "$label|$doneLine"
+                lastSeenOrderCode.isNotBlank() -> "$label|$lastSeenOrderCode"
+                isBaeminCompletePopup && feeLine.isNotBlank() -> "$label|done|$feeLine"
+                else -> ""
+            }
+            val targetPhase = if (hasNextDelivery) RiderPhase.DELIVERING else RiderPhase.WAIT_CALL
+            if (!hasNextDelivery) cookWaitOrderCode = ""
+            if (RiderRideStateBus.onAccessibilityPhaseHint(
+                    hintPhase = targetPhase,
+                    orderCompleted = true,
+                    platformLabel = label,
+                    fromButtonClick = false,
+                    markPickedUp = hasNextDelivery,
+                    completionKey = completionKey,
+                    bypassClickHold = hasNextDelivery
+                )
+            ) {
+                logPhaseChange(
+                    label,
+                    if (hasNextDelivery) "다건 배달 완료 팝업(다음 배달 있음) → 배달중 유지(완료+1)" else "배달 완료 팝업 감지 → 콜대기(완료+1)"
+                )
+            }
+            return
+        }
+
+        if (ctas.isNotEmpty()) {
+            val primaryContainerCtas = ctas.filter { it.isPrimaryContainer }
+            val bottomThreshold = (screenH * 0.45).toInt()
+            val bottomCtas = ctas.filter { it.topY >= bottomThreshold || it.label.contains("밀어서") }
+            val pool = when {
+                primaryContainerCtas.isNotEmpty() -> primaryContainerCtas
+                bottomCtas.isNotEmpty() -> bottomCtas
+                else -> ctas
+            }
+            val primary = pool.maxWithOrNull(
+                compareBy<CtaCandidate>({ it.bottomY }, { if (it.clickable) 1 else 0 })
+            )
+            if (primary != null) {
+                when (primary.kind) {
+                    CtaKind.DELIVER_COMPLETE -> {
+                        val wasCookWait = RiderRideStateBus.snapshot().phase == RiderPhase.WAIT_COOK
+                        cookWaitOrderCode = ""
+                        val orderChanged =
+                            currentOrderCode.isNotBlank() && lastClickOrderCode.isNotBlank() && currentOrderCode != lastClickOrderCode
+                        if (RiderRideStateBus.onAccessibilityPhaseHint(
+                                hintPhase = RiderPhase.DELIVERING,
+                                orderCompleted = false,
+                                platformLabel = label,
+                                fromButtonClick = false,
+                                markPickedUp = true,
+                                bypassClickHold = wasCookWait || orderChanged
+                            )
+                        ) {
+                            logPhaseChange(label, "하단버튼[${primary.label}] 감지 → 배달중")
+                        }
+                    }
+                    CtaKind.PICKUP_COMPLETE -> {
+                        if (currentOrderCode.isNotBlank()) cookWaitOrderCode = currentOrderCode
+                        if (RiderRideStateBus.onAccessibilityPhaseHint(RiderPhase.WAIT_COOK, false, label, false)) {
+                            logPhaseChange(label, "하단버튼[${primary.label}] 감지 → 조리대기")
+                        }
+                    }
+                    CtaKind.ARRIVE_STORE -> {
+                        val curPhase = RiderRideStateBus.snapshot().phase
+                        if (curPhase == RiderPhase.WAIT_CALL) {
+                            val orderChanged =
+                                currentOrderCode.isNotBlank() && lastClickOrderCode.isNotBlank() && currentOrderCode != lastClickOrderCode
+                            if (RiderRideStateBus.onAccessibilityPhaseHint(
+                                    hintPhase = RiderPhase.DELIVERING,
+                                    orderCompleted = false,
+                                    platformLabel = label,
+                                    fromButtonClick = false,
+                                    markPickedUp = false,
+                                    bypassClickHold = orderChanged
+                                )
+                            ) {
+                                logPhaseChange(label, "매장 이동 감지[${primary.label}] → 배달중(픽업이동)")
+                            }
+                        } else if (curPhase == RiderPhase.WAIT_COOK) {
+                            val sameOrder =
+                                currentOrderCode.isNotBlank() && cookWaitOrderCode.isNotBlank() && currentOrderCode == cookWaitOrderCode
+                            val orderChanged =
+                                currentOrderCode.isNotBlank() && cookWaitOrderCode.isNotBlank() && currentOrderCode != cookWaitOrderCode
+                            if (!sameOrder && (orderChanged || RiderRideStateBus.snapshot().phaseElapsedSec >= 8L)) {
+                                if (RiderRideStateBus.onAccessibilityPhaseHint(
+                                        hintPhase = RiderPhase.DELIVERING,
+                                        orderCompleted = false,
+                                        platformLabel = label,
+                                        fromButtonClick = false,
+                                        markPickedUp = true,
+                                        bypassClickHold = orderChanged
+                                    )
+                                ) {
+                                    cookWaitOrderCode = ""
+                                    logPhaseChange(label, "다음 매장 이동 감지[${primary.label}] → 배달중(이전 매장 픽업완료)")
+                                }
+                            }
+                        }
+                    }
+                }
+                return
+            }
+        }
+
+        // 2-b) 슬라이드·QR 픽업 직후 '전달지로 이동해주세요' / '고객님께 배달중' 상태 헤더가 뜨는 경우 → 즉시 배달중(DELIVERING)
+        if (DELIVERING_STATUS_MARKERS.any { cleanJoined.contains(it) }) {
+            val wasCookWait = RiderRideStateBus.snapshot().phase == RiderPhase.WAIT_COOK
+            val orderChanged =
+                currentOrderCode.isNotBlank() && cookWaitOrderCode.isNotBlank() && currentOrderCode != cookWaitOrderCode
+            if (RiderRideStateBus.onAccessibilityPhaseHint(
+                    hintPhase = RiderPhase.DELIVERING,
+                    orderCompleted = false,
+                    platformLabel = label,
+                    fromButtonClick = false,
+                    markPickedUp = true,
+                    bypassClickHold = wasCookWait || orderChanged
+                )
+            ) {
+                cookWaitOrderCode = ""
+                logPhaseChange(label, "배달중 상태 헤더 감지 → 배달중")
+            }
+            return
+        }
+
+        // 2-b-2) 조리대기 상태 배지/문구 감지 (배민 Bottom Sheet에서 픽업 버튼이 접히거나 비활성화된 조리중 상태 포함)
+        if (COOK_WAIT_STATUS_MARKERS.any { cleanJoined.contains(it) }) {
+            if (currentOrderCode.isNotBlank()) cookWaitOrderCode = currentOrderCode
+            if (RiderRideStateBus.onAccessibilityPhaseHint(RiderPhase.WAIT_COOK, false, label, false)) {
+                logPhaseChange(label, "조리대기 상태 문구 감지 → 조리대기")
+            }
+            return
+        }
+
+        // 2-c) 2콜 이상 묶음배달에서 다음 매장 이동 중 하단 시트가 접힌 상태('픽업지로 이동해주세요' 또는 '픽업' + '주문 번호')
+        if (RiderRideStateBus.snapshot().phase == RiderPhase.WAIT_COOK) {
+            val isCollapsedHeadingToStore =
+                cleanLines.contains("픽업지로 이동해주세요") ||
+                    (cleanLines.contains("픽업") && cleanLines.contains("주문 번호") &&
+                        !cleanJoined.contains("픽업 완료") && !cleanJoined.contains("주문금액"))
+            if (isCollapsedHeadingToStore) {
+                val sameOrder =
+                    currentOrderCode.isNotBlank() && cookWaitOrderCode.isNotBlank() && currentOrderCode == cookWaitOrderCode
+                val orderChanged =
+                    currentOrderCode.isNotBlank() && cookWaitOrderCode.isNotBlank() && currentOrderCode != cookWaitOrderCode
+                if (!sameOrder && (orderChanged || RiderRideStateBus.snapshot().phaseElapsedSec >= 8L)) {
+                    if (RiderRideStateBus.onAccessibilityPhaseHint(
+                            hintPhase = RiderPhase.DELIVERING,
+                            orderCompleted = false,
+                            platformLabel = label,
+                            fromButtonClick = false,
+                            markPickedUp = true,
+                            bypassClickHold = orderChanged
+                        )
+                    ) {
+                        cookWaitOrderCode = ""
+                        logPhaseChange(label, "다음 매장 이동 감지(시트접힘) → 배달중(이전 매장 픽업완료)")
+                    }
+                }
+                return
+            }
+        }
+
+        val hasActiveOrderInfo = cleanLines.any { it in ACTIVE_ORDER_EXACT_LINES }
+        if (hasActiveOrderInfo) {
+            if (RiderRideStateBus.snapshot().phase == RiderPhase.WAIT_CALL) {
+                if (RiderRideStateBus.onAccessibilityPhaseHint(RiderPhase.DELIVERING, false, label, false, false)) {
+                    logPhaseChange(label, "콜 수락·매장 이동 감지 → 배달중(픽업이동)")
+                }
+            }
+            return
+        }
+
+        if (WAITING_SCREEN_MARKERS.any { cleanJoined.contains(it) }) {
+            // 배민·쿠팡 동시 사용 시 진행 중인 타 앱이 있으면 대기 중인 다른 앱 화면을 잠시 봐도 운행 상태를 리셋하지 않음
+            val activePlatform = RiderRideStateBus.getActiveOrderPlatform()
+            if (activePlatform.isNotEmpty() && activePlatform != label) {
+                return
+            }
+            cookWaitOrderCode = ""
+            val wasDeliveringPickedUp =
+                RiderRideStateBus.snapshot().phase == RiderPhase.DELIVERING && RiderRideStateBus.hasPickedUpCurrentOrder()
+            if (RiderRideStateBus.onAccessibilityPhaseHint(RiderPhase.WAIT_CALL, wasDeliveringPickedUp, label, false)) {
+                logPhaseChange(label, if (wasDeliveringPickedUp) "대기 복귀 감지(완료+1) → 콜대기" else "대기 화면 감지 → 콜대기")
+            }
+        }
+    }
+
+    private fun classifyCtaText(raw: String): CtaKind? {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank() || trimmed.length > 28) return null
+        val compact = trimmed.replace(Regex("\\s+"), "")
+        if (compact.length > 22) return null
+
+        if (compact.contains("예정") || compact.contains("내역") || compact.contains("완료됨") ||
+            compact.contains("되었") || compact.contains("완료했") ||
+            compact.contains("이력") || compact.contains("안내") || compact.contains("시간") ||
+            compact.contains("건") || compact.contains("원") || compact.contains("까지") ||
+            compact.contains("픽업전") || compact.contains("배달전") || compact.contains("도착전") ||
+            compact.contains("분전") || compact.contains("픽업후") || compact.contains("도착후")
+        ) return null
+
+        return when {
+            isDeliverCompleteActionText(compact) ||
+                compact.contains("전달사진") || compact.contains("배달사진") ||
+                compact.contains("사진찍고배달") || compact.contains("사진촬영후전달") ||
+                compact.contains("사진촬영후배달") || compact.contains("비대면전달") -> CtaKind.DELIVER_COMPLETE
+            isPickupCompleteActionText(compact) || isQrPickupActionText(compact) -> CtaKind.PICKUP_COMPLETE
+            isArriveStoreActionText(compact) -> CtaKind.ARRIVE_STORE
+            else -> null
+        }
+    }
+
+    private fun isQrPickupActionText(compact: String): Boolean {
+        val lower = compact.lowercase(Locale.ROOT)
+        if (lower.contains("전달") || lower.contains("배달") || lower.contains("고객")) return false
+        return lower.contains("qr") ||
+            lower.contains("큐알") ||
+            lower.contains("바코드") ||
+            (lower.contains("픽업") && lower.contains("스캔")) ||
+            (lower.contains("상품") && lower.contains("스캔")) ||
+            (lower.contains("주문") && lower.contains("스캔"))
+    }
+
+    private fun isArriveStoreActionText(compact: String): Boolean {
+        if (compact.contains("전달지") || compact.contains("배달지") || compact.contains("고객")) return false
+        return compact.contains("매장도착") ||
+            compact.contains("매장에도착") ||
+            compact.contains("가게도착") ||
+            compact.contains("가게에도착") ||
+            compact.contains("픽업지도착") ||
+            compact.contains("픽업지에도착") ||
+            compact.contains("상점도착")
+    }
+
+    private fun isPickupCompleteActionText(compact: String): Boolean {
+        return compact.contains("픽업완료") ||
+            compact.contains("픽업확인") ||
+            compact.contains("픽업하기") ||
+            compact.contains("픽업체크") ||
+            compact.contains("조리완료확인") ||
+            compact.contains("음식픽업") ||
+            compact.contains("상품픽업") ||
+            compact == "밀어서픽업"
+    }
+
+    private fun isDeliverCompleteActionText(compact: String): Boolean {
+        return compact.contains("전달완료") ||
+            compact.contains("배달완료") ||
+            compact.contains("전달하기") ||
+            compact.contains("배달하기") ||
+            compact.contains("전달확인") ||
+            compact == "밀어서전달" ||
+            compact == "밀어서배달"
+    }
+
+    private fun logPhaseChange(platformLabel: String, message: String) {
+        val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.KOREA).format(Date())
+        executor.execute {
+            runCatching { QueueDbHelper(applicationContext).addLog("운행상태", "ok", "$platformLabel: $message", ts) }
+        }
+    }
+
+    private fun dispatchSync(pkg: String, entries: List<ParsedScreenEntry>, nowMs: Long) {
+        val store = SecureStore(applicationContext)
+        if (!store.isLoggedIn()) return
+
+        val toSend = entries.filter { item ->
+            val key = "${item.platform}|${item.workDate}"
+            val valSig = "${item.deliveryCount}|${item.basePay}"
+            val prev = lastSyncedMap[key]
+            prev == null || prev.sig != valSig || (nowMs - prev.atMs) > 30_000L
+        }
+        if (toSend.isEmpty()) return
+
+        val itemsArray = JSONArray()
+        for (item in toSend) {
+            itemsArray.put(
+                JSONObject().apply {
+                    put("platform", item.platform)
+                    put("work_date", item.workDate)
+                    put("delivery_count", item.deliveryCount)
+                    put("base_pay", item.basePay)
+                    put("memo", item.memo)
+                }
+            )
+        }
+        val payloadJson = JSONObject().put("items", itemsArray).toString()
+
+        val occurredAt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.KOREA).format(Date(nowMs))
+        val appLabel = if (pkg == PKG_BAEMIN) "배민커넥트" else "쿠팡이츠"
+        val summary = toSend.joinToString(", ") { "${it.workDate.substring(5)} ${it.deliveryCount}건" }
+
+        executor.execute {
+            val db = QueueDbHelper(applicationContext)
+            when (
+                val res = ApiClient.sendWebhook(
+                    store.getServerUrl(),
+                    ENDPOINT_SCREEN_SYNC,
+                    store.getWebhookToken(),
+                    payloadJson
+                )
+            ) {
+                is WebhookSendResult.Sent -> {
+                    val syncedAt = System.currentTimeMillis()
+                    for (item in toSend) {
+                        lastSyncedMap["${item.platform}|${item.workDate}"] =
+                            SyncRecord("${item.deliveryCount}|${item.basePay}", syncedAt)
+                    }
+                    if (!res.duplicate) {
+                        val detail = res.reason ?: "동기화 완료"
+                        db.addLog("배달화면", res.status, "$appLabel: $detail ($summary)", occurredAt)
+                    }
+                }
+                is WebhookSendResult.RetryableFailure -> {
+                    db.enqueue(ENDPOINT_SCREEN_SYNC, payloadJson, occurredAt, res.message)
+                    db.addLog("배달화면", "queued", "$appLabel 서버 미응답 → 재전송 대기열 저장 ($summary)", occurredAt)
+                    RetryWorker.schedulePeriodic(applicationContext)
+                }
+                is WebhookSendResult.AuthFailed -> {
+                    db.addLog("배달화면", "auth_error", "$appLabel: ${res.message}", occurredAt)
+                }
+                is WebhookSendResult.BadPayload -> {
+                    db.addLog("배달화면", "ignored", "$appLabel: ${res.message}", occurredAt)
+                }
+            }
+        }
+    }
+
+    private fun dispatchMissionSync(pkg: String, missions: List<ParsedMissionEntry>, nowMs: Long) {
+        val store = SecureStore(applicationContext)
+        if (!store.isLoggedIn()) return
+
+        val toSend = missions.filter { m ->
+            val prevAt = lastMissionSentAt[m.claimKey]
+            prevAt == null || (nowMs - prevAt) > 120_000L
+        }
+        if (toSend.isEmpty()) return
+
+        val itemsArray = JSONArray()
+        for (m in toSend) {
+            itemsArray.put(
+                JSONObject().apply {
+                    put("platform", m.platform)
+                    put("work_date", m.workDate)
+                    put("amount", m.amount)
+                    put("title", m.title)
+                    put("claim_key", m.claimKey)
+                    put("source", "mission_screen")
+                }
+            )
+        }
+        val payloadJson = JSONObject().put("items", itemsArray).toString()
+        val occurredAt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.KOREA).format(Date(nowMs))
+        val appLabel = if (pkg == PKG_BAEMIN) "배민커넥트" else "쿠팡이츠"
+        val summary = toSend.joinToString(", ") { "${it.workDate.substring(5)} +${String.format(Locale.KOREA, "%,d", it.amount)}원" }
+
+        executor.execute {
+            val db = QueueDbHelper(applicationContext)
+            when (
+                val res = ApiClient.sendWebhook(
+                    store.getServerUrl(),
+                    ENDPOINT_MISSION,
+                    store.getWebhookToken(),
+                    payloadJson
+                )
+            ) {
+                is WebhookSendResult.Sent -> {
+                    val syncedAt = System.currentTimeMillis()
+                    for (m in toSend) lastMissionSentAt[m.claimKey] = syncedAt
+                    if (!res.duplicate) {
+                        val detail = res.reason ?: "미션 적립 완료"
+                        db.addLog("미션화면", res.status, "$appLabel: $detail ($summary)", occurredAt)
+                    }
+                }
+                is WebhookSendResult.RetryableFailure -> {
+                    db.enqueue(ENDPOINT_MISSION, payloadJson, occurredAt, res.message)
+                    db.addLog("미션화면", "queued", "$appLabel 서버 미응답 → 재전송 대기열 저장 ($summary)", occurredAt)
+                    RetryWorker.schedulePeriodic(applicationContext)
+                }
+                is WebhookSendResult.AuthFailed -> {
+                    db.addLog("미션화면", "auth_error", "$appLabel: ${res.message}", occurredAt)
+                }
+                is WebhookSendResult.BadPayload -> {
+                    db.addLog("미션화면", "ignored", "$appLabel: ${res.message}", occurredAt)
+                }
+            }
+        }
+    }
+
+    private fun parseBaeminDaily(lines: List<String>): List<ParsedScreenEntry> {
+        if (!lines.any { it.contains("배달내역") }) return emptyList()
+        val dateIdx = lines.indexOfFirst { it.contains("운행일") }
+        val countIdx = lines.indexOfFirst { it.contains("배달건") }
+        val payIdx = lines.indexOfFirst { it.contains("배달료 합계") || it.contains("배달료합계") }
+        if (dateIdx < 0 || countIdx < 0 || payIdx < 0) return emptyList()
+
+        val dm = BAEMIN_DATE_REGEX.find(lines[dateIdx])
+            ?: BAEMIN_DATE_REGEX.find(lines.getOrNull(dateIdx + 1).orEmpty())
+            ?: lines.drop(dateIdx + 1).take(8).firstNotNullOfOrNull { BAEMIN_DATE_REGEX.find(it) }
+            ?: return emptyList()
+        val cm = COUNT_REGEX.find(lines[countIdx])
+            ?: COUNT_REGEX.find(lines.getOrNull(countIdx + 1).orEmpty())
+            ?: lines.drop(countIdx + 1).take(8).firstNotNullOfOrNull { COUNT_REGEX.find(it) }
+            ?: return emptyList()
+        val pm = WON_REGEX.find(lines[payIdx])
+            ?: WON_REGEX.find(lines.getOrNull(payIdx + 1).orEmpty())
+            ?: lines.drop(payIdx + 1).take(8).firstNotNullOfOrNull { WON_REGEX.find(it) }
+            ?: return emptyList()
+
+        val month = dm.groupValues[1].toIntOrNull() ?: return emptyList()
+        val day = dm.groupValues[2].toIntOrNull() ?: return emptyList()
+        val count = cm.groupValues[1].toIntOrNull() ?: return emptyList()
+        val pay = pm.groupValues[1].replace(",", "").toIntOrNull() ?: return emptyList()
+        if (month !in 1..12 || day !in 1..31 || count <= 0 || pay <= 0) return emptyList()
+
+        val detectedYear = lines.asSequence()
+            .mapNotNull { BAEMIN_ITEM_YEAR_REGEX.find(it) }
+            .firstOrNull { m ->
+                m.groupValues[2].toIntOrNull() == month && m.groupValues[3].toIntOrNull() == day
+            }
+            ?.groupValues?.get(1)?.toIntOrNull()
+            ?: inferYear(month, day)
+
+        val workDate = String.format(Locale.US, "%04d-%02d-%02d", detectedYear, month, day)
+        return listOf(
+            ParsedScreenEntry(
+                platform = "baemin",
+                workDate = workDate,
+                deliveryCount = count,
+                basePay = pay,
+                memo = "배민커넥트 일일 배달내역 (자동수집)"
+            )
+        )
+    }
+
+    private fun parseCoupangDaily(lines: List<String>): List<ParsedScreenEntry> {
+        if (!lines.any { it.contains("내 수입") } || !lines.any { it.contains("일별 배달 수수료") }) {
+            return emptyList()
+        }
+
+        val results = LinkedHashMap<String, ParsedScreenEntry>()
+        for (line in lines) {
+            val m = COUPANG_DAILY_REGEX.find(line) ?: continue
+            val month = m.groupValues[1].toIntOrNull() ?: continue
+            val day = m.groupValues[2].toIntOrNull() ?: continue
+            val count = m.groupValues[3].toIntOrNull() ?: continue
+            val pay = m.groupValues[4].replace(",", "").toIntOrNull() ?: continue
+            if (month !in 1..12 || day !in 1..31 || count <= 0 || pay <= 0) continue
+
+            val year = inferYear(month, day)
+            val workDate = String.format(Locale.US, "%04d-%02d-%02d", year, month, day)
+            results[workDate] = ParsedScreenEntry(
+                platform = "coupang",
+                workDate = workDate,
+                deliveryCount = count,
+                basePay = pay,
+                memo = "쿠팡이츠 일별 배달 수수료 (자동수집)"
+            )
+        }
+        return results.values.toList()
+    }
+
+    private fun parseBaeminMissions(lines: List<String>): List<ParsedMissionEntry> {
+        if (lines.any { it.contains("마이페이지") } || isSettlementScreen(lines)) return emptyList()
+        if (!looksLikeMissionScreen(lines)) return emptyList()
+        return parseMissionsByAmountAnchors(lines, "baemin", "배민 미션보상")
+    }
+
+    private fun parseCoupangMissions(lines: List<String>): List<ParsedMissionEntry> {
+        if (isSettlementScreen(lines)) return emptyList()
+        if (!looksLikeMissionScreen(lines) && !lines.any { it.contains("내 수입") }) return emptyList()
+        return parseMissionsByAmountAnchors(lines, "coupang", "쿠팡 프로모션")
+    }
+
+    private fun parseMissionsByAmountAnchors(
+        lines: List<String>,
+        platform: String,
+        defaultTitle: String
+    ): List<ParsedMissionEntry> {
+        val amountIndices = lines.indices.filter { idx ->
+            val line = lines[idx]
+            if (COUPANG_DAILY_REGEX.containsMatchIn(line)) return@filter false
+            if (line.contains("배달료 합계") || line.contains("배달료합계") || line.contains("총 수입")) return@filter false
+            val amt = WON_REGEX.find(line)?.groupValues?.get(1)?.replace(",", "")?.toIntOrNull() ?: return@filter false
+            amt in 1_000..500_000 && amt % 100 == 0
+        }
+        if (amountIndices.isEmpty()) return emptyList()
+
+        val screenHasTodayHint = lines.take(15).any { it.contains("오늘") || it.contains("금일") }
+        val ordinalCounter = HashMap<String, Int>()
+        val results = ArrayList<ParsedMissionEntry>()
+
+        for (pos in amountIndices.indices) {
+            val amtIdx = amountIndices[pos]
+            val prevAmtIdx = if (pos > 0) amountIndices[pos - 1] else -1
+            val nextAmtIdx = if (pos + 1 < amountIndices.size) amountIndices[pos + 1] else lines.size
+
+            val startIdx = maxOf(amtIdx - 4, prevAmtIdx + 1, 0)
+            val endIdx = minOf(amtIdx + 3, nextAmtIdx - 1, lines.size - 1)
+            val cardLines = lines.subList(startIdx, endIdx + 1)
+
+            if (cardLines.any { w -> MISSION_REJECT_WORDS.any { w.lowercase(Locale.ROOT).contains(it) } }) {
+                continue
+            }
+
+            val hasAchieved = cardLines.any { w ->
+                MISSION_ACHIEVED_TOKENS.any { tok -> w.contains(tok) }
+            }
+            val hasMissionType = cardLines.any { w ->
+                w.contains("미션") || w.contains("프로모션") || w.contains("추가배달료") ||
+                    w.contains("추가 배달료") || w.contains("보상") || w.contains("피크") || w.contains("우천")
+            }
+            if (!hasAchieved) continue
+            if (platform == "coupang" && !hasMissionType) continue
+
+            val amount = WON_REGEX.find(lines[amtIdx])?.groupValues?.get(1)?.replace(",", "")?.toIntOrNull()
+                ?: continue
+
+            val workDate = extractDateFromWindow(cardLines)
+                ?: if (screenHasTodayHint) LocalDate.now().toString() else extractDateFromWindow(lines.take(10))
+                ?: continue
+
+            val title = cardLines.firstOrNull { w ->
+                val trimmed = w.trim()
+                trimmed.length in 2..32 &&
+                    !WON_REGEX.containsMatchIn(trimmed) &&
+                    !BOILERPLATE_PHRASES.any { trimmed.contains(it) } &&
+                    !MISSION_PURE_STATUS.contains(trimmed) &&
+                    (trimmed.contains("미션") || trimmed.contains("프로모션") || trimmed.contains("피크") ||
+                        trimmed.contains("추가") || trimmed.contains("우천") || trimmed.contains("보상"))
+            } ?: defaultTitle
+
+            val baseKey = "mission|$platform|$workDate|$amount"
+            val ordinal = (ordinalCounter[baseKey] ?: 0) + 1
+            ordinalCounter[baseKey] = ordinal
+            val claimKey = "$baseKey|#$ordinal"
+
+            results.add(ParsedMissionEntry(platform, workDate, amount, title, claimKey))
+        }
+        return results
+    }
+
+    private fun isSettlementScreen(lines: List<String>): Boolean {
+        return lines.any { l ->
+            SETTLEMENT_SCREEN_TOKENS.any { tok -> l.contains(tok) }
+        }
+    }
+
+    private fun looksLikeMissionScreen(lines: List<String>): Boolean {
+        if (isSettlementScreen(lines)) return false
+        return lines.any { l ->
+            l.contains("배달미션") || l.contains("오늘미션") || l.contains("오늘 미션") ||
+                l.contains("미션 내역") || l.contains("완료된 미션") || l.contains("지난 미션") ||
+                l.contains("종료된 미션") || l.contains("프로모션 내역") ||
+                l.contains("미션 보상") || l.contains("2주 이내 미션")
+        }
+    }
+
+    private fun extractDateFromWindow(lines: List<String>): String? {
+        val today = LocalDate.now()
+        for (line in lines) {
+            BAEMIN_ITEM_YEAR_REGEX.find(line)?.let { m ->
+                val y = m.groupValues[1].toIntOrNull()
+                val mo = m.groupValues[2].toIntOrNull()
+                val d = m.groupValues[3].toIntOrNull()
+                if (y != null && mo in 1..12 && d in 1..31) {
+                    val parsed = runCatching { LocalDate.of(y, mo!!, d!!) }.getOrNull()
+                    if (parsed != null && !parsed.isAfter(today)) return parsed.toString()
+                }
+            }
+            BAEMIN_DATE_REGEX.find(line)?.let { m ->
+                val mo = m.groupValues[1].toIntOrNull()
+                val d = m.groupValues[2].toIntOrNull()
+                if (mo in 1..12 && d in 1..31) {
+                    val y = inferYear(mo!!, d!!)
+                    val parsed = runCatching { LocalDate.of(y, mo, d) }.getOrNull()
+                    if (parsed != null && !parsed.isAfter(today)) return parsed.toString()
+                }
+            }
+            SLASH_DATE_REGEX.find(line)?.let { m ->
+                val mo = m.groupValues[1].toIntOrNull()
+                val d = m.groupValues[2].toIntOrNull()
+                if (mo in 1..12 && d in 1..31) {
+                    val y = inferYear(mo!!, d!!)
+                    val parsed = runCatching { LocalDate.of(y, mo, d) }.getOrNull()
+                    if (parsed != null && !parsed.isAfter(today)) return parsed.toString()
+                }
+            }
+            DOT_DATE_REGEX.find(line)?.let { m ->
+                val mo = m.groupValues[1].toIntOrNull()
+                val d = m.groupValues[2].toIntOrNull()
+                if (mo in 1..12 && d in 1..31) {
+                    val y = inferYear(mo!!, d!!)
+                    val parsed = runCatching { LocalDate.of(y, mo, d) }.getOrNull()
+                    if (parsed != null && !parsed.isAfter(today)) return parsed.toString()
+                }
+            }
+        }
+        if (lines.any { it.contains("오늘") || it.contains("금일") }) {
+            return today.toString()
+        }
+        if (lines.any { it.contains("어제") }) {
+            return today.minusDays(1).toString()
+        }
+        return null
+    }
+
+    private fun inferYear(month: Int, day: Int): Int {
+        val today = LocalDate.now()
+        val candidate = runCatching { LocalDate.of(today.year, month, day) }.getOrNull()
+            ?: return today.year
+        return if (candidate.isAfter(today.plusDays(7))) today.year - 1 else today.year
+    }
+
+    private fun collectVisibleTextAndCtas(
+        node: AccessibilityNodeInfo?,
+        outLines: MutableList<String>,
+        outCtas: MutableList<CtaCandidate>,
+        depth: Int,
+        screenH: Int,
+        ancestorEnabled: Boolean,
+        ancestorClickable: Boolean,
+        ancestorInBaeminCta: Boolean,
+        stats: IntArray
+    ) {
+        if (node == null || depth > 64 || stats[0] >= 2500 || outLines.size >= 240) return
+        stats[0] += 1
+        if (depth > stats[1]) stats[1] = depth
+        val enabled = ancestorEnabled && node.isEnabled
+        val clickable = ancestorClickable || node.isClickable
+
+        val text = node.text?.toString()?.trim().orEmpty()
+        val desc = node.contentDescription?.toString()?.trim().orEmpty()
+        val display = if (text.isNotBlank()) text else desc
+        val inBaeminCta = ancestorInBaeminCta ||
+            desc == "ai-mode-delivery-status-cta-button" ||
+            desc.contains("delivery-status-cta", ignoreCase = true) ||
+            desc.contains("delivery_status_cta", ignoreCase = true)
+
+        if (text.isNotBlank()) {
+            val cleaned = text.replace("\n", " ").replace(Regex("\\s+"), " ").take(120)
+            if (outLines.lastOrNull() != cleaned) outLines.add(cleaned)
+        } else if (desc.isNotBlank()) {
+            val cleaned = desc.replace("\n", " ").replace(Regex("\\s+"), " ").take(120)
+            if (outLines.lastOrNull() != cleaned) outLines.add("[desc] $cleaned")
+        }
+
+        if (display.isNotBlank() && outCtas.size < 16) {
+            val kind = classifyCtaText(display)
+            if (kind != null) {
+                val rect = Rect()
+                node.getBoundsInScreen(rect)
+                if (inBaeminCta) {
+                    outCtas.add(
+                        CtaCandidate(
+                            kind = kind,
+                            label = display.replace("\n", " ").take(24),
+                            bottomY = rect.bottom.takeIf { it > 0 } ?: screenH,
+                            topY = rect.top,
+                            clickable = true,
+                            isPrimaryContainer = true
+                        )
+                    )
+                } else if (node.isVisibleToUser && (enabled || kind == CtaKind.PICKUP_COMPLETE)) {
+                    val isVisibleArea = rect.bottom <= 0 || rect.bottom > (screenH * 0.15).toInt()
+                    val isBottomZone = rect.bottom > 0 && rect.top >= (screenH * 0.35).toInt()
+                    val isSlideText = display.replace(Regex("\\s+"), "").contains("밀어서")
+                    if (isVisibleArea && (isBottomZone || clickable || isSlideText)) {
+                        outCtas.add(
+                            CtaCandidate(
+                                kind = kind,
+                                label = display.replace("\n", " ").take(24),
+                                bottomY = rect.bottom,
+                                topY = rect.top,
+                                clickable = clickable,
+                                isPrimaryContainer = false
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        val count = node.childCount
+        for (i in 0 until count) {
+            val child = node.getChild(i) ?: continue
+            try {
+                collectVisibleTextAndCtas(child, outLines, outCtas, depth + 1, screenH, enabled, clickable, inBaeminCta, stats)
+            } finally {
+                child.recycle()
+            }
+        }
+    }
+
+    companion object {
+        private const val PKG_BAEMIN = "com.woowahan.bros"
+        private const val PKG_COUPANG = "com.coupang.mobile.eats.courier"
+        private const val ENDPOINT_SCREEN_SYNC = "/api/webhook/screen-sync"
+        private const val ENDPOINT_MISSION = "/api/webhook/mission"
+
+        private val BAEMIN_DATE_REGEX = Regex("""(\d{1,2})\s*월\s*(\d{1,2})\s*일""")
+        private val BAEMIN_ITEM_YEAR_REGEX = Regex("""(20\d{2})[.\-/]\s*(\d{1,2})[.\-/]\s*(\d{1,2})""")
+        private val SLASH_DATE_REGEX = Regex("""(?<!\d)(\d{1,2})/(\d{1,2})(?!\d)""")
+        private val DOT_DATE_REGEX = Regex("""(?<!\d)(\d{1,2})\.\s*(\d{1,2})(?!\d)""")
+        private val COUNT_REGEX = Regex("""(\d+)\s*건""")
+        private val WON_REGEX = Regex("""([\d,]+)\s*원""")
+        private val COUPANG_DAILY_REGEX =
+            Regex("""(\d{1,2})/(\d{1,2})\s+[월화수목금토일]\s+배달\s+(\d+)\s*건\s+([\d,]+)\s*원""")
+        private val ORDER_CODE_REGEX = Regex("""^[A-Z0-9]{5,8}$""")
+        private val SHORT_ORDER_SUFFIX_REGEX = Regex("""^[A-Z0-9]{3,6}$""")
+
+        private val NON_RIDE_SCREEN_MARKERS = listOf(
+            "배달내역", "마이페이지", "내 수입", "일별 배달 수수료", "상세 수입 내역", "완료 시간",
+            "정산내역", "정산 내역",
+            "배달미션", "오늘미션", "오늘 미션", "미션 내역", "프로모션", "공지사항", "친구초대"
+        )
+        private val DELIVER_DONE_BANNERS = listOf(
+            "전달 완료 되었", "전달완료 되었", "전달 완료되었", "전달완료되었",
+            "배달 완료 되었", "배달완료 되었", "배달 완료되었", "배달완료되었",
+            "전달이 완료", "배달이 완료",
+            "전달을 완료했", "배달을 완료했", "전달을 완료하였", "배달을 완료하였",
+            "전달 완료했", "배달 완료했", "수고하셨습니다"
+        )
+        private val DELIVERING_STATUS_MARKERS = listOf(
+            "고객님께 배달중", "고객님께 배달 중", "고객에게 배달중", "고객에게 배달 중",
+            "고객님께 이동중", "고객님께 이동 중", "전달지로 이동", "배달지로 이동",
+            "고객님께 전달해주", "음식을 전달해주", "상품을 전달해주"
+        )
+        private val COOK_WAIT_STATUS_MARKERS = listOf(
+            "조리중", "조리 중", "조리대기", "조리 대기", "픽업 대기", "픽업대기",
+            "음식 준비중", "음식 준비 중", "매장 도착 완료", "가게 도착 완료", "픽업지 도착 완료",
+            "조리 완료 예정", "조리완료 예정",
+            "음식을 픽업해주세요", "상품을 픽업해주세요", "가게에서 픽업해주세요", "매장에서 픽업해주세요",
+            "QR코드를 스캔", "QR 코드를 스캔", "QR코드 스캔", "QR 스캔", "바코드를 스캔", "바코드 스캔"
+        )
+        private val OFFER_BUTTON_EXACT_LINES = setOf(
+            "모두 거절", "모두 수락", "배차 거절", "배차거절", "배차 수락", "배차수락",
+            "콜 거절", "콜거절", "콜 수락", "콜수락", "거절하기", "수락하기",
+            "즉시배정", "신규배달",
+            "배정받은 배달이 없습니다.", "배정받은 배달이 없습니다",
+            "현재 대기 중인 배달이 없어요.", "현재 대기 중인 배달이 없어요"
+        )
+        private val ACTIVE_ORDER_EXACT_LINES = setOf(
+            "주문정보", "주문번호", "주문 번호", "주문금액", "가게명", "메뉴금액",
+            "고객 요청사항", "고객요청사항", "픽업지", "전달지", "픽업지로 이동해주세요",
+            "배달 사진 촬영", "전달 사진 촬영", "배달목록", "배달 방법",
+            "고객님께 배달중", "고객님께 배달 중"
+        )
+        private val WAITING_SCREEN_MARKERS = listOf(
+            "배차를 받아보세요", "바쁨 지역으로 이동", "새로운 대기배달", "가까운 배차를 찾고", "배차를 찾고 있",
+            "온라인 상태입니다", "가까운 주문을 찾는 중", "대기 주문 탭", "배달을 시작해보세요",
+            "운행종료됨", "안전모를 착용해주세요",
+            "배차 대기", "배차대기", "배달 대기", "배달대기", "콜 대기", "콜대기",
+            "배차를 기다리", "배달을 기다리", "새로운 배달을 찾", "신규 배차 대기", "배달 수락 대기"
+        )
+
+        private val SETTLEMENT_SCREEN_TOKENS = listOf(
+            "정산내역", "정산 내역", "정산상세", "정산 상세", "정산명세", "정산 명세", "정산서",
+            "지급내역", "지급 내역", "원천징수", "고용보험", "산재보험", "공제합계", "실지급액",
+            "지급계좌", "입금계좌"
+        )
+        private val MISSION_ACHIEVED_TOKENS = listOf(
+            "달성 완료", "달성완료", "지급 완료", "지급완료", "미션 달성", "미션 성공",
+            "보상 지급", "지급됨", "획득 완료", "달성", "성공"
+        )
+        private val MISSION_REJECT_WORDS = listOf(
+            "최대", "친구초대", "친구랑", "초대", "진행중", "진행 중",
+            "남았", "남음", "도전", "미달성", "실패", "만료", "더 배달", "취소", "받는 법", "예정", "달성 시",
+            "정산", "실지급", "지급액", "공제", "원천징수", "보험료", "입금", "계좌", "배달료", "배달비", "수수료"
+        )
+        private val BOILERPLATE_PHRASES = listOf(
+            "조회할 수 있습니다", "이내", "기준", "안내", "확인하세요", "유의사항", "자세히", "더보기"
+        )
+        private val MISSION_PURE_STATUS = setOf(
+            "달성", "달성 완료", "달성완료", "성공", "미션 성공", "미션 달성", "지급", "지급 완료", "지급완료", "완료"
+        )
+
+        private const val DUMP_FILE_NAME = "accessibility_diag_dumps.txt"
+        private const val MAX_FILE_BYTES = 24 * 1024
+        private const val PREF_NAME = "rider_diag_prefs"
+        private const val KEY_DIAG_ENABLED = "diag_dump_enabled"
+
+        fun isDiagModeEnabled(context: Context): Boolean {
+            return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_DIAG_ENABLED, false)
+        }
+
+        fun setDiagModeEnabled(context: Context, enabled: Boolean) {
+            context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_DIAG_ENABLED, enabled)
+                .apply()
+        }
+
+        @Synchronized
+        fun appendDump(context: Context, block: String) {
+            val file = File(context.filesDir, DUMP_FILE_NAME)
+            val existing = if (file.exists()) runCatching { file.readText() }.getOrDefault("") else ""
+            val combined = block + "\n" + existing
+            val trimmed = if (combined.length > MAX_FILE_BYTES) {
+                combined.substring(0, MAX_FILE_BYTES)
+            } else {
+                combined
+            }
+            runCatching { file.writeText(trimmed) }
+        }
+
+        @Synchronized
+        fun readDumps(context: Context): String {
+            val file = File(context.filesDir, DUMP_FILE_NAME)
+            if (!file.exists()) return ""
+            return runCatching { file.readText() }.getOrDefault("")
+        }
+
+        @Synchronized
+        fun clearDumps(context: Context) {
+            val file = File(context.filesDir, DUMP_FILE_NAME)
+            if (file.exists()) runCatching { file.delete() }
+        }
+    }
+}

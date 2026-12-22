@@ -1,0 +1,1444 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>배달 수익 통합 대시보드 | 배민커넥트 · 쿠팡이츠</title>
+  <link rel="stylesheet" href="/styles.css?v=20261213f" />
+</head>
+<body>
+  <div class="quick-bar-wrap">
+    <nav class="quick-bar" aria-label="yhlee.cloud 서비스 바로가기">
+      <div class="quick-bar-scroll">
+        <a class="qb-item qb-primary" href="https://mail.yhlee.cloud">
+          <span class="qb-ico qb-ico-mail" aria-hidden="true">
+            <svg class="qb-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2.5" y="4.5" width="15" height="11" rx="2"/>
+              <path d="M3.5 6l6.5 4.8L16.5 6"/>
+            </svg>
+          </span>
+          <span class="qb-label">메일</span>
+        </a>
+        <a class="qb-item qb-primary qb-active" href="https://delivery.yhlee.cloud" aria-current="page">
+          <span class="qb-ico qb-ico-delivery" aria-hidden="true">
+            <svg class="qb-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3.5 14.5h13"/>
+              <path d="M5 11.5l3.5-3.5 3 2.5 4-4.5"/>
+              <path d="M13 6h2.5v2.5"/>
+            </svg>
+          </span>
+          <span class="qb-label">배달</span>
+        </a>
+        <a class="qb-item qb-primary" href="https://blog.naver.com/PostList.naver?blogId=bulldak02&amp;from=postList&amp;categoryNo=50" target="_blank" rel="noopener noreferrer">
+          <span class="qb-ico qb-ico-blog" aria-hidden="true">
+            <svg class="qb-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4.5 3.5h8l3 3v10a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1v-12a1 1 0 0 1 1-1z"/>
+              <path d="M7 9.5h6M7 13h4"/>
+            </svg>
+          </span>
+          <span class="qb-label">블로그</span>
+        </a>
+        <span class="qb-sep" aria-hidden="true"></span>
+        <a class="qb-item qb-text" href="https://yhlee.cloud">홈</a>
+        <a class="qb-item qb-text" href="https://auth.yhlee.cloud">로그인</a>
+        <a class="qb-item qb-text" href="https://omok.yhlee.cloud">오목</a>
+        <a class="qb-item qb-text" href="https://tetris.yhlee.cloud">테트리스</a>
+        <a class="qb-item qb-text" href="https://arcade.yhlee.cloud">오락실</a>
+        <a class="qb-item qb-text" href="https://github.com/bulldak02" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </div>
+    </nav>
+  </div>
+
+  <div id="auth-screen" class="auth-screen hidden">
+    <div class="auth-card card">
+      <nav class="portal-nav" aria-label="서비스 이동">
+        <a href="https://yhlee.cloud" class="portal-link">yhlee.cloud</a>
+        <a href="https://mail.yhlee.cloud" class="portal-link">메일</a>
+        <a href="https://delivery.yhlee.cloud" class="portal-link active">배달</a>
+        <a href="https://omok.yhlee.cloud" class="portal-link">오목</a>
+        <a href="https://arcade.yhlee.cloud" class="portal-link">오락실</a>
+      </nav>
+      <div class="auth-brand">
+        <div class="brand-emblem" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+            <path d="M5 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0M15 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0M5 17H3v-4l2-5h7l3 5h4a2 2 0 0 1 2 2v2h-2" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <h1><a href="/" class="brand-title-link" title="새로고침">배달 수익 통합 대시보드</a></h1>
+        <p class="subtitle">배민커넥트 · 쿠팡이츠 · 주유비 실시간 통합 분석</p>
+      </div>
+
+      <div class="view-tabs auth-tabs">
+        <button id="auth-tab-login" class="tab-btn active" type="button">로그인</button>
+        <button id="auth-tab-register" class="tab-btn" type="button">회원가입 신청</button>
+      </div>
+
+      <form id="login-form" class="auth-form">
+        <label>
+          <span>아이디</span>
+          <input type="text" id="login-username" required autocomplete="username" placeholder="아이디 입력" />
+        </label>
+        <label>
+          <span>비밀번호</span>
+          <input type="password" id="login-password" required autocomplete="current-password" placeholder="비밀번호 입력" />
+        </label>
+        <div id="auth-error" class="auth-msg error hidden"></div>
+        <button type="submit" class="btn btn-cta full-width">보안 로그인</button>
+        <div class="auth-divider"><span>또는</span></div>
+        <a href="/api/auth/sso/login" class="btn btn-sso full-width">🔐 yhlee.cloud 통합 로그인 (SSO)</a>
+      </form>
+
+      <form id="register-form" class="auth-form hidden">
+        <label>
+          <span>아이디 (영문 소문자·숫자 3~32자)</span>
+          <input type="text" id="reg-username" required autocomplete="username" placeholder="예: yhlee" />
+        </label>
+        <label>
+          <span>이메일</span>
+          <input type="email" id="reg-email" required autocomplete="email" placeholder="예: rider@example.com" />
+        </label>
+        <label>
+          <span>비밀번호 (6자 이상)</span>
+          <input type="password" id="reg-password" required autocomplete="new-password" placeholder="6자 이상 입력" />
+        </label>
+        <label>
+          <span>비밀번호 확인</span>
+          <input type="password" id="reg-password2" required autocomplete="new-password" placeholder="비밀번호 재입력" />
+        </label>
+        <p class="muted auth-hint">신규 가입은 <strong>yhlee@yhlee.cloud</strong> 승인 후 로그인할 수 있습니다.</p>
+        <div id="reg-msg" class="auth-msg hidden"></div>
+        <button type="submit" class="btn btn-cta full-width">가입 승인 요청</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="app-shell" class="app-shell hidden">
+    <div id="print-header" class="print-only print-header">
+      <h1 id="print-title">배달 수익 리포트</h1>
+      <p id="print-meta"></p>
+    </div>
+    <header class="topbar card">
+      <div class="topbar-main">
+        <div class="brand">
+          <div class="brand-emblem" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+              <path d="M5 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0M15 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0M5 17H3v-4l2-5h7l3 5h4a2 2 0 0 1 2 2v2h-2" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
+          <div>
+            <h1><a href="/" class="brand-title-link" title="새로고침">배달 수익 통합 대시보드</a></h1>
+            <p class="subtitle">배민커넥트 &amp; 쿠팡이츠 실시간 통합 분석</p>
+          </div>
+        </div>
+
+        <div class="view-tabs" role="tablist" aria-label="화면 전환">
+          <button id="tab-dashboard" class="tab-btn active" data-view="dashboard" type="button">대시보드</button>
+          <button id="tab-calendar" class="tab-btn" data-view="calendar" type="button">달력 보기</button>
+          <button id="tab-fuel" class="tab-btn" data-view="fuel" type="button">주유 관리</button>
+          <button id="tab-maintenance" class="tab-btn" data-view="maintenance" type="button">🔧 정비 관리</button>
+          <button id="tab-ride" class="tab-btn" data-view="ride" type="button">🛵 운행·단속</button>
+        </div>
+
+        <div class="topbar-primary-actions">
+          <button id="btn-add" class="btn btn-cta" type="button">+ 수익 등록</button>
+          <button id="btn-add-mission" class="btn btn-mission" type="button">🏆 + 미션</button>
+          <button id="btn-admin-users" class="btn btn-ghost hidden" type="button">가입 승인</button>
+          <span class="user-pill"><i class="status-dot"></i><span id="current-user-badge"></span></span>
+          <button id="btn-logout" class="btn btn-ghost" type="button">로그아웃</button>
+        </div>
+      </div>
+
+      <div class="topbar-divider"></div>
+
+      <div class="topbar-utility">
+        <nav class="portal-nav inline" aria-label="서비스 이동">
+          <a href="https://yhlee.cloud" class="portal-link">yhlee.cloud</a>
+          <a href="https://mail.yhlee.cloud" class="portal-link">메일</a>
+          <a href="https://delivery.yhlee.cloud" class="portal-link active">배달</a>
+          <a href="https://omok.yhlee.cloud" class="portal-link">오목</a>
+          <a href="https://arcade.yhlee.cloud" class="portal-link">오락실</a>
+        </nav>
+
+        <div class="utility-actions">
+          <button id="btn-ocr" class="btn btn-ghost btn-tool" type="button">📷 스캔 / 명세서</button>
+          <button id="btn-webhook" class="btn btn-ghost btn-tool" type="button">⚡ 자동화 설정</button>
+          <button id="btn-app-download" class="btn btn-ghost btn-tool" type="button">📱 앱 다운로드</button>
+          <details id="tools-menu" class="tools-menu">
+            <summary class="btn btn-ghost btn-tool">▾ 내보내기 · 도구</summary>
+            <div class="tools-dropdown card">
+              <button id="btn-import-csv" class="dropdown-item" type="button">📥 CSV 가져오기</button>
+              <button id="btn-export-csv" class="dropdown-item" type="button">📤 CSV 내보내기</button>
+              <button id="btn-pdf-dashboard" class="dropdown-item" type="button">📄 대시보드 PDF 출력</button>
+              <button id="btn-pdf-calendar" class="dropdown-item" type="button">🗓️ 달력 PDF 출력</button>
+              <div class="dropdown-sep"></div>
+              <button id="btn-seed" class="dropdown-item" type="button" title="최근 14일 샘플 데이터를 추가합니다">✨ 14일 샘플 데이터 추가</button>
+            </div>
+          </details>
+        </div>
+      </div>
+    </header>
+
+    <div id="dashboard-view">
+    <section class="filter-bar card">
+      <div class="preset-group" role="group" aria-label="기간 프리셋">
+        <button class="preset-btn" data-preset="today" type="button">오늘</button>
+        <button class="preset-btn" data-preset="yesterday" type="button">어제</button>
+        <button class="preset-btn" data-preset="7d" type="button">최근 7일</button>
+        <button class="preset-btn active" data-preset="month" type="button">이번 달</button>
+        <button class="preset-btn" data-preset="all" type="button">전체</button>
+        <div class="day-picker-inline" role="group" aria-label="하루씩 이동">
+          <button id="dash-prev-day" class="btn btn-sm btn-ghost" type="button" title="이전 날">&lt; 전날</button>
+          <input type="date" id="filter-day" aria-label="하루 선택" />
+          <button id="dash-next-day" class="btn btn-sm btn-ghost" type="button" title="다음 날">다음날 &gt;</button>
+        </div>
+        <div class="month-picker-inline" role="group" aria-label="월별 이동">
+          <button id="dash-prev-month" class="btn btn-sm btn-ghost" type="button" title="이전 달">&lt;</button>
+          <input type="month" id="filter-month" aria-label="월 선택" />
+          <button id="dash-next-month" class="btn btn-sm btn-ghost" type="button" title="다음 달">&gt;</button>
+        </div>
+      </div>
+      <div class="filter-inputs">
+        <label class="field-inline">
+          <span>시작일</span>
+          <input type="date" id="filter-start" />
+        </label>
+        <label class="field-inline">
+          <span>종료일</span>
+          <input type="date" id="filter-end" />
+        </label>
+        <select id="filter-platform" aria-label="플랫폼 필터">
+          <option value="">전체 플랫폼</option>
+          <option value="baemin">배민커넥트</option>
+          <option value="coupang">쿠팡이츠</option>
+        </select>
+        <input type="search" id="filter-search" name="dashboard_memo_query" autocomplete="off" readonly placeholder="메모 또는 날짜 검색..." />
+        <button id="btn-filter-apply" class="btn btn-primary btn-sm" type="button">조회</button>
+      </div>
+    </section>
+
+    <section class="bento-top-grid">
+      <article class="goal-card card">
+        <div class="goal-header">
+          <div class="goal-title-wrap">
+            <span class="goal-label">🎯 이번 달 목표 달성률</span>
+            <strong id="goal-progress-text" class="goal-numbers">0원 / 3,000,000원 (0%)</strong>
+          </div>
+          <button id="btn-edit-goal" class="btn btn-sm btn-ghost" type="button">목표 수정</button>
+        </div>
+        <div class="progress-track">
+          <div id="goal-progress-bar" class="progress-fill" style="width: 0%"></div>
+        </div>
+      </article>
+
+      <article class="fuel-snapshot-card card">
+        <div class="goal-header">
+          <span class="goal-label">⛽ 주유·정비·세금 현황 (자동 차감)</span>
+          <div class="filter-group">
+            <button id="btn-dash-tax-cfg" type="button" class="btn btn-sm btn-ghost">🧾 세금</button>
+            <button id="btn-dash-fuel-more" type="button" class="btn btn-sm btn-ghost">주유 &rarr;</button>
+            <button id="btn-dash-maint-more" type="button" class="btn btn-sm btn-ghost">정비 &rarr;</button>
+          </div>
+        </div>
+        <div class="fuel-mini-grid">
+          <div><span>총 주유비</span><strong id="dash-fuel-cost" class="text-negative">-0원</strong></div>
+          <div><span>총 정비비</span><strong id="dash-maint-cost" class="text-negative">-0원</strong></div>
+          <div><span>예상 세금·보험</span><strong id="dash-tax-cost" class="text-negative">-0원</strong></div>
+          <div><span>주유 / 정비 건수</span><strong id="dash-fuel-liters">0회 · 0건</strong></div>
+        </div>
+      </article>
+    </section>
+
+    <section class="kpi-grid">
+      <article class="kpi-card kpi-hero card">
+        <div class="kpi-top">
+          <span id="kpi-net-title" class="kpi-label">총 순수익 (주유·정비·세금 차감)</span>
+          <span class="kpi-badge positive">실수령</span>
+        </div>
+        <strong id="kpi-total-net" class="kpi-value">0원</strong>
+        <span id="kpi-net-sub" class="kpi-sub">선택 기간 기준</span>
+      </article>
+      <article class="kpi-card card">
+        <div class="kpi-top">
+          <span class="kpi-label">총 배달 건수</span>
+          <span class="kpi-badge primary">통합</span>
+        </div>
+        <strong id="kpi-total-deliveries" class="kpi-value">0건</strong>
+        <span id="kpi-deliveries-sub" class="kpi-sub">배민 0 · 쿠팡 0</span>
+      </article>
+      <article class="kpi-card card">
+        <div class="kpi-top">
+          <span class="kpi-label">평균 건당 단가</span>
+          <span class="kpi-badge baemin">건당</span>
+        </div>
+        <strong id="kpi-avg-delivery" class="kpi-value">0원</strong>
+        <span class="kpi-sub">순수익 ÷ 총 배달 건수</span>
+      </article>
+      <article class="kpi-card card">
+        <div class="kpi-top">
+          <span class="kpi-label">시간당 수익 (시급)</span>
+          <span class="kpi-badge coupang">효율</span>
+        </div>
+        <strong id="kpi-hourly-rate" class="kpi-value">0원/h</strong>
+        <span id="kpi-work-hours" class="kpi-sub">총 운행 0시간 0분</span>
+      </article>
+    </section>
+
+    <section class="platform-grid">
+      <article class="platform-card card baemin-border">
+        <div class="platform-header">
+          <div class="platform-title">
+            <span class="platform-pill baemin">배민커넥트</span>
+            <span id="baemin-share" class="share-badge">0%</span>
+          </div>
+          <strong id="baemin-net" class="platform-net">0원</strong>
+        </div>
+        <div class="platform-metrics">
+          <div><span>배달 건수</span><strong id="baemin-count">0건</strong></div>
+          <div><span>건당 평균</span><strong id="baemin-avg">0원</strong></div>
+          <div><span>시간당 수익</span><strong id="baemin-hourly">0원</strong></div>
+          <div><span>기본 배달료</span><strong id="baemin-base">0원</strong></div>
+          <div><span>프로모션/수당</span><strong id="baemin-promo" class="text-positive">+0원</strong></div>
+          <div><span>공제액(보험 등)</span><strong id="baemin-deduction" class="text-negative">-0원</strong></div>
+        </div>
+      </article>
+
+      <article class="platform-card card coupang-border">
+        <div class="platform-header">
+          <div class="platform-title">
+            <span class="platform-pill coupang">쿠팡이츠 배달파트너</span>
+            <span id="coupang-share" class="share-badge">0%</span>
+          </div>
+          <strong id="coupang-net" class="platform-net">0원</strong>
+        </div>
+        <div class="platform-metrics">
+          <div><span>배달 건수</span><strong id="coupang-count">0건</strong></div>
+          <div><span>건당 평균</span><strong id="coupang-avg">0원</strong></div>
+          <div><span>시간당 수익</span><strong id="coupang-hourly">0원</strong></div>
+          <div><span>기본 배달료</span><strong id="coupang-base">0원</strong></div>
+          <div><span>프로모션/미션</span><strong id="coupang-promo" class="text-positive">+0원</strong></div>
+          <div><span>공제액(보험 등)</span><strong id="coupang-deduction" class="text-negative">-0원</strong></div>
+        </div>
+      </article>
+    </section>
+
+    <section class="charts-grid">
+      <article class="card chart-card">
+        <div class="card-header">
+          <h2>일별 수익 추이</h2>
+          <div class="legend">
+            <span><i class="dot baemin"></i>배민커넥트</span>
+            <span><i class="dot coupang"></i>쿠팡이츠</span>
+          </div>
+        </div>
+        <div id="daily-chart-container" class="chart-box"></div>
+      </article>
+
+      <article class="card chart-card">
+        <div class="card-header">
+          <h2>플랫폼별 수익 비중</h2>
+        </div>
+        <div id="donut-chart-container" class="chart-box donut-box"></div>
+      </article>
+    </section>
+
+    <section class="card table-card">
+      <div class="card-header">
+        <h2>수익 상세 내역</h2>
+        <span id="table-count" class="muted">총 0건</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>날짜</th>
+              <th>플랫폼</th>
+              <th class="num">건수</th>
+              <th class="num">기본료</th>
+              <th class="num">프로모션</th>
+              <th class="num">공제액</th>
+              <th class="num">순수익</th>
+              <th class="num">운행시간</th>
+              <th>메모</th>
+              <th class="actions-col">관리</th>
+            </tr>
+          </thead>
+          <tbody id="earnings-tbody">
+            <tr>
+              <td colspan="10" class="empty-cell">데이터를 불러오는 중...</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    </div>
+
+    <section id="calendar-view" class="hidden">
+      <div class="card calendar-header-card">
+        <div class="calendar-nav">
+          <button id="cal-prev" class="btn btn-ghost btn-sm">&lt; 이전 달</button>
+          <h2 id="cal-month-title" class="cal-title">2026년 11월</h2>
+          <button id="cal-next" class="btn btn-ghost btn-sm">다음 달 &gt;</button>
+          <button id="cal-today" class="btn btn-ghost btn-sm">이번 달</button>
+        </div>
+        <div id="cal-month-stats" class="cal-month-stats">
+          <span>월 순수익 <strong id="cal-total-net">0원</strong></span>
+          <span>주유비 <strong id="cal-total-fuel" class="text-negative">-0원</strong></span>
+          <span>총 배달 <strong id="cal-total-count">0건</strong></span>
+          <span>운행일 <strong id="cal-work-days">0일</strong></span>
+          <span>일 평균 <strong id="cal-daily-avg">0원</strong></span>
+        </div>
+      </div>
+
+      <div class="card calendar-card">
+        <div class="calendar-weekdays">
+          <div class="sun">일</div>
+          <div>월</div>
+          <div>화</div>
+          <div>수</div>
+          <div>목</div>
+          <div>금</div>
+          <div class="sat">토</div>
+        </div>
+        <div id="calendar-grid" class="calendar-grid"></div>
+      </div>
+    </section>
+
+    <section id="fuel-view" class="hidden">
+      <section class="controls card">
+        <div class="filter-group">
+          <button id="fuel-preset-month" class="btn btn-ghost btn-sm" type="button">이번 달</button>
+          <button id="fuel-preset-all" class="btn btn-ghost btn-sm" type="button">전체</button>
+          <label class="inline-field">
+            <span>운행 수단</span>
+            <select id="fuel-vehicle-type" aria-label="주유 파밍 운행 수단">
+              <option value="motorcycle">🛵 오토바이 (2만원 미만 자동기록)</option>
+              <option value="car">🚗 자동차 (2만원 이상 포함 전체)</option>
+            </select>
+          </label>
+        </div>
+        <div class="filter-group">
+          <label class="inline-field">
+            <span>시작일</span>
+            <input type="date" id="fuel-start" />
+          </label>
+          <label class="inline-field">
+            <span>종료일</span>
+            <input type="date" id="fuel-end" />
+          </label>
+          <button id="btn-fuel-filter" class="btn btn-primary btn-sm" type="button">조회</button>
+        </div>
+        <div class="filter-group">
+          <label class="btn btn-primary btn-sm" style="cursor:pointer;">
+            📷 영수증 촬영
+            <input type="file" id="fuel-camera-input" accept="image/*" capture="environment" hidden />
+          </label>
+          <label class="btn btn-ghost btn-sm" style="cursor:pointer;">
+            🖼️ 갤러리 선택
+            <input type="file" id="fuel-file-input" accept="image/*" hidden />
+          </label>
+          <button id="btn-fuel-add" class="btn btn-ghost btn-sm" type="button">+ 직접 입력</button>
+          <button id="btn-fuel-webhook-open" class="btn btn-ghost btn-sm" type="button">🤖 결제알림 자동연동</button>
+        </div>
+      </section>
+
+      <div id="fuel-scan-status" class="card hidden" style="margin-bottom:16px;padding:12px 16px;">
+        <span id="fuel-scan-msg">영수증을 분석하는 중입니다...</span>
+      </div>
+
+      <section class="kpi-grid">
+        <article class="card kpi-card">
+          <div class="kpi-label">총 주유비</div>
+          <div id="fuel-kpi-cost" class="kpi-value">0원</div>
+          <div id="fuel-kpi-cost-sub" class="kpi-sub">선택 기간 합계 (2만원 이상 자동차 제외)</div>
+        </article>
+        <article class="card kpi-card">
+          <div class="kpi-label">총 주유량</div>
+          <div id="fuel-kpi-liters" class="kpi-value">0.00 L</div>
+          <div class="kpi-sub">누적 주유 리터</div>
+        </article>
+        <article class="card kpi-card">
+          <div class="kpi-label">평균 리터당 단가</div>
+          <div id="fuel-kpi-unit" class="kpi-value">0원/L</div>
+          <div class="kpi-sub">총 주유비 ÷ 총 주유량</div>
+        </article>
+        <article class="card kpi-card">
+          <div class="kpi-label">주유 횟수</div>
+          <div id="fuel-kpi-count" class="kpi-value">0회</div>
+          <div id="fuel-kpi-count-sub" class="kpi-sub">오토바이 주유 등록 건수</div>
+        </article>
+      </section>
+
+      <section class="card table-card">
+        <div class="card-header">
+          <h2>주유 이력</h2>
+          <span id="fuel-table-count" class="muted">총 0건</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>날짜</th>
+                <th>주유소</th>
+                <th>유종</th>
+                <th class="num">주유량(L)</th>
+                <th class="num">단가(원/L)</th>
+                <th class="num">주유금액</th>
+                <th class="num">누적거리(km)</th>
+                <th>메모</th>
+                <th class="actions-col">관리</th>
+              </tr>
+            </thead>
+            <tbody id="fuel-tbody">
+              <tr>
+                <td colspan="9" class="empty-cell">데이터를 불러오는 중...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+
+    <!-- 정비 관리 화면 -->
+    <section id="maintenance-view" class="hidden">
+      <section class="filters card">
+        <div class="filter-group">
+          <button id="maint-preset-month" class="chip" type="button">이번 달</button>
+          <button id="maint-preset-6m" class="chip" type="button">최근 6개월</button>
+          <button id="maint-preset-all" class="chip active" type="button">전체</button>
+          <label class="field-inline">
+            <span class="field-label">분류</span>
+            <select id="maint-filter-category">
+              <option value="all">전체 분류</option>
+              <option value="엔진오일">엔진오일</option>
+              <option value="브레이크 패드">브레이크 패드</option>
+              <option value="타이어">타이어</option>
+              <option value="구동계/벨트/체인">구동계/벨트/체인</option>
+              <option value="배터리/전기">배터리/전기</option>
+              <option value="점화플러그/필터">점화플러그/필터</option>
+              <option value="사고/외장 수리">사고/외장 수리</option>
+              <option value="정기점검/소모품">정기점검/소모품</option>
+              <option value="기타">기타</option>
+            </select>
+          </label>
+        </div>
+        <div class="filter-group">
+          <label class="field-inline">
+            <span class="field-label">시작</span>
+            <input type="date" id="maint-start" />
+          </label>
+          <label class="field-inline">
+            <span class="field-label">종료</span>
+            <input type="date" id="maint-end" />
+          </label>
+          <button id="btn-maint-filter" class="btn btn-primary btn-sm" type="button">조회</button>
+        </div>
+        <div class="filter-group">
+          <button id="btn-maint-add" class="btn btn-cta btn-sm" type="button">🔧 + 정비 등록</button>
+        </div>
+      </section>
+
+      <section class="kpi-grid">
+        <article class="card kpi-card">
+          <div class="kpi-label">총 정비 지출</div>
+          <div id="maint-kpi-cost" class="kpi-value">0원</div>
+          <div class="kpi-sub">선택 기간 정비 비용 합계</div>
+        </article>
+        <article class="card kpi-card">
+          <div class="kpi-label">정비 횟수</div>
+          <div id="maint-kpi-count" class="kpi-value">0건</div>
+          <div class="kpi-sub">등록된 정비 이력 건수</div>
+        </article>
+        <article class="card kpi-card">
+          <div class="kpi-label">최근 누적 주행거리</div>
+          <div id="maint-kpi-odo" class="kpi-value">0 km</div>
+          <div class="kpi-sub">정비 이력 기준 최고 km</div>
+        </article>
+        <article class="card kpi-card">
+          <div class="kpi-label">다음 교체 예정</div>
+          <div id="maint-kpi-next" class="kpi-value maint-next-val">미설정</div>
+          <div class="kpi-sub">가장 가까운 예정 km / 날짜</div>
+        </article>
+      </section>
+
+      <section class="card table-card">
+        <div class="card-header">
+          <h2>정비 이력</h2>
+          <span id="maint-table-count" class="muted">총 0건</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>날짜</th>
+                <th>분류</th>
+                <th>정비 항목</th>
+                <th class="num">주행거리(km)</th>
+                <th class="num">비용</th>
+                <th>정비소</th>
+                <th>다음 예정</th>
+                <th>메모</th>
+                <th class="actions-col">관리</th>
+              </tr>
+            </thead>
+            <tbody id="maint-tbody">
+              <tr>
+                <td colspan="9" class="empty-cell">데이터를 불러오는 중...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+
+    <!-- 운행·시급·후면단속 공유 뷰 -->
+    <section id="ride-view" class="hidden">
+      <!-- 웹 실시간 운행 타이머 · 상태별 스톱워치 -->
+      <section class="card web-ride-card">
+        <div class="web-ride-top">
+          <div>
+            <span class="goal-label">⏱️ 실시간 운행 타이머 (콜대기 · 조리대기 · 배달중 · 휴식)</span>
+            <div id="web-ride-status" class="muted">대기 중 · 시작 버튼을 누르거나 웹 연동 APK(v1.5.0)에서 운행하면 자동 기록됩니다.</div>
+          </div>
+          <div class="filter-group">
+            <button id="btn-web-ride-toggle" class="btn btn-cta btn-sm" type="button">▶ 운행 시작</button>
+          </div>
+        </div>
+        <div id="web-ride-phase-row" class="web-ride-phases hidden">
+          <button type="button" class="btn btn-sm phase-btn" data-web-phase="call">🔵 콜대기</button>
+          <button type="button" class="btn btn-sm phase-btn" data-web-phase="cook">🟠 조리대기</button>
+          <button type="button" class="btn btn-sm phase-btn" data-web-phase="deliver">🟢 배달중</button>
+          <button type="button" class="btn btn-sm phase-btn" data-web-phase="paused">⏸ 휴식</button>
+          <button type="button" id="btn-web-order-plus" class="btn btn-sm btn-ghost">+ 완료 1건</button>
+        </div>
+      </section>
+
+      <section class="card filter-bar">
+        <div class="filter-group">
+          <span class="goal-label">🛵 운행 타임라인 · 시급 · 주행거리</span>
+          <label class="field-inline">
+            <span class="field-label">시작</span>
+            <input type="date" id="ride-start" />
+          </label>
+          <label class="field-inline">
+            <span class="field-label">종료</span>
+            <input type="date" id="ride-end" />
+          </label>
+          <button id="btn-ride-filter" class="btn btn-primary btn-sm" type="button">조회</button>
+        </div>
+        <div class="filter-group">
+          <button id="btn-ride-add" class="btn btn-cta btn-sm" type="button">⏱️ + 운행 기록</button>
+        </div>
+      </section>
+
+      <section class="kpi-grid">
+        <article class="card kpi-card">
+          <div class="kpi-label">총 운행 시간</div>
+          <div id="ride-kpi-duration" class="kpi-value">0시간 0분</div>
+          <div id="ride-kpi-sessions" class="kpi-sub">운행 0회</div>
+        </article>
+        <article class="card kpi-card">
+          <div class="kpi-label">총 주행거리 · km당 수익</div>
+          <div id="ride-kpi-distance" class="kpi-value">0.0 km</div>
+          <div id="ride-kpi-won-km" class="kpi-sub">km당 0원</div>
+        </article>
+        <article class="card kpi-card">
+          <div class="kpi-label">콜대기 / 조리대기</div>
+          <div id="ride-kpi-wait" class="kpi-value">0분 / 0분</div>
+          <div class="kpi-sub">대기시간 합계</div>
+        </article>
+        <article class="card kpi-card">
+          <div class="kpi-label">공유 후면단속카메라</div>
+          <div id="cam-kpi-count" class="kpi-value">0개</div>
+          <div class="kpi-sub">배달장부 로컬 앱 자동 동기화</div>
+        </article>
+      </section>
+
+      <section class="card table-card">
+        <div class="card-header">
+          <h2>운행 기록</h2>
+          <span id="ride-table-count" class="muted">총 0건</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>날짜</th>
+                <th>운행 시각</th>
+                <th class="num">운행시간</th>
+                <th class="num">콜대기</th>
+                <th class="num">조리대기</th>
+                <th class="num">주행거리</th>
+                <th class="num">완료건수</th>
+                <th>메모</th>
+                <th class="actions-col">관리</th>
+              </tr>
+            </thead>
+            <tbody id="ride-tbody">
+              <tr><td colspan="9" class="empty-cell">등록된 운행 기록이 없습니다.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card table-card">
+        <div class="card-header">
+          <div>
+            <h2>📷 후면단속카메라 공유 DB (배달장부 로컬 앱 연동)</h2>
+            <p class="muted">현재 위치 제보 또는 공공데이터포털(무인교통단속카메라 CSV)을 일괄 등록하면 로컬 앱에서 GPS 음성 경고를 받을 수 있습니다.</p>
+          </div>
+          <div class="filter-group">
+            <button id="btn-cam-geo" class="btn btn-ghost btn-sm" type="button">📍 현재 위치</button>
+            <button id="btn-cam-add" class="btn btn-cta btn-sm" type="button">📷 + 지점 등록</button>
+            <label class="btn btn-primary btn-sm" for="cam-csv-input">📂 공공데이터 CSV</label>
+            <input type="file" id="cam-csv-input" accept=".csv,text/csv" class="hidden" />
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>위치 / 도로명</th>
+                <th>방향</th>
+                <th class="num">제한속도</th>
+                <th>좌표 (위도, 경도)</th>
+                <th>제보자</th>
+                <th>메모</th>
+                <th class="actions-col">관리</th>
+              </tr>
+            </thead>
+            <tbody id="cam-tbody">
+              <tr><td colspan="7" class="empty-cell">등록된 후면단속 지점이 없습니다.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+  </div>
+
+  <!-- 수익 등록/수정 모달 -->
+  <div id="entry-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content card">
+      <div class="modal-header">
+        <h3 id="modal-title">수익 등록</h3>
+        <button class="icon-btn" data-close-modal="entry-modal">&times;</button>
+      </div>
+      <form id="entry-form" class="form-grid">
+        <input type="hidden" id="entry-id" />
+        <label>
+          <span>날짜 *</span>
+          <input type="date" id="entry-date" required />
+        </label>
+        <label>
+          <span>플랫폼 *</span>
+          <select id="entry-platform" required>
+            <option value="baemin">배민커넥트</option>
+            <option value="coupang">쿠팡이츠 배달파트너</option>
+          </select>
+        </label>
+        <label>
+          <span>배달 건수</span>
+          <input type="number" id="entry-count" min="0" value="0" required />
+        </label>
+        <label>
+          <span>운행 시간 (분)</span>
+          <input type="number" id="entry-minutes" min="0" value="60" required />
+        </label>
+        <label>
+          <span>기본 배달료 (원)</span>
+          <input type="number" id="entry-base" value="0" required />
+        </label>
+        <label>
+          <span>프로모션 / 미션 / 피크 수당 (원)</span>
+          <input type="number" id="entry-promo" value="0" required />
+        </label>
+        <label>
+          <span>공제액 (산재·고용보험 등, 원)</span>
+          <input type="number" id="entry-deduction" min="0" value="0" required />
+        </label>
+        <label>
+          <span>예상 순수익</span>
+          <input type="text" id="entry-net-preview" readonly value="0원" />
+        </label>
+        <label class="full-width">
+          <span>메모</span>
+          <input type="text" id="entry-memo" placeholder="예: 점심 피크, 우천 할증, B마트 등" />
+        </label>
+        <label class="full-width check-inline">
+          <input type="checkbox" id="entry-upsert" />
+          <span>같은 날짜·플랫폼에 기존 내역이 있으면 덮어쓰기 (중복 방지)</span>
+        </label>
+        <div id="entry-ocr-preview" class="full-width ocr-result hidden">
+          <span class="field-label">스캔 인식 원문 (참고용)</span>
+          <pre id="entry-ocr-raw"></pre>
+        </div>
+        <div class="modal-footer full-width">
+          <button type="button" class="btn btn-ghost" data-close-modal="entry-modal">취소</button>
+          <button type="submit" class="btn btn-primary">저장하기</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- CSV 가져오기 모달 -->
+  <div id="csv-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content card">
+      <div class="modal-header">
+        <h3>CSV 일괄 가져오기</h3>
+        <button class="icon-btn" data-close-modal="csv-modal">&times;</button>
+      </div>
+      <div class="csv-body">
+        <p class="muted">
+          헤더 형식: <code>work_date,platform,delivery_count,base_pay,promo_pay,deduction,work_minutes,memo</code><br />
+          플랫폼 컬럼에는 <code>baemin</code>/<code>배민</code> 또는 <code>coupang</code>/<code>쿠팡</code>을 사용할 수 있습니다.
+        </p>
+        <input type="file" id="csv-file-input" accept=".csv,text/csv" />
+        <textarea id="csv-textarea" rows="8" placeholder="work_date,platform,delivery_count,base_pay,promo_pay,deduction,work_minutes,memo&#10;2026-11-27,배민,12,42000,8000,2100,150,점심 피크&#10;2026-11-27,쿠팡,10,36000,6000,1800,130,저녁 피크"></textarea>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-modal="csv-modal">닫기</button>
+          <button type="button" id="btn-submit-csv" class="btn btn-primary">가져오기 실행</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 자동화(Webhook) 설정 모달 -->
+  <div id="webhook-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content card modal-wide">
+      <div class="modal-header">
+        <h3>스마트폰 알림 자동 연동 (Webhook)</h3>
+        <button class="icon-btn" data-close-modal="webhook-modal">&times;</button>
+      </div>
+      <div class="webhook-body">
+        <p class="muted">
+          안드로이드(MacroDroid/Tasker) 또는 아이폰(단축어)에서 배달 완료 알림·정산 입금 알림을 감지해 아래 주소로 전송하면 자동으로 수익이 기록됩니다.
+        </p>
+
+        <div class="webhook-field">
+          <span class="field-label">수익 Webhook 엔드포인트 (POST)</span>
+          <div class="copy-row">
+            <input type="text" id="webhook-url-input" readonly />
+            <button type="button" id="btn-copy-url" class="btn btn-sm btn-ghost">복사</button>
+          </div>
+        </div>
+
+        <div class="webhook-field">
+          <span class="field-label">주유 결제 Webhook 엔드포인트 (POST)</span>
+          <div class="copy-row">
+            <input type="text" id="webhook-fuel-url-input" readonly />
+            <button type="button" id="btn-copy-fuel-url" class="btn btn-sm btn-ghost">복사</button>
+          </div>
+        </div>
+
+        <div class="webhook-field">
+          <span class="field-label">보안 토큰 (Authorization: Bearer &lt;TOKEN&gt;)</span>
+          <div class="copy-row">
+            <input type="password" id="webhook-token-input" readonly />
+            <button type="button" id="btn-toggle-token" class="btn btn-sm btn-ghost">보기</button>
+            <button type="button" id="btn-copy-token" class="btn btn-sm btn-ghost">복사</button>
+            <button type="button" id="btn-rotate-token" class="btn btn-sm btn-ghost text-negative">재발급</button>
+          </div>
+          <span id="webhook-env-note" class="muted hidden">WEBHOOK_TOKEN 환경변수로 관리 중입니다.</span>
+        </div>
+
+        <div class="webhook-guide">
+          <strong>권장 MacroDroid 트리거 설정 (누락/오인식 방지)</strong>
+          <p class="muted">
+            • 배달 앱을 켜둔 상태에서는 푸시 알림이 누락될 수 있고, 수락 전 콜 알림이 섞일 수 있습니다.<br />
+            • <strong>트리거</strong>는 배달 앱 자체 대신 <strong>은행/토스 입금 알림 + SMS 수신</strong>(<code>우아한청년들</code>, <code>쿠팡</code>)만 선택하는 것을 권장합니다.<br />
+            • 서버에서도 미수락 콜(<code>요청</code>·<code>배차</code>·<code>예상</code>·<code>최대</code>)은 자동 차단하고 확정 수익(<code>입금</code>·<code>정산 완료</code>·<code>배달 완료</code>)만 저장합니다.
+          </p>
+          <strong>전송 JSON 예시 (MacroDroid / iOS 단축어)</strong>
+          <pre id="webhook-json-sample">{
+  "app_name": "카카오뱅크",
+  "title": "입금 48,500원",
+  "text": "(주)우아한청년들 정산 입금"
+}</pre>
+          <p class="muted">
+            보안 적용: Bearer 토큰 인증(상수시간 비교) · 분당 30회 요청 제한 · 동일 알림 중복 저장 자동 차단.
+          </p>
+          <strong>서버 꺼짐 대비 2시간 주기 자동 재전송 (배터리 절약형)</strong>
+          <p class="muted">
+            1. <strong>알림 수신 매크로</strong>: <code>POST /api/webhook/fuel</code> 전송 실패(<code>HTTP 200/201</code> 아님) 시, <code>occurred_at</code>(발생 시각)과 함께 로컬 대기열(변수/파일)에 저장합니다.<br />
+            2. <strong>재전송 매크로 (일정 간격: 2시간)</strong>: 데이터 연결 시에만 실행 → 대기열이 비어있지 않으면 먼저 <code>GET /api/health</code>로 서버 생존 여부 확인(200일 때만 전송) → 성공 시 대기열 비우기.<br />
+            • 나중에 재전송해도 <code>occurred_at</code> 기준으로 <strong>원래 결제 날짜</strong>가 유지되며, 중복 전송은 서버가 자동 차단합니다.
+          </p>
+        </div>
+
+        <div class="webhook-test-box">
+          <span class="field-label">연동 테스트 (수익 알림 텍스트 전송)</span>
+          <div class="copy-row">
+            <input type="text" id="webhook-test-text" value="(주)우아한청년들 정산 입금 48,500원" />
+            <button type="button" id="btn-test-webhook" class="btn btn-sm btn-primary">테스트 전송</button>
+          </div>
+        </div>
+
+        <div class="webhook-test-box">
+          <span class="field-label">주유 결제 알림 테스트 (20,000원 이상은 자동차 주유로 자동 제외)</span>
+          <div class="copy-row">
+            <input type="text" id="fuel-webhook-test-text" value="[Web발신] 신한카드 승인 12,000원 12/01 14:20 GS칼텍스 행복주유소" />
+            <button type="button" id="btn-test-fuel-webhook" class="btn btn-sm btn-primary">주유 테스트</button>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" id="btn-webhook-open-apk" class="btn btn-primary">📱 Android 앱 다운로드</button>
+          <button type="button" class="btn btn-ghost" data-close-modal="webhook-modal">닫기</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Android 앱 다운로드 모달 -->
+  <div id="app-download-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content card modal-wide">
+      <div class="modal-header">
+        <h3>📱 Android 전용 앱 다운로드</h3>
+        <button class="icon-btn" data-close-modal="app-download-modal">&times;</button>
+      </div>
+      <div class="webhook-body">
+        <p class="muted">
+          용도에 맞는 버전을 선택해 다운로드하세요. 두 앱은 별도 패키지라 충돌 없이 함께 설치할 수 있습니다.
+        </p>
+
+        <div class="apk-variant-grid">
+          <!-- 1. 웹 연동 버전 -->
+          <div class="apk-variant-card apk-card-web">
+            <div class="apk-card-head">
+              <span class="apk-type-badge apk-tag-web">☁️ 웹 연동 버전</span>
+              <span id="apk-version-badge" class="share-badge">버전 확인 중...</span>
+            </div>
+            <h4 class="apk-card-title">배달·주유 자동기록 (서버 동기화)</h4>
+            <p class="apk-card-desc">
+              <code>delivery.yhlee.cloud</code> 웹 대시보드와 실시간 동기화되며, PC/웹 조회와 메일 푸시 알림까지 지원합니다.
+            </p>
+            <div id="apk-meta-info" class="apk-meta-line muted"></div>
+            <p id="apk-notes-text" class="apk-notes-line muted"></p>
+            <a id="apk-download-link" href="/api/app/download" download="delivery-rider-notifier.apk" class="btn btn-primary apk-dl-btn">
+              ⬇️ 웹 연동 APK 다운로드 (delivery-rider-notifier.apk)
+            </a>
+          </div>
+
+          <!-- 2. 완전 로컬 DB 버전 -->
+          <div class="apk-variant-card apk-card-local">
+            <div class="apk-card-head">
+              <span class="apk-type-badge apk-tag-local">📱 완전 로컬 버전</span>
+              <span id="apk-local-version-badge" class="share-badge">버전 확인 중...</span>
+            </div>
+            <h4 class="apk-card-title">배달장부 로컬 (폰 내부 DB · 지인 배포용)</h4>
+            <p class="apk-card-desc">
+              승인 계정 로그인만 확인하고 <strong>수익·주유 데이터는 100% 휴대폰 내부 SQLite</strong>에만 저장합니다. JSON/CSV 백업·복원 및 오프라인 7일 유예 지원.
+            </p>
+            <div id="apk-local-meta-info" class="apk-meta-line muted"></div>
+            <p id="apk-local-notes-text" class="apk-notes-line muted"></p>
+            <a id="apk-local-download-link" href="/api/app/download/local" download="delivery-ledger-local.apk" class="btn btn-cta apk-dl-btn">
+              ⬇️ 로컬 DB APK 다운로드 (delivery-ledger-local.apk)
+            </a>
+          </div>
+        </div>
+
+        <div class="webhook-guide apk-install-guide">
+          <strong>📋 처음 설치할 때 막히는 2곳 해결 가이드 (최초 1회)</strong>
+          <p class="apk-guide-intro muted">
+            스토어 미등록 개인 앱(APK)에 배달 화면·주유 알림 자동수집 권한이 들어 있어, Android 보안 정책상 최초 1회 아래 순서대로 허용해 주셔야 합니다.
+          </p>
+
+          <ol class="apk-step-list">
+            <li>
+              <strong>1단계 · APK 내려받기 및 출처 허용</strong>
+              <p class="muted">
+                위 버튼으로 APK를 내려받아 실행합니다. 브라우저에서 <strong>「출처를 알 수 없는 앱 설치」</strong> 안내가 뜨면 허용으로 켜주세요.
+              </p>
+            </li>
+            <li>
+              <strong>2단계 · 「기기 보호를 위해 앱 차단됨」이 뜰 때 (Play 프로텍트)</strong>
+              <p class="muted">
+                <code>확인</code> 버튼만 뜨고 설치가 막히면:<br />
+                ① 휴대폰 <strong>Play 스토어</strong> 열기 → 우측 상단 <strong>프로필 아이콘</strong> 탭<br />
+                ② <strong>Play 프로텍트</strong> → 우측 상단 <strong>⚙️(설정)</strong> 탭<br />
+                ③ <strong>「Play 프로텍트로 앱 검사」</strong>를 <strong>잠시 끄기</strong><br />
+                ④ 내려받은 APK를 다시 눌러 <strong>설치 완료</strong> → 설치 후에는 Play 프로텍트를 <strong>다시 켜 두셔도</strong> 앱이 정상 작동합니다.
+              </p>
+            </li>
+            <li>
+              <strong>3단계 · 「앱의 액세스가 거부됨」 회색 잠금 해제 (제한된 설정)</strong>
+              <p class="muted">
+                접근성/알림 스위치가 회색으로 안 눌릴 때:<br />
+                ① 먼저 <strong>접근성 → 설치된 앱</strong>에서 해당 앱을 <strong>한 번 눌러</strong> <code>앱의 액세스가 거부됨</code> 팝업을 띄운 뒤 닫기<br />
+                ② 휴대폰 <strong>설정 → 애플리케이션 → 해당 앱</strong>(<code>배달장부 로컬</code> 또는 <code>배달·주유 자동기록</code>) 열기<br />
+                ③ 우측 상단 <strong>⋮ (점 3개) → 「제한된 설정 허용」</strong> 선택 후 지문/PIN 인증<br />
+                <em>※ ①번 팝업을 한 번 띄워야 ③번 우측 상단 ⋮ 메뉴에 「제한된 설정 허용」이 나타납니다.</em>
+              </p>
+            </li>
+            <li>
+              <strong>4단계 · 앱 로그인 및 자동수집 켜기</strong>
+              <p class="muted">
+                앱을 열어 로그인(신규 지인은 <strong>가입 신청</strong> 후 관리자 승인) → <strong>자동수집</strong> 버튼에서 <strong>배달 화면 자동수집(접근성)</strong>과 <strong>주유 알림 자동수집(알림 접근)</strong>을 켜면 바로 자동 기록됩니다.
+              </p>
+            </li>
+          </ol>
+
+          <p class="apk-guide-foot muted">
+            💡 <strong>업데이트 안내:</strong> 최초 1회 설치 이후 새 버전이 나오면 기존 앱을 지우지 말고 그대로 덮어쓰기 설치하세요. 저장된 로컬 장부 데이터와 권한이 그대로 유지됩니다.
+          </p>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-modal="app-download-modal">닫기</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 웹캠 / 이미지 OCR 스캔 모달 -->
+  <div id="ocr-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content card modal-wide">
+      <div class="modal-header">
+        <h3>웹캠 / 사진 / 명세서 PDF 자동 입력</h3>
+        <button class="icon-btn" data-close-modal="ocr-modal">&times;</button>
+      </div>
+      <div class="ocr-body">
+        <p class="muted">
+          PC 웹캠으로 수익 화면을 촬영하거나, 사진 또는 <strong>배민커넥트 수수료지급 명세서 PDF</strong>를 업로드하면 날짜·건수·배달료·프로모션·공제액을 자동으로 추출합니다.
+        </p>
+        <div class="webhook-field">
+          <div class="copy-row">
+            <span id="ocr-engine-badge" class="share-badge">로컬 OCR (Tesseract)</span>
+            <input type="password" id="gemini-key-input" placeholder="Gemini API 키 입력 (AI 고정밀 인식용, 선택)" />
+            <button type="button" id="btn-save-gemini-key" class="btn btn-sm btn-ghost">키 저장</button>
+          </div>
+          <div class="copy-row">
+            <span class="share-badge">PDF 암호</span>
+            <input type="password" id="ocr-pdf-password" placeholder="암호가 걸린 명세서 PDF인 경우 입력 (예: 생년월일 6자리)" />
+          </div>
+        </div>
+        <div class="camera-box">
+          <video id="ocr-video" autoplay playsinline muted></video>
+          <canvas id="ocr-canvas" class="hidden"></canvas>
+          <div id="ocr-camera-error" class="camera-error hidden"></div>
+        </div>
+        <div class="ocr-actions">
+          <button type="button" id="btn-ocr-capture" class="btn btn-primary">웹캠 촬영 및 인식</button>
+          <button type="button" id="btn-ocr-rotate" class="btn btn-ghost">90° 회전 (<span id="ocr-rotate-deg">0°</span>)</button>
+          <label class="btn btn-ghost file-btn">
+            사진 / 명세서 PDF 업로드 (다중 선택 가능)
+            <input type="file" id="ocr-file-input" accept="image/*,.pdf,application/pdf" multiple class="hidden" />
+          </label>
+        </div>
+        <div id="ocr-progress-text" class="muted hidden"></div>
+        <div id="ocr-result-box" class="ocr-result hidden">
+          <span class="field-label">인식된 원문 텍스트</span>
+          <pre id="ocr-raw-text"></pre>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-modal="ocr-modal">닫기</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 일괄 스캔 결과 확인 모달 (일별 목록용) -->
+  <div id="ocr-batch-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content card modal-wide">
+      <div class="modal-header">
+        <h3>스캔 결과 일괄 확인 및 저장</h3>
+        <button class="icon-btn" data-close-modal="ocr-batch-modal">&times;</button>
+      </div>
+      <div class="ocr-body">
+        <p class="muted" id="ocr-batch-summary">인식된 일별 내역을 확인·수정한 뒤 저장하세요.</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th><input type="checkbox" id="ocr-batch-check-all" checked title="전체 선택/해제" /></th>
+                <th>날짜</th>
+                <th>플랫폼</th>
+                <th class="num">건수</th>
+                <th class="num">기본/정산액</th>
+                <th class="num">프로모션</th>
+                <th class="num">공제액</th>
+                <th>메모</th>
+              </tr>
+            </thead>
+            <tbody id="ocr-batch-tbody"></tbody>
+          </table>
+        </div>
+        <div class="ocr-result">
+          <span class="field-label">인식 요약 / 원문</span>
+          <pre id="ocr-batch-raw"></pre>
+        </div>
+        <div class="modal-footer">
+          <label class="field-inline">
+            <span>중복 날짜 처리</span>
+            <select id="ocr-batch-duplicate-mode">
+              <option value="upsert" selected>기존 내역 덮어쓰기 (권장)</option>
+              <option value="skip">기존 내역 건너뛰기</option>
+              <option value="insert">새 내역으로 추가</option>
+            </select>
+          </label>
+          <button type="button" class="btn btn-ghost" data-close-modal="ocr-batch-modal">취소</button>
+          <button type="button" id="btn-ocr-batch-save" class="btn btn-primary">선택 항목 일괄 저장</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 관리자 회원 승인 모달 -->
+  <div id="admin-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content card modal-wide">
+      <div class="modal-header">
+        <h3>회원 가입 승인 관리 (yhlee@yhlee.cloud)</h3>
+        <button class="icon-btn" data-close-modal="admin-modal">&times;</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>아이디</th>
+              <th>이메일</th>
+              <th>권한</th>
+              <th>상태</th>
+              <th>가입일</th>
+              <th class="actions-col">처리</th>
+            </tr>
+          </thead>
+          <tbody id="admin-users-tbody"></tbody>
+        </table>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-close-modal="admin-modal">닫기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 주유 등록/수정 모달 -->
+  <div id="fuel-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content card">
+      <div class="modal-header">
+        <h3 id="fuel-modal-title">주유 내역 등록</h3>
+        <button class="icon-btn" data-close-modal="fuel-modal">&times;</button>
+      </div>
+      <div id="fuel-car-warning" class="hidden" style="margin-bottom:12px;padding:10px 12px;border-radius:8px;background:rgba(245,158,11,0.16);border:1px solid rgba(245,158,11,0.45);color:#fbbf24;font-size:13px;">
+        ⚠️ 20,000원 이상은 자동차 주유로 간주되어 자동 등록에서 제외되었습니다. 오토바이 주유가 맞다면 아래 예외 등록을 체크하세요.
+      </div>
+      <form id="fuel-form" class="form-grid">
+        <input type="hidden" id="fuel-id" />
+        <label>
+          <span>주유 날짜 *</span>
+          <input type="date" id="fuel-date" required />
+        </label>
+        <label>
+          <span>주유소</span>
+          <input type="text" id="fuel-station" placeholder="예: GS칼텍스, SK에너지" />
+        </label>
+        <label>
+          <span>유종</span>
+          <select id="fuel-type">
+            <option value="휘발유">휘발유</option>
+            <option value="고급휘발유">고급휘발유</option>
+            <option value="경유">경유</option>
+          </select>
+        </label>
+        <label>
+          <span>주유량 (L)</span>
+          <input type="number" id="fuel-liters" step="0.001" min="0" value="0" />
+        </label>
+        <label>
+          <span>리터당 단가 (원)</span>
+          <input type="number" id="fuel-unit-price" min="0" value="0" />
+        </label>
+        <label>
+          <span>총 주유금액 (원) *</span>
+          <input type="number" id="fuel-total-cost" min="0" value="0" required />
+        </label>
+        <label>
+          <span>누적 주행거리 (km)</span>
+          <input type="number" id="fuel-odometer" min="0" placeholder="선택 입력" />
+        </label>
+        <label class="full-width">
+          <span>메모</span>
+          <input type="text" id="fuel-memo" placeholder="예: 출근 전 주유, 영수증 자동 인식" />
+        </label>
+        <label id="fuel-force-wrap" class="full-width check-inline hidden">
+          <input type="checkbox" id="fuel-force" />
+          <span>20,000원 이상이지만 오토바이 주유로 강제 등록하기</span>
+        </label>
+        <div class="modal-footer full-width">
+          <button type="button" class="btn btn-ghost" data-close-modal="fuel-modal">취소</button>
+          <button type="submit" id="fuel-submit-btn" class="btn btn-primary">저장</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 미션보상금 빠른 등록 모달 -->
+  <div id="mission-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content card">
+      <div class="modal-header">
+        <h3>🏆 미션보상금 빠른 등록</h3>
+        <button class="icon-btn" data-close-modal="mission-modal">&times;</button>
+      </div>
+      <p class="muted mission-modal-desc">
+        입력한 미션보상금은 해당 날짜·플랫폼 수익의 <strong>프로모션/미션 수당</strong>에 자동 합산됩니다. (기존 배달료 유지)
+      </p>
+      <form id="mission-form" class="form-grid">
+        <label>
+          <span>달성 날짜 *</span>
+          <input type="date" id="mission-date" required />
+        </label>
+        <label>
+          <span>플랫폼 *</span>
+          <select id="mission-platform" required>
+            <option value="baemin">배민커넥트</option>
+            <option value="coupang">쿠팡이츠</option>
+          </select>
+        </label>
+        <label>
+          <span>미션보상금 (원) *</span>
+          <input type="number" id="mission-amount" min="1" max="5000000" step="100" required placeholder="예: 15000" />
+        </label>
+        <label>
+          <span>미션 이름 (선택)</span>
+          <input type="text" id="mission-title" maxlength="60" placeholder="예: 점심 피크 미션, 우천 보너스" />
+        </label>
+        <div class="modal-footer full-width">
+          <button type="button" class="btn btn-ghost" data-close-modal="mission-modal">취소</button>
+          <button type="submit" class="btn btn-mission">🏆 보상금 합산 저장</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 정비 등록/수정 모달 -->
+  <div id="maintenance-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content card">
+      <div class="modal-header">
+        <h3 id="maint-modal-title">🔧 정비 이력 등록</h3>
+        <button class="icon-btn" data-close-modal="maintenance-modal">&times;</button>
+      </div>
+      <form id="maint-form" class="form-grid">
+        <input type="hidden" id="maint-id" />
+        <label>
+          <span>정비 날짜 *</span>
+          <input type="date" id="maint-date" required />
+        </label>
+        <label>
+          <span>정비 분류 *</span>
+          <select id="maint-category" required>
+            <option value="엔진오일">엔진오일</option>
+            <option value="브레이크 패드">브레이크 패드</option>
+            <option value="타이어">타이어</option>
+            <option value="구동계/벨트/체인">구동계/벨트/체인</option>
+            <option value="배터리/전기">배터리/전기</option>
+            <option value="점화플러그/필터">점화플러그/필터</option>
+            <option value="사고/외장 수리">사고/외장 수리</option>
+            <option value="정기점검/소모품">정기점검/소모품</option>
+            <option value="기타">기타</option>
+          </select>
+        </label>
+        <label class="full-width">
+          <span>상세 정비 항목 *</span>
+          <input type="text" id="maint-item-name" maxlength="120" required placeholder="예: 합성유 10W40 교환 + 오일필터, 리어 타이어 교체" />
+        </label>
+        <label>
+          <span>누적 주행거리 (km)</span>
+          <input type="number" id="maint-odometer" min="0" max="2000000" placeholder="예: 18500" />
+        </label>
+        <label>
+          <span>정비 비용 (원) *</span>
+          <input type="number" id="maint-cost" min="0" max="50000000" step="100" required placeholder="예: 25000" />
+        </label>
+        <label>
+          <span>정비소 / 센터명</span>
+          <input type="text" id="maint-shop" maxlength="80" placeholder="예: ○○오토바이센터, 자가정비" />
+        </label>
+        <label>
+          <span>다음 교체 예정 (km)</span>
+          <input type="number" id="maint-next-km" min="0" max="2000000" placeholder="주행거리 입력 시 자동 추천" />
+        </label>
+        <label>
+          <span>다음 점검 예정일</span>
+          <input type="date" id="maint-next-date" />
+        </label>
+        <label>
+          <span>메모</span>
+          <input type="text" id="maint-memo" maxlength="200" placeholder="부품 브랜드, 보증 등" />
+        </label>
+        <div class="modal-footer full-width">
+          <button type="button" class="btn btn-ghost" data-close-modal="maintenance-modal">취소</button>
+          <button type="submit" id="maint-submit-btn" class="btn btn-cta">저장</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 세금·보험 자동 차감 설정 모달 -->
+  <div id="tax-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content card">
+      <div class="modal-header">
+        <h3>🧾 세금·보험 예상 공제 설정</h3>
+        <button class="icon-btn" data-close-modal="tax-modal">&times;</button>
+      </div>
+      <form id="tax-form" class="form-grid">
+        <label class="full-width check-inline">
+          <input type="checkbox" id="tax-enabled" checked />
+          <span>총 순수익(실수령) 계산에 예상 세금·보험료 자동 차감 적용</span>
+        </label>
+        <label>
+          <span>원천징수 사업소득세 (%)</span>
+          <input type="number" id="tax-income-rate" min="0" max="30" step="0.1" value="3.3" required />
+        </label>
+        <label>
+          <span>고용보험 라이더 부담 (%)</span>
+          <input type="number" id="tax-emp-rate" min="0" max="10" step="0.1" value="0.8" required />
+        </label>
+        <label>
+          <span>산재보험 라이더 부담 (%)</span>
+          <input type="number" id="tax-ind-rate" min="0" max="10" step="0.1" value="0.8" required />
+        </label>
+        <label>
+          <span>총 적용 공제율</span>
+          <input type="text" id="tax-total-rate-preview" readonly value="4.9%" />
+        </label>
+        <div class="modal-footer full-width">
+          <button type="button" class="btn btn-ghost" data-close-modal="tax-modal">취소</button>
+          <button type="submit" class="btn btn-cta">저장 적용</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 운행 수동 기록 모달 -->
+  <div id="ride-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content card">
+      <div class="modal-header">
+        <h3>⏱️ 운행 시간·주행거리 등록</h3>
+        <button class="icon-btn" data-close-modal="ride-modal">&times;</button>
+      </div>
+      <form id="ride-form" class="form-grid">
+        <label>
+          <span>운행 날짜 *</span>
+          <input type="date" id="ride-date" required />
+        </label>
+        <label>
+          <span>총 운행시간 (분) *</span>
+          <input type="number" id="ride-duration-min" min="1" max="1440" value="240" required />
+        </label>
+        <label>
+          <span>주행거리 (km)</span>
+          <input type="number" id="ride-distance-km" min="0" max="2000" step="0.1" value="0" />
+        </label>
+        <label>
+          <span>완료 건수</span>
+          <input type="number" id="ride-orders" min="0" max="500" value="0" />
+        </label>
+        <label>
+          <span>콜대기 (분)</span>
+          <input type="number" id="ride-wait-call" min="0" max="1440" value="0" />
+        </label>
+        <label>
+          <span>조리대기 (분)</span>
+          <input type="number" id="ride-wait-cook" min="0" max="1440" value="0" />
+        </label>
+        <label class="full-width">
+          <span>메모</span>
+          <input type="text" id="ride-memo" maxlength="120" placeholder="예: 점심+저녁 피크 운행" />
+        </label>
+        <div class="modal-footer full-width">
+          <button type="button" class="btn btn-ghost" data-close-modal="ride-modal">취소</button>
+          <button type="submit" class="btn btn-cta">저장</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 후면단속카메라 등록 모달 -->
+  <div id="cam-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content card">
+      <div class="modal-header">
+        <h3>📷 후면단속카메라 지점 등록</h3>
+        <button class="icon-btn" data-close-modal="cam-modal">&times;</button>
+      </div>
+      <form id="cam-form" class="form-grid">
+        <label>
+          <span>위도 (Lat) *</span>
+          <input type="number" id="cam-lat" step="0.000001" min="32.5" max="39.2" required placeholder="예: 37.5665" />
+        </label>
+        <label>
+          <span>경도 (Lng) *</span>
+          <input type="number" id="cam-lng" step="0.000001" min="124.0" max="132.5" required placeholder="예: 126.9780" />
+        </label>
+        <label class="full-width">
+          <span>도로명 / 교차로명 *</span>
+          <input type="text" id="cam-road" maxlength="80" required placeholder="예: 강남대로 신논현역 사거리 후면단속" />
+        </label>
+        <label>
+          <span>진행 방향</span>
+          <input type="text" id="cam-dir" maxlength="40" placeholder="예: 북향 / 강남역 방면" />
+        </label>
+        <label>
+          <span>제한속도 (km/h)</span>
+          <input type="number" id="cam-speed" min="20" max="120" value="50" />
+        </label>
+        <label class="full-width">
+          <span>메모</span>
+          <input type="text" id="cam-memo" maxlength="120" placeholder="신호위반·과속 겸용, 안전모 단속 등" />
+        </label>
+        <div class="modal-footer full-width">
+          <button type="button" class="btn btn-ghost" data-close-modal="cam-modal">취소</button>
+          <button type="submit" class="btn btn-cta">등록하기</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- GPS 운행 경로 실제 지도 모달 -->
+  <div id="ride-map-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content card modal-wide ride-map-modal-card">
+      <div class="modal-header">
+        <h3 id="ride-map-title">🗺️ 운행 동선 지도</h3>
+        <button class="icon-btn" data-close-modal="ride-map-modal">&times;</button>
+      </div>
+      <div class="ride-map-body">
+        <div class="ride-map-hero">
+          <div id="ride-map-hero-top" class="ride-map-hero-top"></div>
+          <div id="ride-map-hero-main" class="ride-map-hero-main"></div>
+          <div id="ride-map-meta" class="ride-map-hero-sub"></div>
+        </div>
+        <div id="ride-map-canvas-wrap" class="ride-map-canvas-wrap">
+          <canvas id="ride-map-canvas" class="ride-map-canvas"></canvas>
+          <div class="ride-map-controls">
+            <button type="button" id="btn-map-zoom-in" class="btn-map-ctrl" title="확대">+</button>
+            <button type="button" id="btn-map-zoom-out" class="btn-map-ctrl" title="축소">−</button>
+            <button type="button" id="btn-map-fit" class="btn-map-ctrl" title="전체 맞춤">🎯</button>
+          </div>
+          <div id="ride-map-attrib" class="ride-map-attrib">© OpenStreetMap 기여자</div>
+        </div>
+        <div id="ride-map-phase-bar" class="ride-map-phase-bar"></div>
+        <p class="muted ride-map-legend">🟨 노란 번호: 픽업 · ⬛ 검정 번호: 전달 · 🔴 📷: 단속제보 (번호를 클릭하면 상세 말풍선·구간 동선이 표시됩니다 · 드래그/휠 확대·축소 지원)</p>
+        <div class="modal-footer">
+          <button type="button" id="btn-map-export-png" class="btn btn-cta">📸 이미지 저장</button>
+          <button type="button" id="btn-map-export-video" class="btn btn-primary">🎬 동영상 저장</button>
+          <button type="button" data-close-modal="ride-map-modal" class="btn btn-ghost">닫기</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/app.js?v=20261222"></script>
+</body>
+</html>

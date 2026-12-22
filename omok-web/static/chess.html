@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>정통 체스 — yhlee.cloud</title>
+  <link rel="stylesheet" href="/styles.css?v=20261221">
+  <link rel="stylesheet" href="/board.css?v=20261221">
+</head>
+<body data-game="chess">
+  <div class="quick-bar-wrap">
+    <nav class="quick-bar" aria-label="yhlee.cloud 서비스 바로가기">
+      <div class="quick-bar-scroll">
+        <a class="qb-item qb-primary" href="https://mail.yhlee.cloud">
+          <span class="qb-ico qb-ico-mail" aria-hidden="true">
+            <svg class="qb-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2.5" y="4.5" width="15" height="11" rx="2"/>
+              <path d="M3.5 6l6.5 4.8L16.5 6"/>
+            </svg>
+          </span>
+          <span class="qb-label">메일</span>
+        </a>
+        <a class="qb-item qb-primary" href="https://delivery.yhlee.cloud">
+          <span class="qb-ico qb-ico-delivery" aria-hidden="true">
+            <svg class="qb-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3.5 14.5h13"/>
+              <path d="M5 11.5l3.5-3.5 3 2.5 4-4.5"/>
+              <path d="M13 6h2.5v2.5"/>
+            </svg>
+          </span>
+          <span class="qb-label">배달</span>
+        </a>
+        <a class="qb-item qb-primary" href="https://blog.naver.com/PostList.naver?blogId=bulldak02&amp;from=postList&amp;categoryNo=50" target="_blank" rel="noopener noreferrer">
+          <span class="qb-ico qb-ico-blog" aria-hidden="true">
+            <svg class="qb-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4.5 3.5h8l3 3v10a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1v-12a1 1 0 0 1 1-1z"/>
+              <path d="M7 9.5h6M7 13h4"/>
+            </svg>
+          </span>
+          <span class="qb-label">블로그</span>
+        </a>
+        <span class="qb-sep" aria-hidden="true"></span>
+        <a class="qb-item qb-text" href="https://yhlee.cloud">홈</a>
+        <a class="qb-item qb-text" href="https://auth.yhlee.cloud">로그인</a>
+        <a class="qb-item qb-text" href="https://omok.yhlee.cloud">오목</a>
+        <a class="qb-item qb-text" href="https://omok.yhlee.cloud/janggi">장기</a>
+        <a class="qb-item qb-text qb-active" href="https://omok.yhlee.cloud/chess" aria-current="page">체스</a>
+        <a class="qb-item qb-text" href="https://tetris.yhlee.cloud">테트리스</a>
+        <a class="qb-item qb-text" href="https://arcade.yhlee.cloud">오락실</a>
+        <a class="qb-item qb-text" href="https://github.com/bulldak02" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </div>
+    </nav>
+  </div>
+
+  <!-- 1. SSO 로그인 게이트 -->
+  <main id="auth-screen" class="auth-screen">
+    <section class="auth-card">
+      <div class="auth-logo" aria-hidden="true">♔♞</div>
+      <h1>정통 체스</h1>
+      <p class="auth-sub">FIDE 정통 규칙(캐슬링·앙파상·프로모션) · 3단계 Rust AI &amp; 실시간 1:1 멀티 대전</p>
+      <div class="auth-features">
+        <span>♟️ 캐슬링 · 앙파상 · 승진</span>
+        <span>🤖 초/중/고 3단계 AI</span>
+        <span>⚔️ 실시간 WebSocket 대전 &amp; 채팅</span>
+      </div>
+      <div id="invite-notice" class="invite-notice hidden"></div>
+      <a id="btn-sso-login" class="btn btn-primary btn-lg" href="/api/auth/sso/start?game=chess">
+        🔐 yhlee.cloud 메일 계정으로 로그인
+      </a>
+      <p class="auth-note">
+        오목·장기·오락실과 같은 중앙 로그인(SSO)을 사용합니다. 이미 로그인되어 있다면 바로 입장합니다.
+      </p>
+    </section>
+  </main>
+
+  <!-- 2. 메인 체스 앱 -->
+  <div id="app-shell" class="app-shell hidden">
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="brand-mark">♔ 정통 체스</span>
+        <nav class="mode-tabs" aria-label="게임 모드">
+          <button type="button" class="tab-btn active" data-tab="ai" id="tab-ai">🤖 AI 대전</button>
+          <button type="button" class="tab-btn" data-tab="mp" id="tab-mp">⚔️ 멀티 대전</button>
+          <button type="button" class="tab-btn" data-tab="rank" id="tab-rank">🏆 랭킹</button>
+        </nav>
+      </div>
+      <div class="topbar-right">
+        <button type="button" class="online-pill" id="btn-online-pill" title="현재 접속 중인 아이디 목록 및 채팅 보기">🟢 0명 접속</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-flip" title="판 뒤집기">↕ 판 뒤집기</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-sound" title="효과음 토글">🔊 소리</button>
+        <button type="button" class="user-pill" id="btn-profile" title="표시 닉네임 변경">👤</button>
+        <button type="button" class="btn btn-danger btn-sm" id="btn-logout">로그아웃</button>
+      </div>
+    </header>
+
+    <div id="play-layout" class="play-layout">
+      <!-- 왼쪽: 8x8 체스판 -->
+      <section class="board-panel">
+        <div class="board-status-bar">
+          <div class="turn-indicator" id="turn-indicator">새 대국을 시작해 주세요</div>
+          <div class="timer-pill hidden" id="timer-pill">⏱ 60초</div>
+        </div>
+
+        <div class="score-strip" id="score-strip">
+          <div class="score-side score-white">
+            <span class="stone-dot stone-white score-mini-dot"></span>
+            <strong>백(White)</strong>
+            <span id="score-side1"></span>
+            <span class="captured-row" id="captured-side1"></span>
+          </div>
+          <div class="score-side score-black">
+            <span class="stone-dot stone-black score-mini-dot"></span>
+            <strong>흑(Black)</strong>
+            <span id="score-side2"></span>
+            <span class="captured-row" id="captured-side2"></span>
+          </div>
+        </div>
+
+        <div class="board-wrap board-wrap-chess">
+          <canvas id="board-canvas" width="600" height="600" aria-label="8x8 체스판"></canvas>
+          <div id="emote-bubble" class="emote-bubble hidden" role="status" aria-live="polite"></div>
+        </div>
+
+        <div class="board-legend">
+          <span>♔ 백 선공</span>
+          <span>♚ 흑 후공</span>
+          <span>캐슬링 · 앙파상 · 승진 지원</span>
+          <span id="move-counter">0수</span>
+        </div>
+
+        <div class="move-log-bar" id="move-log-bar" aria-label="최근 기보">기보가 여기에 표시됩니다.</div>
+      </section>
+
+      <!-- 오른쪽: 모드별 패널 + 접속자/채팅 -->
+      <aside class="side-panel">
+        <!-- A. AI 대전 -->
+        <div id="panel-ai" class="panel-card">
+          <h2>🤖 체스 AI 대전 설정</h2>
+          <div class="form-grid">
+            <label for="ai-diff">난이도</label>
+            <select id="ai-diff">
+              <option value="beginner">초급 (입문 · 가벼운 대국)</option>
+              <option value="intermediate" selected>중급 (전략 · 수읽기)</option>
+              <option value="advanced">고급 (강력 · 4플라이+전술 탐색)</option>
+            </select>
+
+            <label for="ai-side">내 진영</label>
+            <select id="ai-side">
+              <option value="1" selected>⚪ 백 (White · 선공)</option>
+              <option value="2">⚫ 흑 (Black · 후공)</option>
+            </select>
+          </div>
+
+          <button type="button" id="btn-ai-start" class="btn btn-primary btn-block">▶ 새 체스 AI 대국 시작</button>
+
+          <div class="action-row">
+            <button type="button" id="btn-ai-undo" class="btn btn-ghost" disabled>↩ 무르기</button>
+            <button type="button" id="btn-ai-hint" class="btn btn-ghost" disabled>💡 힌트</button>
+          </div>
+
+          <div class="my-stats-box" id="my-stats-box"></div>
+        </div>
+
+        <!-- B. 멀티플레이어 로비 -->
+        <div id="panel-mp-lobby" class="panel-card hidden">
+          <h2>⚔️ 체스 멀티 방 만들기</h2>
+          <div class="form-grid">
+            <label for="mp-title">방 제목</label>
+            <input id="mp-title" type="text" maxlength="30" placeholder="예: 친선 체스 한 판!">
+
+            <label for="mp-timer">턴 제한시간</label>
+            <select id="mp-timer">
+              <option value="30">30초 (블리츠)</option>
+              <option value="60" selected>60초 (표준)</option>
+              <option value="120">120초 (래피드)</option>
+              <option value="0">제한 없음</option>
+            </select>
+
+            <label class="check-row">
+              <input id="mp-public" type="checkbox" checked>
+              <span>공개방 (로비 목록에 표시)</span>
+            </label>
+          </div>
+          <button type="button" id="btn-create-room" class="btn btn-primary btn-block">+ 방 만들기</button>
+
+          <div class="divider"></div>
+
+          <h3>🔑 초대 코드로 입장</h3>
+          <div class="code-join-row">
+            <input id="join-code-input" type="text" maxlength="6" placeholder="6자리 코드 (예: AB34CD)">
+            <button type="button" id="btn-join-code" class="btn btn-ghost">입장</button>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="lobby-head">
+            <h3>🌐 공개 체스 대기방</h3>
+            <button type="button" id="btn-refresh-rooms" class="btn btn-ghost btn-xs">🔄 새로고침</button>
+          </div>
+          <div id="room-list" class="room-list"></div>
+        </div>
+
+        <!-- C. 멀티플레이어 대국실 -->
+        <div id="panel-mp-room" class="panel-card hidden">
+          <div class="room-top-row">
+            <div>
+              <h2 id="room-title-label">체스 대국실</h2>
+              <span class="room-meta-sub" id="room-meta-sub"></span>
+            </div>
+            <span class="room-code-badge" id="room-code-badge">------</span>
+          </div>
+
+          <button type="button" id="btn-copy-invite" class="btn btn-ghost btn-block btn-sm">
+            📋 초대 링크 복사 (친구에게 공유)
+          </button>
+
+          <div class="seats-box">
+            <div class="seat-card" id="seat-side1">
+              <span class="stone-dot stone-white"></span>
+              <div class="seat-info">
+                <strong id="seat-side1-name">대기 중...</strong>
+                <span>백 (White · 선공)</span>
+              </div>
+            </div>
+            <div class="seat-card" id="seat-side2">
+              <span class="stone-dot stone-black"></span>
+              <div class="seat-info">
+                <strong id="seat-side2-name">상대 입장 대기 중...</strong>
+                <span>흑 (Black · 후공)</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="room-extra-info" id="room-extra-info"></div>
+
+          <div class="emote-grid" id="emote-grid">
+            <button type="button" class="btn btn-ghost btn-xs" data-emote="hi">👋 인사</button>
+            <button type="button" class="btn btn-ghost btn-xs" data-emote="gl">🤝 잘부탁</button>
+            <button type="button" class="btn btn-ghost btn-xs" data-emote="nice">👏 좋은수</button>
+            <button type="button" class="btn btn-ghost btn-xs" data-emote="wait">⏳ 잠시만</button>
+            <button type="button" class="btn btn-ghost btn-xs" data-emote="again">🔄 한판더</button>
+            <button type="button" class="btn btn-ghost btn-xs" data-emote="gg">🎉 수고</button>
+          </div>
+
+          <div class="action-row">
+            <button type="button" id="btn-mp-rematch" class="btn btn-primary hidden">🔄 재대국</button>
+            <button type="button" id="btn-mp-resign" class="btn btn-danger">🏳 기권</button>
+            <button type="button" id="btn-mp-leave" class="btn btn-ghost">🚪 나가기</button>
+          </div>
+        </div>
+
+        <!-- D. 실시간 접속자 목록 & 채팅 (오목·장기·체스 통합 라운지) -->
+        <div id="panel-social" class="panel-card social-card">
+          <div class="social-head">
+            <div class="social-title-wrap">
+              <h2>🟢 접속 중인 아이디</h2>
+              <span id="online-count-badge" class="count-badge">0명</span>
+            </div>
+            <span id="lobby-ws-status" class="ws-status-dot">연결 중...</span>
+          </div>
+
+          <div id="online-users-list" class="online-users-list" aria-label="현재 접속 중인 아이디 목록"></div>
+
+          <div class="divider"></div>
+
+          <div class="chat-head">
+            <h3>💬 실시간 채팅</h3>
+            <div class="chat-tabs" id="chat-tabs" role="tablist" aria-label="채팅 채널">
+              <button type="button" class="chat-tab-btn active" id="chat-tab-global" data-channel="global" role="tab" aria-selected="true">
+                전체<span class="unread-dot hidden" id="unread-global"></span>
+              </button>
+              <button type="button" class="chat-tab-btn hidden" id="chat-tab-room" data-channel="room" role="tab" aria-selected="false">
+                대국실<span class="unread-dot hidden" id="unread-room"></span>
+              </button>
+            </div>
+          </div>
+
+          <div id="chat-messages" class="chat-messages" role="log" aria-live="polite" aria-label="채팅 메시지"></div>
+
+          <form id="chat-form" class="chat-form" autocomplete="off">
+            <input id="chat-input" type="text" maxlength="200" placeholder="전체 채팅 메시지 입력 후 Enter..." aria-label="채팅 메시지 입력">
+            <button type="submit" id="btn-chat-send" class="btn btn-primary btn-sm">전송</button>
+          </form>
+        </div>
+      </aside>
+    </div>
+
+    <!-- E. 랭킹 탭 -->
+    <section id="rank-section" class="rank-section hidden">
+      <div class="panel-card rank-card">
+        <div class="lobby-head">
+          <h2>🏆 정통 체스 전적 및 고급 AI 명예의 전당</h2>
+          <button type="button" id="btn-refresh-rank" class="btn btn-ghost btn-sm">🔄 새로고침</button>
+        </div>
+        <div class="table-wrap">
+          <table class="rank-table">
+            <thead>
+              <tr>
+                <th>순위</th>
+                <th>플레이어</th>
+                <th>멀티 전적</th>
+                <th>연승</th>
+                <th>고급 AI 격파</th>
+                <th>고급 최단수</th>
+              </tr>
+            </thead>
+            <tbody id="rank-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- 체스 폰 승진(Promotion) 선택 모달 -->
+  <div id="promo-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="promo-title">
+    <div class="modal-card promo-card">
+      <h2 id="promo-title">폰 승진 (Promotion)</h2>
+      <p class="modal-desc">승진할 기물을 선택해 주세요.</p>
+      <div class="promo-grid" id="promo-grid">
+        <button type="button" class="btn btn-ghost promo-btn" data-promo="q">♕ 퀸 (Queen)</button>
+        <button type="button" class="btn btn-ghost promo-btn" data-promo="r">♖ 룩 (Rook)</button>
+        <button type="button" class="btn btn-ghost promo-btn" data-promo="b">♗ 비숍 (Bishop)</button>
+        <button type="button" class="btn btn-ghost promo-btn" data-promo="n">♘ 나이트 (Knight)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 닉네임 변경 모달 -->
+  <div id="nick-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="nick-title">
+    <div class="modal-card">
+      <h2 id="nick-title">표시 닉네임 변경</h2>
+      <p class="modal-desc">메일 계정은 유지되며 오목·장기·체스 방과 랭킹에 표시되는 이름만 바꿉니다.</p>
+      <form id="nick-form" class="form-grid">
+        <input id="nick-input" type="text" minlength="2" maxlength="16" required placeholder="2~16자 한글/영문/숫자">
+        <div class="action-row">
+          <button type="submit" class="btn btn-primary">저장</button>
+          <button type="button" id="btn-nick-cancel" class="btn btn-ghost">취소</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <script src="/board.js?v=20261221"></script>
+</body>
+</html>

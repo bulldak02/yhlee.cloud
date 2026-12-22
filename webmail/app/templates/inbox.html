@@ -1,0 +1,186 @@
+{% extends "base.html" %}
+{% block title %}{{ folder_labels.get(current_folder, current_folder) }} — yhlee.cloud 메일{% endblock %}
+
+{% block body %}
+<!-- ── 헤더 ── -->
+<header class="header">
+  <button type="button" class="btn-menu-toggle" aria-label="메뉴 열기">☰</button>
+  <div class="header-logo">
+    <span>📬</span> yhlee.cloud 메일
+  </div>
+  <div class="header-search">
+    <form action="{{ url_for('inbox') }}" method="get">
+      <input type="text" name="q" placeholder="메일 검색">
+      <button type="submit">🔍</button>
+    </form>
+  </div>
+  <div class="header-user">
+    <a href="{{ url_for('compose') }}" class="btn-mobile-compose" title="메일 쓰기">✏️</a>
+    <div>
+      <div class="user-name">
+        {{ username }}
+        {% if is_admin %}<span class="badge-admin">관리자</span>{% endif %}
+      </div>
+      <div class="user-email">{{ email }}</div>
+    </div>
+    <form method="post" action="{{ url_for('logout') }}" class="logout-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn-logout">로그아웃</button>
+    </form>
+  </div>
+</header>
+
+<!-- ── 레이아웃 ── -->
+<div class="layout">
+  <!-- 사이드바 -->
+  <aside class="sidebar">
+    <a href="{{ url_for('compose') }}" class="btn-compose">✏️ 메일 쓰기</a>
+
+    <ul class="folder-list">
+      {% for f in folder_order %}
+      <li>
+        <a href="{{ url_for('inbox', folder_name=f) }}"
+           class="folder-item {{ 'active' if current_folder == f else '' }}">
+          <span class="folder-icon">{{ folder_icons.get(f, '📁') }}</span>
+          <span class="folder-name">{{ folder_labels.get(f, f) }}</span>
+          {% if folder_counts.get(f, {}).get('unseen', 0) > 0 %}
+          <span class="folder-count unseen">{{ folder_counts[f]['unseen'] }}</span>
+          {% elif folder_counts.get(f, {}).get('total', 0) > 0 %}
+          <span class="folder-count">{{ folder_counts[f]['total'] }}</span>
+          {% endif %}
+        </a>
+      </li>
+      {% if f == 'Sent' %}
+      <li>
+        <a href="{{ url_for('read_receipts') }}"
+           class="folder-item {{ 'active' if current_folder == 'receipts' else '' }}">
+          <span class="folder-icon">✅</span>
+          <span class="folder-name">수신 확인</span>
+        </a>
+      </li>
+      {% endif %}
+      {% endfor %}
+    </ul>
+
+    <div class="sidebar-divider"></div>
+    <a href="{{ url_for('settings') }}" class="sidebar-link">⚙️ <span class="folder-name">설정</span></a>
+    {% if is_admin %}
+    <a href="{{ url_for('admin_dashboard') }}" class="sidebar-link admin-link">
+      🛡️ <span class="folder-name">관리자</span>
+      {% if pending_count > 0 %}
+      <span class="sidebar-badge-pending">{{ pending_count }}</span>
+      {% endif %}
+    </a>
+    {% endif %}
+  </aside>
+
+  <!-- 메인 -->
+  <main class="main-content">
+    <!-- 툴바 -->
+    <form method="post" action="{{ url_for('delete_mail') }}" id="mailForm">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="folder" value="{{ current_folder }}">
+      <div class="toolbar">
+        <input type="checkbox" class="check-all" id="checkAll"
+               onclick="toggleAll(this)">
+        <span class="toolbar-title">
+          {{ folder_icons.get(current_folder, '📁') }}
+          {{ folder_labels.get(current_folder, current_folder) }}
+        </span>
+        <button type="submit" class="btn-toolbar danger"
+                onclick="return confirm('선택한 메일을 삭제하시겠습니까?')">🗑️ 삭제</button>
+        <button type="submit" class="btn-toolbar"
+                formaction="{{ url_for('mark_read') }}"
+                name="action" value="read" title="선택 메일 읽음 처리">👁️ 읽음</button>
+        <button type="submit" class="btn-toolbar"
+                formaction="{{ url_for('mark_read') }}"
+                name="action" value="unread" title="선택 메일 안읽음 처리">📩 안읽음</button>
+        {% if current_folder == 'Junk' %}
+        <button type="submit" class="btn-toolbar"
+                formaction="{{ url_for('spam_action') }}"
+                name="action" value="not_spam">✅ 스팸 해제</button>
+        {% else %}
+        <button type="submit" class="btn-toolbar warning"
+                formaction="{{ url_for('spam_action') }}"
+                name="action" value="report">⚠️ 스팸 신고</button>
+        {% endif %}
+
+        <div class="toolbar-sort-group">
+          <span class="sort-label">정렬:</span>
+          <a href="{{ url_for('inbox', folder_name=current_folder, page=1, sort='desc') }}"
+             class="btn-sort {{ 'active' if sort_order == 'desc' else '' }}"
+             title="최신 메일을 맨 위에 표시">
+            ⬇️ 최신순
+          </a>
+          <a href="{{ url_for('inbox', folder_name=current_folder, page=1, sort='asc') }}"
+             class="btn-sort {{ 'active' if sort_order == 'asc' else '' }}"
+             title="최신 메일을 맨 아래에 표시 (과거순)">
+            ⬆️ 과거순
+          </a>
+        </div>
+
+        <span class="toolbar-info">
+          총 {{ total }}통
+          {% if total_pages > 1 %} · {{ page }}/{{ total_pages }} 페이지{% endif %}
+        </span>
+      </div>
+
+      <!-- 메일 목록 -->
+      <div class="mail-list">
+        {% if messages %}
+          {% for m in messages %}
+          <div class="mail-item {{ 'read' if m.seen else 'unread' }}">
+            <input type="checkbox" name="seq" value="{{ m.seq }}" class="mail-check">
+            <span class="mail-read-dot" title="{{ '읽은 메일' if m.seen else '안 읽은 메일' }}" aria-label="{{ '읽은 메일' if m.seen else '안 읽은 메일' }}"></span>
+            <span class="mail-star {{ 'flagged' if m.flagged else '' }}">
+              {{ '★' if m.flagged else '☆' }}
+            </span>
+            <a href="{{ url_for('message', folder=current_folder, seq=m.seq) }}"
+               class="mail-link">
+              <span class="mail-from" title="{{ m.from_full }}">{{ m.from }}</span>
+              <span class="mail-subject">
+                {% if m.has_attachment %}<span class="mail-attach-icon" title="첨부파일 있음">📎</span>{% endif %}
+                {{ m.subject }}
+              </span>
+              <span class="mail-date">{{ m.date[:16] if m.date else '' }}</span>
+            </a>
+          </div>
+          {% endfor %}
+        {% else %}
+          <div class="empty-state">
+            <div class="icon">📭</div>
+            <p>{{ folder_labels.get(current_folder, current_folder) }}이 비어 있습니다.</p>
+          </div>
+        {% endif %}
+      </div>
+    </form>
+
+    <!-- 페이지네이션 -->
+    {% if total_pages > 1 %}
+    <div class="pagination">
+      {% if page > 1 %}
+      <a href="{{ url_for('inbox', folder_name=current_folder, page=page-1, sort=sort_order) }}">◀ 이전</a>
+      {% endif %}
+      {% for p in range(1, total_pages + 1) %}
+        {% if p == page %}
+        <span class="current">{{ p }}</span>
+        {% elif p <= 3 or p > total_pages - 3 or (p >= page - 2 and p <= page + 2) %}
+        <a href="{{ url_for('inbox', folder_name=current_folder, page=p, sort=sort_order) }}">{{ p }}</a>
+        {% elif p == 4 or p == total_pages - 3 %}
+        <span>…</span>
+        {% endif %}
+      {% endfor %}
+      {% if page < total_pages %}
+      <a href="{{ url_for('inbox', folder_name=current_folder, page=page+1, sort=sort_order) }}">다음 ▶</a>
+      {% endif %}
+    </div>
+    {% endif %}
+  </main>
+</div>
+
+<script>
+function toggleAll(source) {
+  document.querySelectorAll('.mail-check').forEach(cb => cb.checked = source.checked);
+}
+</script>
+{% endblock %}

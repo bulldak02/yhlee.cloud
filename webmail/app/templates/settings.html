@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% block title %}설정 — yhlee.cloud 메일{% endblock %}
+
+{% block body %}
+<!-- ── 헤더 ── -->
+<header class="header">
+  <button type="button" class="btn-menu-toggle" aria-label="메뉴 열기">☰</button>
+  <div class="header-logo">
+    <span>📬</span> yhlee.cloud 메일
+  </div>
+  <div class="header-search">
+    <form action="{{ url_for('inbox') }}" method="get">
+      <input type="text" name="q" placeholder="메일 검색">
+      <button type="submit">🔍</button>
+    </form>
+  </div>
+  <div class="header-user">
+    <a href="{{ url_for('compose') }}" class="btn-mobile-compose" title="메일 쓰기">✏️</a>
+    <div>
+      <div class="user-name">
+        {{ username }}
+        {% if is_admin %}<span class="badge-admin">관리자</span>{% endif %}
+      </div>
+      <div class="user-email">{{ email }}</div>
+    </div>
+    <form method="post" action="{{ url_for('logout') }}" class="logout-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn-logout">로그아웃</button>
+    </form>
+  </div>
+</header>
+
+<div class="layout">
+  <!-- 사이드바 -->
+  <aside class="sidebar">
+    <a href="{{ url_for('compose') }}" class="btn-compose">✏️ 메일 쓰기</a>
+    <ul class="folder-list">
+      {% for f in folder_order %}
+      <li>
+        <a href="{{ url_for('inbox', folder_name=f) }}"
+           class="folder-item {{ 'active' if current_folder == f else '' }}">
+          <span class="folder-icon">{{ folder_icons.get(f, '📁') }}</span>
+          <span class="folder-name">{{ folder_labels.get(f, f) }}</span>
+          {% if folder_counts.get(f, {}).get('unseen', 0) > 0 %}
+          <span class="folder-count unseen">{{ folder_counts[f]['unseen'] }}</span>
+          {% elif folder_counts.get(f, {}).get('total', 0) > 0 %}
+          <span class="folder-count">{{ folder_counts[f]['total'] }}</span>
+          {% endif %}
+        </a>
+      </li>
+      {% if f == 'Sent' %}
+      <li>
+        <a href="{{ url_for('read_receipts') }}"
+           class="folder-item {{ 'active' if current_folder == 'receipts' else '' }}">
+          <span class="folder-icon">✅</span>
+          <span class="folder-name">수신 확인</span>
+        </a>
+      </li>
+      {% endif %}
+      {% endfor %}
+    </ul>
+    <div class="sidebar-divider"></div>
+    <a href="{{ url_for('settings') }}" class="sidebar-link active">⚙️ <span class="folder-name">설정</span></a>
+    {% if is_admin %}
+    <a href="{{ url_for('admin_dashboard') }}" class="sidebar-link admin-link">
+      🛡️ <span class="folder-name">관리자</span>
+      {% if pending_count > 0 %}
+      <span class="sidebar-badge-pending">{{ pending_count }}</span>
+      {% endif %}
+    </a>
+    {% endif %}
+  </aside>
+
+  <!-- 메인 -->
+  <main class="main-content">
+    <div class="toolbar">
+      <span class="toolbar-title">⚙️ 계정 설정</span>
+    </div>
+
+    <div class="settings-page">
+      <h2>내 계정 정보</h2>
+      <dl class="settings-info">
+        <dt>아이디</dt>
+        <dd>{{ username }}</dd>
+        <dt>이메일 주소</dt>
+        <dd>{{ email }}</dd>
+        <dt>메일 서버</dt>
+        <dd>{{ domain }} (IMAP/SMTP)</dd>
+      </dl>
+
+      <h2>비밀번호 변경</h2>
+      <form class="settings-form" method="post" action="{{ url_for('change_password') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="form-group">
+          <label>현재 비밀번호</label>
+          <input type="password" name="current" required autocomplete="current-password">
+        </div>
+        <div class="form-group">
+          <label>새 비밀번호</label>
+          <input type="password" name="new" minlength="12" required autocomplete="new-password">
+        </div>
+        <div class="form-group">
+          <label>새 비밀번호 확인</label>
+          <input type="password" name="new2" minlength="12" required autocomplete="new-password">
+        </div>
+        <button type="submit" class="btn-save">비밀번호 변경</button>
+      </form>
+    </div>
+  </main>
+</div>
+{% endblock %}

@@ -1,0 +1,12 @@
+$TTL 300
+@       IN  SOA ns1.example.local. admin.example.local. (
+                2026112001 ; serial
+                3600       ; refresh
+                900        ; retry
+                604800     ; expire
+                300 )      ; minimum
+
+        IN  NS      ns1.example.local.
+
+10      IN  PTR     ns1.example.local.
+20      IN  PTR     www.example.local.

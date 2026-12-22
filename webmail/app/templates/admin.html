@@ -1,0 +1,273 @@
+{% extends "base.html" %}
+{% block title %}관리자 대시보드 — yhlee.cloud 메일{% endblock %}
+
+{% block body %}
+<!-- ── 헤더 ── -->
+<header class="header">
+  <button type="button" class="btn-menu-toggle" aria-label="메뉴 열기">☰</button>
+  <div class="header-logo">
+    <span>📬</span> yhlee.cloud 메일
+  </div>
+  <div class="header-search">
+    <form action="{{ url_for('inbox') }}" method="get">
+      <input type="text" name="q" placeholder="메일 검색">
+      <button type="submit">🔍</button>
+    </form>
+  </div>
+  <div class="header-user">
+    <a href="{{ url_for('compose') }}" class="btn-mobile-compose" title="메일 쓰기">✏️</a>
+    <div>
+      <div class="user-name">
+        {{ username }}
+        {% if is_admin %}<span class="badge-admin">관리자</span>{% endif %}
+      </div>
+      <div class="user-email">{{ email }}</div>
+    </div>
+    <form method="post" action="{{ url_for('logout') }}" class="logout-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn-logout">로그아웃</button>
+    </form>
+  </div>
+</header>
+
+<div class="layout">
+  <!-- 사이드바 -->
+  <aside class="sidebar">
+    <a href="{{ url_for('compose') }}" class="btn-compose">✏️ 메일 쓰기</a>
+
+    <ul class="folder-list">
+      {% for f in folder_order %}
+      <li>
+        <a href="{{ url_for('inbox', folder_name=f) }}"
+           class="folder-item {{ 'active' if current_folder == f else '' }}">
+          <span class="folder-icon">{{ folder_icons.get(f, '📁') }}</span>
+          <span class="folder-name">{{ folder_labels.get(f, f) }}</span>
+          {% if folder_counts.get(f, {}).get('unseen', 0) > 0 %}
+          <span class="folder-count unseen">{{ folder_counts[f]['unseen'] }}</span>
+          {% elif folder_counts.get(f, {}).get('total', 0) > 0 %}
+          <span class="folder-count">{{ folder_counts[f]['total'] }}</span>
+          {% endif %}
+        </a>
+      </li>
+      {% if f == 'Sent' %}
+      <li>
+        <a href="{{ url_for('read_receipts') }}"
+           class="folder-item {{ 'active' if current_folder == 'receipts' else '' }}">
+          <span class="folder-icon">✅</span>
+          <span class="folder-name">수신 확인</span>
+        </a>
+      </li>
+      {% endif %}
+      {% endfor %}
+    </ul>
+
+    <div class="sidebar-divider"></div>
+    <a href="{{ url_for('settings') }}" class="sidebar-link">⚙️ <span class="folder-name">설정</span></a>
+    {% if is_admin %}
+    <a href="{{ url_for('admin_dashboard') }}" class="sidebar-link active admin-link">
+      🛡️ <span class="folder-name">관리자</span>
+      {% if pending_count > 0 %}
+      <span class="sidebar-badge-pending">{{ pending_count }}</span>
+      {% endif %}
+    </a>
+    {% endif %}
+  </aside>
+
+  <!-- 메인 -->
+  <main class="main-content">
+    <div class="toolbar">
+      <span class="toolbar-title">🛡️ 관리자 대시보드</span>
+    </div>
+
+    <div class="admin-page">
+      <!-- 통계 카드 -->
+      <div class="admin-stats-grid">
+        <div class="stat-card">
+          <div class="stat-label">등록된 활성 계정</div>
+          <div class="stat-value">{{ users|length }}명</div>
+        </div>
+        <div class="stat-card {% if pending_users %}stat-highlight{% endif %}">
+          <div class="stat-label">가입 승인 대기</div>
+          <div class="stat-value">{{ pending_users|length }}건</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">메일 도메인</div>
+          <div class="stat-value domain-text">@{{ domain }}</div>
+        </div>
+      </div>
+
+      <!-- 섹션 1: 가입 승인 대기 목록 -->
+      <section class="admin-section">
+        <div class="section-header">
+          <h3>
+            ⏳ 가입 승인 대기 목록
+            {% if pending_users %}
+            <span class="badge-count">{{ pending_users|length }}</span>
+            {% endif %}
+          </h3>
+          <span class="section-desc">회원가입 신청 후 관리자의 승인을 기다리는 사용자들입니다.</span>
+        </div>
+
+        {% if pending_users %}
+        <div class="admin-table-wrap">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th>아이디</th>
+                <th>신청 이메일 주소</th>
+                <th>신청 일시</th>
+                <th>상태</th>
+                <th>승인 관리</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for p in pending_users %}
+              <tr>
+                <td><strong>{{ p.username }}</strong></td>
+                <td>{{ p.email }}</td>
+                <td>{{ p.created_at }}</td>
+                <td><span class="status-pill pending">승인 대기</span></td>
+                <td>
+                  <div class="table-actions">
+                    <form method="post" action="{{ url_for('admin_approve', username=p.username) }}" style="display:inline">
+                      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                      <button type="submit" class="btn-table btn-approve"
+                              onclick="return confirm('\'{{ p.username }}\' 사용자의 가입을 승인하시겠습니까?')">
+                        ✅ 승인
+                      </button>
+                    </form>
+                    <form method="post" action="{{ url_for('admin_reject', username=p.username) }}" style="display:inline">
+                      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                      <button type="submit" class="btn-table btn-reject"
+                              onclick="return confirm('\'{{ p.username }}\' 사용자의 가입 신청을 거절하시겠습니까?')">
+                        ❌ 거절
+                      </button>
+                    </form>
+                  </div>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <div class="admin-empty-box">
+          <span>✨</span>
+          <p>현재 승인 대기 중인 가입 신청이 없습니다.</p>
+        </div>
+        {% endif %}
+      </section>
+
+      <!-- 섹션 2: 등록된 사용자 계정 목록 -->
+      <section class="admin-section">
+        <div class="section-header">
+          <h3>👥 등록된 사용자 계정 ({{ users|length }})</h3>
+          <span class="section-desc">현재 메일 시스템에 등록되어 로그인 및 메일 수발신이 가능한 계정 목록입니다.</span>
+        </div>
+
+        <div class="admin-table-wrap">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th>아이디</th>
+                <th>이메일 주소</th>
+                <th>권한</th>
+                <th>비밀번호 관리</th>
+                <th>삭제</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for u in users %}
+              <tr>
+                <td>
+                  <strong>{{ u.username }}</strong>
+                  {% if u.username == username %}
+                  <span class="badge-self">나</span>
+                  {% endif %}
+                </td>
+                <td>{{ u.email }}</td>
+                <td>
+                  {% if u.is_admin %}
+                  <span class="status-pill admin">관리자</span>
+                  {% else %}
+                  <span class="status-pill user">일반 사용자</span>
+                  {% endif %}
+                </td>
+                <td>
+                  <button type="button" class="btn-table btn-modify"
+                          onclick="openPwModal('{{ u.username }}')">
+                    🔑 비밀번호 변경
+                  </button>
+                </td>
+                <td>
+                  {% if u.username == username or u.is_admin %}
+                  <button type="button" class="btn-table btn-disabled" disabled title="관리자 본인 계정은 삭제할 수 없습니다.">
+                    삭제 불가
+                  </button>
+                  {% else %}
+                  <form method="post" action="{{ url_for('admin_delete', username=u.username) }}" style="display:inline">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="btn-table btn-delete"
+                            onclick="return confirm('정말 \'{{ u.username }}\' 계정을 삭제하시겠습니까?\n메일함 및 계정 정보가 모두 삭제됩니다.')">
+                      🗑️ 삭제
+                    </button>
+                  </form>
+                  {% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<!-- 비밀번호 변경 모달 -->
+<div id="pwModal" class="modal-backdrop" style="display:none;">
+  <div class="modal-content">
+    <div class="modal-header">
+      <h4>🔑 사용자 비밀번호 변경</h4>
+      <button type="button" class="modal-close" onclick="closePwModal()">✕</button>
+    </div>
+    <form method="post" action="{{ url_for('admin_reset_password') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="modal-body">
+        <div class="form-group-modal">
+          <label>대상 사용자</label>
+          <input type="text" id="targetUserDisplay" disabled class="input-modal">
+          <input type="hidden" name="target_user" id="targetUserInput">
+        </div>
+        <div class="form-group-modal">
+          <label>새 비밀번호 (12자 이상, 문자 종류 3가지 이상)</label>
+          <input type="password" name="new_password" required minlength="12"
+                 placeholder="새로운 비밀번호 입력" class="input-modal" id="newPwInput">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="submit" class="btn-send">변경 저장</button>
+        <button type="button" class="btn-cancel" onclick="closePwModal()">취소</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+function openPwModal(username) {
+  document.getElementById('targetUserDisplay').value = username;
+  document.getElementById('targetUserInput').value = username;
+  document.getElementById('newPwInput').value = '';
+  document.getElementById('pwModal').style.display = 'flex';
+  document.getElementById('newPwInput').focus();
+}
+
+function closePwModal() {
+  document.getElementById('pwModal').style.display = 'none';
+}
+
+document.getElementById('pwModal').addEventListener('click', function(e) {
+  if (e.target === this) closePwModal();
+});
+</script>
+{% endblock %}

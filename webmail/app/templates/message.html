@@ -1,0 +1,267 @@
+{% extends "base.html" %}
+{% block title %}{{ msg.subject }} — yhlee.cloud 메일{% endblock %}
+
+{% block body %}
+<!-- ── 헤더 ── -->
+<header class="header">
+  <button type="button" class="btn-menu-toggle" aria-label="메뉴 열기">☰</button>
+  <div class="header-logo">
+    <span>📬</span> yhlee.cloud 메일
+  </div>
+  <div class="header-search">
+    <form action="{{ url_for('inbox') }}" method="get">
+      <input type="text" name="q" placeholder="메일 검색">
+      <button type="submit">🔍</button>
+    </form>
+  </div>
+  <div class="header-user">
+    <a href="{{ url_for('compose') }}" class="btn-mobile-compose" title="메일 쓰기">✏️</a>
+    <div>
+      <div class="user-name">
+        {{ username }}
+        {% if is_admin %}<span class="badge-admin">관리자</span>{% endif %}
+      </div>
+      <div class="user-email">{{ email }}</div>
+    </div>
+    <form method="post" action="{{ url_for('logout') }}" class="logout-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn-logout">로그아웃</button>
+    </form>
+  </div>
+</header>
+
+<div class="layout">
+  <!-- 사이드바 -->
+  <aside class="sidebar">
+    <a href="{{ url_for('compose') }}" class="btn-compose">✏️ 메일 쓰기</a>
+    <ul class="folder-list">
+      {% for f in folder_order %}
+      <li>
+        <a href="{{ url_for('inbox', folder_name=f) }}"
+           class="folder-item {{ 'active' if current_folder == f else '' }}">
+          <span class="folder-icon">{{ folder_icons.get(f, '📁') }}</span>
+          <span class="folder-name">{{ folder_labels.get(f, f) }}</span>
+          {% if folder_counts.get(f, {}).get('unseen', 0) > 0 %}
+          <span class="folder-count unseen">{{ folder_counts[f]['unseen'] }}</span>
+          {% elif folder_counts.get(f, {}).get('total', 0) > 0 %}
+          <span class="folder-count">{{ folder_counts[f]['total'] }}</span>
+          {% endif %}
+        </a>
+      </li>
+      {% if f == 'Sent' %}
+      <li>
+        <a href="{{ url_for('read_receipts') }}"
+           class="folder-item {{ 'active' if current_folder == 'receipts' else '' }}">
+          <span class="folder-icon">✅</span>
+          <span class="folder-name">수신 확인</span>
+        </a>
+      </li>
+      {% endif %}
+      {% endfor %}
+    </ul>
+    <div class="sidebar-divider"></div>
+    <a href="{{ url_for('settings') }}" class="sidebar-link">⚙️ <span class="folder-name">설정</span></a>
+    {% if is_admin %}
+    <a href="{{ url_for('admin_dashboard') }}" class="sidebar-link admin-link">
+      🛡️ <span class="folder-name">관리자</span>
+      {% if pending_count > 0 %}
+      <span class="sidebar-badge-pending">{{ pending_count }}</span>
+      {% endif %}
+    </a>
+    {% endif %}
+  </aside>
+
+  <!-- 메인 -->
+  <main class="main-content">
+    <div class="toolbar">
+      <a href="{{ url_for('inbox', folder_name=current_folder) }}" class="btn-toolbar">
+        ◀ {{ folder_labels.get(current_folder, current_folder) }}으로
+      </a>
+      <span class="toolbar-title"></span>
+      <form method="post" action="{{ url_for('spam_action') }}" style="display:inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="folder" value="{{ current_folder }}">
+        <input type="hidden" name="seq" value="{{ msg.seq }}">
+        {% if current_folder == 'Junk' %}
+        <button type="submit" class="btn-toolbar" name="action" value="not_spam">✅ 스팸 해제</button>
+        {% else %}
+        <button type="submit" class="btn-toolbar warning" name="action" value="report">⚠️ 스팸 신고</button>
+        {% endif %}
+      </form>
+      <form method="post" action="{{ url_for('delete_mail') }}" style="display:inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="folder" value="{{ current_folder }}">
+        <input type="hidden" name="seq" value="{{ msg.seq }}">
+        <button type="submit" class="btn-toolbar danger"
+                onclick="return confirm('이 메일을 삭제하시겠습니까?')">🗑️ 삭제</button>
+      </form>
+    </div>
+
+    <div class="message-view">
+      <div class="message-header">
+        <h1 class="message-subject">{{ msg.subject }}</h1>
+        <dl class="message-meta">
+          <dt>보낸 사람</dt>
+          <dd>{{ msg.from }}</dd>
+          <dt>받는 사람</dt>
+          <dd>{{ msg.to }}</dd>
+          {% if msg.cc %}
+          <dt>참조</dt>
+          <dd>{{ msg.cc }}</dd>
+          {% endif %}
+          <dt>날짜</dt>
+          <dd>{{ msg.date }}</dd>
+        </dl>
+
+        {% if sent_receipt %}
+        <div class="sent-receipt-box">
+          <div class="sent-receipt-title">
+            <span>✅ 수신 확인</span>
+            <a href="{{ url_for('read_receipts') }}" class="sent-receipt-link">전체 보기 →</a>
+          </div>
+          <div class="sent-receipt-list">
+            {% for rcpt in sent_receipt.recipients %}
+            <div class="sent-receipt-row">
+              <span class="sent-receipt-addr">{{ rcpt.email }}</span>
+              {% if rcpt.read_at %}
+              <span class="receipt-badge read">
+                읽음 · {{ rcpt.read_at }}{% if rcpt.read_count > 1 %} ({{ rcpt.read_count }}회){% endif %}
+              </span>
+              {% else %}
+              <span class="receipt-badge unread">안읽음</span>
+              {% endif %}
+            </div>
+            {% endfor %}
+          </div>
+        </div>
+        {% endif %}
+      </div>
+
+      {% if msg.attachments or msg.large_attachments %}
+      <div class="attachments">
+        <div class="attachments-header">
+          <h4>📎 첨부파일 ({{ (msg.attachments|length) + (msg.large_attachments|length) }})</h4>
+        </div>
+        <div class="attachment-grid">
+          <!-- 일반 첨부파일 -->
+          {% for att in msg.attachments %}
+          <div class="attachment-card{% if att.is_image %} image-card{% endif %}">
+            {% if att.is_image %}
+            <a class="attachment-thumb-link"
+               href="{{ url_for('download_attachment', folder=current_folder, seq=msg.seq, part_index=att.index, inline=1) }}"
+               target="_blank"
+               title="{{ att.filename }} 크게 보기">
+              <img class="attachment-thumb"
+                   src="{{ url_for('download_attachment', folder=current_folder, seq=msg.seq, part_index=att.index, inline=1) }}"
+                   alt="{{ att.filename }}"
+                   loading="lazy">
+            </a>
+            {% else %}
+            <div class="attachment-icon">{{ att.icon }}</div>
+            {% endif %}
+            <div class="attachment-meta">
+              <div class="attachment-title-row">
+                <a class="attachment-name"
+                   href="{{ url_for('download_attachment', folder=current_folder, seq=msg.seq, part_index=att.index) }}"
+                   title="{{ att.filename }}"
+                   download="{{ att.filename }}">{{ att.filename }}</a>
+                {% if att.is_inline %}
+                <span class="attachment-tag">본문 이미지</span>
+                {% endif %}
+              </div>
+              <span class="attachment-size">{{ att.size_human }} · {{ att.content_type }}</span>
+              <div class="attachment-actions-row">
+                <a class="attachment-download"
+                   href="{{ url_for('download_attachment', folder=current_folder, seq=msg.seq, part_index=att.index) }}"
+                   download="{{ att.filename }}">💾 다운로드</a>
+                {% if att.is_image or att.content_type == 'application/pdf' %}
+                <a class="attachment-preview"
+                   href="{{ url_for('download_attachment', folder=current_folder, seq=msg.seq, part_index=att.index, inline=1) }}"
+                   target="_blank">🔍 미리보기</a>
+                {% endif %}
+              </div>
+            </div>
+          </div>
+          {% endfor %}
+
+          <!-- 네이버 대용량 첨부파일 -->
+          {% for latt in msg.large_attachments %}
+          <div class="attachment-card large-file-card">
+            <div class="attachment-icon">{{ latt.icon }}</div>
+            <div class="attachment-meta">
+              <div class="attachment-title-row">
+                <a class="attachment-name"
+                   href="{{ latt.url }}"
+                   target="_blank"
+                   rel="noopener noreferrer"
+                   title="{{ latt.filename }} 다운로드">{{ latt.filename }}</a>
+                <span class="attachment-tag large-tag">{{ latt.provider }}</span>
+              </div>
+              <span class="attachment-size">대용량 파일 (외부 저장소)</span>
+              <div class="attachment-actions-row">
+                <a class="attachment-download btn-large-download"
+                   href="{{ latt.url }}"
+                   target="_blank"
+                   rel="noopener noreferrer">🌐 다운로드 링크 열기</a>
+              </div>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+
+      {% if msg.body_type == 'html' and msg.text_body.strip() %}
+      <div class="message-body-toolbar">
+        <a href="?format=text" class="body-view-link">텍스트로 보기</a>
+      </div>
+      {% elif msg.body_type == 'text' and msg.html_body.strip() %}
+      <div class="message-body-toolbar">
+        <a href="?format=html" class="body-view-link">HTML로 보기</a>
+      </div>
+      {% endif %}
+
+      {% if msg.body_type == 'html' %}
+      <div class="message-body-html">
+        <iframe class="message-html-frame" id="msgIframe" srcdoc="{{ msg.body|e }}"
+                sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads"
+                referrerpolicy="no-referrer"
+                title="메일 본문"></iframe>
+      </div>
+      {% else %}
+      <div class="message-body">{{ msg.body }}</div>
+      {% endif %}
+
+      <div class="message-actions">
+        <a href="{{ url_for('compose', reply_to=msg.from, reply_subject='Re: ' + msg.subject) }}"
+           class="btn-toolbar">↩️ 답장</a>
+        <a href="{{ url_for('compose') }}" class="btn-toolbar">✏️ 새 메일</a>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script>
+(function() {
+  const iframe = document.getElementById('msgIframe');
+  if (!iframe) return;
+
+  function resizeIframe() {
+    try {
+      const doc = iframe.contentDocument || iframe.contentWindow.document;
+      if (doc && doc.body) {
+        const height = Math.max(doc.body.scrollHeight, doc.documentElement.scrollHeight, 300);
+        iframe.style.height = (height + 30) + 'px';
+      }
+    } catch(e) {}
+  }
+
+  iframe.addEventListener('load', function() {
+    resizeIframe();
+    // 이미지 로딩 등으로 높이가 바뀔 수 있으므로 재계산
+    setTimeout(resizeIframe, 300);
+    setTimeout(resizeIframe, 1000);
+  });
+})();
+</script>
+{% endblock %}

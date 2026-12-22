@@ -1,0 +1,2305 @@
+package cloud.yhlee.ledger
+
+import android.Manifest
+import android.app.DatePickerDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ComponentName
+import android.content.ContentValues
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Typeface
+import android.media.MediaScannerConnection
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import android.provider.Settings
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.widget.ArrayAdapter
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.RadioButton
+import android.widget.RadioGroup
+import android.widget.ScrollView
+import android.widget.Spinner
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.card.MaterialCardView
+import java.io.File
+import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.Executors
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var store: SecureAuthStore
+    private lateinit var db: LocalLedgerDb
+    private val bgExecutor = Executors.newSingleThreadExecutor()
+
+    private var isRegisterMode = false
+    private var currentPeriod = PeriodFilter.MONTH
+    private var currentTab = ListTab.EARNINGS
+    private var selectedDay: LocalDate = LocalDate.now()
+    private var calendarMonth: YearMonth = YearMonth.now()
+
+    // Auth views
+    private lateinit var authSection: View
+    private lateinit var dashboardSection: View
+    private lateinit var btnModeLogin: MaterialButton
+    private lateinit var btnModeRegister: MaterialButton
+    private lateinit var etServerUrl: EditText
+    private lateinit var etUsername: EditText
+    private lateinit var etEmail: EditText
+    private lateinit var etPassword: EditText
+    private lateinit var tvAuthMsg: TextView
+    private lateinit var btnAuthSubmit: MaterialButton
+
+    // Dashboard views
+    private lateinit var tvUserStatus: TextView
+    private lateinit var tvPeriodLabel: TextView
+    private lateinit var tvTotalNet: TextView
+    private lateinit var tvNetAfterFuel: TextView
+    private lateinit var tvTotalCount: TextView
+    private lateinit var tvAvgPay: TextView
+    private lateinit var tvTotalFuel: TextView
+    private lateinit var tvBaeminSummary: TextView
+    private lateinit var tvCoupangSummary: TextView
+    private lateinit var barBaeminRatio: View
+    private lateinit var barCoupangRatio: View
+    private lateinit var tvGoalTitle: TextView
+    private lateinit var tvGoalPercent: TextView
+    private lateinit var pbMonthlyGoal: ProgressBar
+    private lateinit var chartCard: View
+    private lateinit var dailyBarChart: DailyBarChartView
+
+    private lateinit var btnFilterToday: MaterialButton
+    private lateinit var btnFilterYesterday: MaterialButton
+    private lateinit var btnFilter7d: MaterialButton
+    private lateinit var btnFilterMonth: MaterialButton
+    private lateinit var btnFilterAll: MaterialButton
+    private lateinit var btnPrevDay: MaterialButton
+    private lateinit var btnPickDay: MaterialButton
+    private lateinit var btnNextDay: MaterialButton
+
+    private lateinit var btnTabEarnings: MaterialButton
+    private lateinit var btnTabCalendar: MaterialButton
+    private lateinit var btnTabRide: MaterialButton
+    private lateinit var btnTabFuel: MaterialButton
+    private lateinit var btnTabMaintenance: MaterialButton
+    private lateinit var btnTabLogs: MaterialButton
+
+    private lateinit var btnRideToggle: MaterialButton
+    private lateinit var btnHudToggle: MaterialButton
+    private lateinit var btnQuickCamera: MaterialButton
+    private lateinit var tvRideLiveStatus: TextView
+    private lateinit var ridePhaseRow: View
+    private lateinit var btnPhaseCall: MaterialButton
+    private lateinit var btnPhaseCook: MaterialButton
+    private lateinit var btnPhaseDeliver: MaterialButton
+    private lateinit var btnPhasePause: MaterialButton
+    private lateinit var tvHourlyWage: TextView
+    private lateinit var tvRideDist: TextView
+    private lateinit var tvEstTax: TextView
+
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private val liveRideRefresher = object : Runnable {
+        override fun run() {
+            updateRideControlBanner()
+            uiHandler.postDelayed(this, 1000L)
+        }
+    }
+
+    private lateinit var calendarSection: View
+    private lateinit var tvCalMonthTitle: TextView
+    private lateinit var tvCalMonthTotal: TextView
+    private lateinit var calendarGrid: LinearLayout
+
+    private lateinit var tvListHint: TextView
+    private lateinit var listContainer: LinearLayout
+
+    // SAF launchers for local backup & restore
+    private val createJsonBackupLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
+            uri ?: return@registerForActivityResult
+            exportJsonToUri(uri)
+        }
+
+    private val createCsvExportLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri: Uri? ->
+            uri ?: return@registerForActivityResult
+            exportCsvToUri(uri)
+        }
+
+    private val openJsonRestoreLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+            uri ?: return@registerForActivityResult
+            importJsonFromUri(uri)
+        }
+
+    private val openCameraCsvLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+            uri ?: return@registerForActivityResult
+            importCameraCsvFromUri(uri)
+        }
+
+    private val requestLocationPermLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+            val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+            if (granted) {
+                startRideTrackerNow()
+            } else {
+                toast("GPS 위치 권한을 허용하면 주행거리·후면단속 음성경고가 동작합니다.")
+            }
+        }
+
+    enum class PeriodFilter { TODAY, YESTERDAY, LAST_7D, MONTH, ALL, SINGLE_DAY }
+    enum class ListTab { EARNINGS, CALENDAR, RIDE, FUEL, MAINTENANCE, LOGS }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        store = SecureAuthStore(this)
+        db = LocalLedgerDb(this)
+
+        bindViews()
+        setupListeners()
+        syncAuthStateAndRender()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (store.hasValidOfflineAccess()) {
+            refreshDashboard()
+            uiHandler.removeCallbacks(liveRideRefresher)
+            uiHandler.post(liveRideRefresher)
+            if (store.needsOnlineReverify()) {
+                reverifySessionInBackground()
+            }
+        }
+    }
+
+    override fun onPause() {
+        uiHandler.removeCallbacks(liveRideRefresher)
+        super.onPause()
+    }
+
+    private fun bindViews() {
+        authSection = findViewById(R.id.authSection)
+        dashboardSection = findViewById(R.id.dashboardSection)
+        btnModeLogin = findViewById(R.id.btnModeLogin)
+        btnModeRegister = findViewById(R.id.btnModeRegister)
+        etServerUrl = findViewById(R.id.etServerUrl)
+        etUsername = findViewById(R.id.etUsername)
+        etEmail = findViewById(R.id.etEmail)
+        etPassword = findViewById(R.id.etPassword)
+        tvAuthMsg = findViewById(R.id.tvAuthMsg)
+        btnAuthSubmit = findViewById(R.id.btnAuthSubmit)
+
+        tvUserStatus = findViewById(R.id.tvUserStatus)
+        tvPeriodLabel = findViewById(R.id.tvPeriodLabel)
+        tvTotalNet = findViewById(R.id.tvTotalNet)
+        tvNetAfterFuel = findViewById(R.id.tvNetAfterFuel)
+        tvTotalCount = findViewById(R.id.tvTotalCount)
+        tvAvgPay = findViewById(R.id.tvAvgPay)
+        tvTotalFuel = findViewById(R.id.tvTotalFuel)
+        tvBaeminSummary = findViewById(R.id.tvBaeminSummary)
+        tvCoupangSummary = findViewById(R.id.tvCoupangSummary)
+        barBaeminRatio = findViewById(R.id.barBaeminRatio)
+        barCoupangRatio = findViewById(R.id.barCoupangRatio)
+        tvGoalTitle = findViewById(R.id.tvGoalTitle)
+        tvGoalPercent = findViewById(R.id.tvGoalPercent)
+        pbMonthlyGoal = findViewById(R.id.pbMonthlyGoal)
+        chartCard = findViewById(R.id.chartCard)
+        dailyBarChart = findViewById(R.id.dailyBarChart)
+
+        btnFilterToday = findViewById(R.id.btnFilterToday)
+        btnFilterYesterday = findViewById(R.id.btnFilterYesterday)
+        btnFilter7d = findViewById(R.id.btnFilter7d)
+        btnFilterMonth = findViewById(R.id.btnFilterMonth)
+        btnFilterAll = findViewById(R.id.btnFilterAll)
+        btnPrevDay = findViewById(R.id.btnPrevDay)
+        btnPickDay = findViewById(R.id.btnPickDay)
+        btnNextDay = findViewById(R.id.btnNextDay)
+
+        btnTabEarnings = findViewById(R.id.btnTabEarnings)
+        btnTabCalendar = findViewById(R.id.btnTabCalendar)
+        btnTabRide = findViewById(R.id.btnTabRide)
+        btnTabFuel = findViewById(R.id.btnTabFuel)
+        btnTabMaintenance = findViewById(R.id.btnTabMaintenance)
+        btnTabLogs = findViewById(R.id.btnTabLogs)
+
+        btnRideToggle = findViewById(R.id.btnRideToggle)
+        btnHudToggle = findViewById(R.id.btnHudToggle)
+        btnQuickCamera = findViewById(R.id.btnQuickCamera)
+        tvRideLiveStatus = findViewById(R.id.tvRideLiveStatus)
+        ridePhaseRow = findViewById(R.id.ridePhaseRow)
+        btnPhaseCall = findViewById(R.id.btnPhaseCall)
+        btnPhaseCook = findViewById(R.id.btnPhaseCook)
+        btnPhaseDeliver = findViewById(R.id.btnPhaseDeliver)
+        btnPhasePause = findViewById(R.id.btnPhasePause)
+        tvHourlyWage = findViewById(R.id.tvHourlyWage)
+        tvRideDist = findViewById(R.id.tvRideDist)
+        tvEstTax = findViewById(R.id.tvEstTax)
+
+        calendarSection = findViewById(R.id.calendarSection)
+        tvCalMonthTitle = findViewById(R.id.tvCalMonthTitle)
+        tvCalMonthTotal = findViewById(R.id.tvCalMonthTotal)
+        calendarGrid = findViewById(R.id.calendarGrid)
+
+        tvListHint = findViewById(R.id.tvListHint)
+        listContainer = findViewById(R.id.listContainer)
+
+        etServerUrl.setText(store.getServerUrl())
+    }
+
+    private fun setupListeners() {
+        btnModeLogin.setOnClickListener { setAuthMode(register = false) }
+        btnModeRegister.setOnClickListener { setAuthMode(register = true) }
+        btnAuthSubmit.setOnClickListener { handleAuthSubmit() }
+
+        findViewById<MaterialButton>(R.id.btnLogout).setOnClickListener { confirmLogout() }
+        findViewById<MaterialButton>(R.id.btnAddEarning).setOnClickListener { showAddEarningChooser() }
+        findViewById<MaterialButton>(R.id.btnAddFuel).setOnClickListener { showAddExpenseChooser() }
+        findViewById<MaterialButton>(R.id.btnBackupHub).setOnClickListener { showBackupHubDialog() }
+        findViewById<MaterialButton>(R.id.btnAutoSettings).setOnClickListener { showAutoCollectionDialog() }
+        findViewById<View>(R.id.goalRow).setOnClickListener { showMonthlyGoalDialog() }
+
+        btnFilterToday.setOnClickListener {
+            selectedDay = LocalDate.now()
+            selectPeriod(PeriodFilter.TODAY)
+        }
+        btnFilterYesterday.setOnClickListener {
+            selectedDay = LocalDate.now().minusDays(1)
+            selectPeriod(PeriodFilter.YESTERDAY)
+        }
+        btnFilter7d.setOnClickListener { selectPeriod(PeriodFilter.LAST_7D) }
+        btnFilterMonth.setOnClickListener { selectPeriod(PeriodFilter.MONTH) }
+        btnFilterAll.setOnClickListener { selectPeriod(PeriodFilter.ALL) }
+
+        btnPrevDay.setOnClickListener {
+            selectedDay = selectedDay.minusDays(1)
+            calendarMonth = YearMonth.from(selectedDay)
+            selectPeriod(PeriodFilter.SINGLE_DAY)
+        }
+        btnNextDay.setOnClickListener {
+            selectedDay = selectedDay.plusDays(1)
+            calendarMonth = YearMonth.from(selectedDay)
+            selectPeriod(PeriodFilter.SINGLE_DAY)
+        }
+        btnPickDay.setOnClickListener {
+            DatePickerDialog(
+                this,
+                { _, y, m, d ->
+                    selectedDay = LocalDate.of(y, m + 1, d)
+                    calendarMonth = YearMonth.from(selectedDay)
+                    selectPeriod(PeriodFilter.SINGLE_DAY)
+                },
+                selectedDay.year,
+                selectedDay.monthValue - 1,
+                selectedDay.dayOfMonth
+            ).show()
+        }
+
+        btnTabEarnings.setOnClickListener { selectTab(ListTab.EARNINGS) }
+        btnTabCalendar.setOnClickListener { selectTab(ListTab.CALENDAR) }
+        btnTabRide.setOnClickListener { selectTab(ListTab.RIDE) }
+        btnTabFuel.setOnClickListener { selectTab(ListTab.FUEL) }
+        btnTabMaintenance.setOnClickListener { selectTab(ListTab.MAINTENANCE) }
+        btnTabLogs.setOnClickListener { selectTab(ListTab.LOGS) }
+
+        btnRideToggle.setOnClickListener { toggleRideTracking() }
+        btnHudToggle.setOnClickListener { toggleFloatingHud() }
+        btnQuickCamera.setOnClickListener { handleQuickCameraClick() }
+        btnPhaseCall.setOnClickListener { sendRidePhaseIntent(RidePhase.WAIT_CALL) }
+        btnPhaseCook.setOnClickListener { sendRidePhaseIntent(RidePhase.WAIT_COOK) }
+        btnPhaseDeliver.setOnClickListener { sendRidePhaseIntent(RidePhase.DELIVERING) }
+        btnPhasePause.setOnClickListener { sendRidePhaseIntent(RidePhase.PAUSED) }
+        findViewById<View>(R.id.rideEfficiencyRow).setOnClickListener { showTaxSettingsDialog() }
+
+        findViewById<MaterialButton>(R.id.btnCalPrevMonth).setOnClickListener {
+            calendarMonth = calendarMonth.minusMonths(1)
+            renderCalendar()
+        }
+        findViewById<MaterialButton>(R.id.btnCalNextMonth).setOnClickListener {
+            calendarMonth = calendarMonth.plusMonths(1)
+            renderCalendar()
+        }
+    }
+
+    private fun setAuthMode(register: Boolean) {
+        isRegisterMode = register
+        etEmail.visibility = if (register) View.VISIBLE else View.GONE
+        btnAuthSubmit.text = if (register) "가입 승인 신청" else "보안 로그인"
+        btnModeLogin.backgroundTintList = ColorStateList.valueOf(Color.parseColor(if (!register) "#2563EB" else "#334155"))
+        btnModeRegister.backgroundTintList = ColorStateList.valueOf(Color.parseColor(if (register) "#2563EB" else "#334155"))
+        tvAuthMsg.visibility = View.GONE
+    }
+
+    private fun syncAuthStateAndRender() {
+        if (store.hasValidOfflineAccess()) {
+            authSection.visibility = View.GONE
+            dashboardSection.visibility = View.VISIBLE
+            refreshDashboard()
+            if (store.needsOnlineReverify()) {
+                reverifySessionInBackground()
+            }
+        } else {
+            authSection.visibility = View.VISIBLE
+            dashboardSection.visibility = View.GONE
+            if (store.isLoggedIn()) {
+                showAuthMsg("오프라인 인증 유예기간(7일)이 만료되었습니다. 온라인 상태에서 다시 로그인해 주세요.")
+            }
+        }
+    }
+
+    private fun showAuthMsg(msg: String) {
+        tvAuthMsg.text = msg
+        tvAuthMsg.visibility = View.VISIBLE
+    }
+
+    private fun handleAuthSubmit() {
+        val server = etServerUrl.text.toString().trim()
+        val username = etUsername.text.toString().trim()
+        val email = etEmail.text.toString().trim()
+        val password = etPassword.text.toString()
+
+        if (username.isBlank() || password.isBlank()) {
+            showAuthMsg("아이디와 비밀번호를 입력해 주세요.")
+            return
+        }
+        if (isRegisterMode && email.isBlank()) {
+            showAuthMsg("가입 신청 시 이메일을 입력해 주세요.")
+            return
+        }
+
+        btnAuthSubmit.isEnabled = false
+        showAuthMsg(if (isRegisterMode) "가입 신청 전송 중..." else "인증 서버 확인 중...")
+
+        bgExecutor.execute {
+            if (isRegisterMode) {
+                when (val res = AuthClient.register(server, username, email, password)) {
+                    is RegisterResult.Success -> runOnUiThread {
+                        btnAuthSubmit.isEnabled = true
+                        setAuthMode(false)
+                        showAuthMsg("✅ ${res.message}")
+                    }
+                    is RegisterResult.Error -> runOnUiThread {
+                        btnAuthSubmit.isEnabled = true
+                        showAuthMsg("❌ ${res.message}")
+                    }
+                }
+            } else {
+                when (val res = AuthClient.login(server, username, password)) {
+                    is AuthResult.Success -> {
+                        store.saveAuth(server, res.username, res.sessionCookie)
+                        BackupManager.writeAutoSnapshot(applicationContext, res.username)
+                        runOnUiThread {
+                            btnAuthSubmit.isEnabled = true
+                            etPassword.setText("")
+                            tvAuthMsg.visibility = View.GONE
+                            toast("${res.username}님 로그인 완료 (로컬 DB 모드)")
+                            syncAuthStateAndRender()
+                        }
+                    }
+                    is AuthResult.Error -> runOnUiThread {
+                        btnAuthSubmit.isEnabled = true
+                        showAuthMsg("❌ ${res.message}")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun reverifySessionInBackground() {
+        val server = store.getServerUrl()
+        val cookie = store.getSessionCookie()
+        bgExecutor.execute {
+            when (val res = AuthClient.verifySession(server, cookie)) {
+                is VerifyResult.Valid -> {
+                    store.markVerifiedNow()
+                    runOnUiThread { updateHeaderStatus() }
+                }
+                is VerifyResult.Revoked -> {
+                    store.clearAuthOnly()
+                    runOnUiThread {
+                        syncAuthStateAndRender()
+                        showAuthMsg("🔒 ${res.message}")
+                    }
+                }
+                is VerifyResult.Offline -> Unit
+            }
+        }
+    }
+
+    private fun confirmLogout() {
+        AlertDialog.Builder(this)
+            .setTitle("로그아웃")
+            .setMessage("로그아웃하시겠습니까?\n폰 내부 로컬 DB에 저장된 수익·주유 데이터는 삭제되지 않고 안전하게 유지됩니다.")
+            .setPositiveButton("로그아웃") { _, _ ->
+                val server = store.getServerUrl()
+                val cookie = store.getSessionCookie()
+                store.clearAuthOnly()
+                bgExecutor.execute { AuthClient.logout(server, cookie) }
+                syncAuthStateAndRender()
+                toast("로그아웃되었습니다.")
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    private fun selectPeriod(period: PeriodFilter) {
+        currentPeriod = period
+        val map = listOf(
+            btnFilterToday to PeriodFilter.TODAY,
+            btnFilterYesterday to PeriodFilter.YESTERDAY,
+            btnFilter7d to PeriodFilter.LAST_7D,
+            btnFilterMonth to PeriodFilter.MONTH,
+            btnFilterAll to PeriodFilter.ALL
+        )
+        for ((btn, p) in map) {
+            val tint = if (p == period) "#2563EB" else "#334155"
+            btn.backgroundTintList = ColorStateList.valueOf(Color.parseColor(tint))
+        }
+        val dayActive = period == PeriodFilter.SINGLE_DAY || period == PeriodFilter.TODAY || period == PeriodFilter.YESTERDAY
+        btnPickDay.backgroundTintList = ColorStateList.valueOf(Color.parseColor(if (dayActive) "#1E3A5F" else "#131C31"))
+        btnPickDay.text = "📅 ${formatDayWithDow(selectedDay)}"
+        refreshDashboard()
+    }
+
+    private fun selectTab(tab: ListTab) {
+        currentTab = tab
+        val map = listOf(
+            btnTabEarnings to ListTab.EARNINGS,
+            btnTabCalendar to ListTab.CALENDAR,
+            btnTabRide to ListTab.RIDE,
+            btnTabFuel to ListTab.FUEL,
+            btnTabMaintenance to ListTab.MAINTENANCE,
+            btnTabLogs to ListTab.LOGS
+        )
+        for ((btn, t) in map) {
+            val tint = if (t == tab) "#0D9488" else "#334155"
+            btn.backgroundTintList = ColorStateList.valueOf(Color.parseColor(tint))
+        }
+        refreshDashboard()
+    }
+
+    private fun getPeriodRange(): Triple<String?, String?, String> {
+        val today = LocalDate.now()
+        val fmt = DateTimeFormatter.ISO_LOCAL_DATE
+        return when (currentPeriod) {
+            PeriodFilter.TODAY -> Triple(today.format(fmt), today.format(fmt), "오늘 (${formatDayWithDow(today)}) 순수익")
+            PeriodFilter.YESTERDAY -> {
+                val y = today.minusDays(1)
+                Triple(y.format(fmt), y.format(fmt), "어제 (${formatDayWithDow(y)}) 순수익")
+            }
+            PeriodFilter.SINGLE_DAY -> {
+                val d = selectedDay.format(fmt)
+                Triple(d, d, "${formatDayWithDow(selectedDay)} 하루 순수익")
+            }
+            PeriodFilter.LAST_7D -> Triple(today.minusDays(6).format(fmt), today.format(fmt), "최근 7일 총 순수익")
+            PeriodFilter.MONTH -> Triple(today.withDayOfMonth(1).format(fmt), today.format(fmt), "이번 달 총 순수익")
+            PeriodFilter.ALL -> Triple(null, null, "전체 누적 순수익")
+        }
+    }
+
+    private fun updateHeaderStatus() {
+        val days = store.remainingGraceDays()
+        tvUserStatus.text = "${store.getUsername()} · 로컬 SQLite DB · 오프라인 ${days}일 유예"
+    }
+
+    private fun refreshDashboard() {
+        updateHeaderStatus()
+        btnPickDay.text = "📅 ${formatDayWithDow(selectedDay)}"
+
+        val (startDate, endDate, label) = getPeriodRange()
+        val summary = db.getSummary(startDate, endDate)
+
+        val taxRate = store.getTotalTaxRate()
+        val estTax = if (summary.totalNet > 0 && taxRate > 0f) Math.round(summary.totalNet * taxRate / 100.0) else 0L
+        val netTakeHome = summary.netAfterFuel - estTax
+
+        tvPeriodLabel.text = if (store.isTaxEnabled()) {
+            "$label (주유·정비·세금 ${String.format(Locale.US, "%.1f", taxRate)}% 차감)"
+        } else {
+            "$label (주유·정비 차감)"
+        }
+        tvTotalNet.text = "${fmtWon(netTakeHome)}원"
+        val deductParts = mutableListOf<String>()
+        if (summary.totalFuel > 0) deductParts.add("주유 -${fmtWon(summary.totalFuel)}")
+        if (summary.totalMaintenance > 0) deductParts.add("정비 -${fmtWon(summary.totalMaintenance)}")
+        if (estTax > 0) deductParts.add("세금 -${fmtWon(estTax)}")
+        tvNetAfterFuel.text = if (deductParts.isNotEmpty()) {
+            "배달 ${fmtWon(summary.totalNet)}원 (${deductParts.joinToString(" · ")})"
+        } else {
+            "배달 ${fmtWon(summary.totalNet)}원"
+        }
+        tvTotalCount.text = "${summary.totalDeliveries}건"
+        tvAvgPay.text = "${fmtWon(summary.avgPerDelivery)}원"
+        tvTotalFuel.text = "${fmtWon(summary.totalExpense)}원"
+
+        val liveSnap = RideStateBus.snapshot()
+        val includeLive = liveSnap.isRunning && (currentPeriod == PeriodFilter.TODAY || currentPeriod == PeriodFilter.LAST_7D || currentPeriod == PeriodFilter.MONTH || currentPeriod == PeriodFilter.ALL)
+        val totalSec = summary.totalDurationSec + (if (includeLive) liveSnap.durationSec else 0L)
+        val totalDist = summary.totalDistanceKm + (if (includeLive) liveSnap.distanceKm else 0.0)
+        val hourly = if (totalSec >= 60L) (summary.totalNet * 3600L) / totalSec else 0L
+        val wonPerKm = if (totalDist >= 0.2) (summary.totalNet / totalDist).toLong() else 0L
+        tvHourlyWage.text = if (hourly > 0) "${fmtWon(hourly)}원/h" else "운행기록 없음"
+        tvRideDist.text = if (totalDist >= 0.1) {
+            "${String.format(Locale.US, "%.1f", totalDist)}km (${fmtWon(wonPerKm)}원)"
+        } else {
+            "0.0km"
+        }
+        tvEstTax.text = if (store.isTaxEnabled()) "-${fmtWon(estTax)}원" else "미적용 (탭)"
+        updateRideControlBanner()
+
+        val total = summary.totalNet.coerceAtLeast(1L)
+        val bPct = if (summary.totalNet > 0) ((summary.baeminNet * 100) / total).toInt() else 0
+        val cPct = if (summary.totalNet > 0) (100 - bPct) else 0
+        tvBaeminSummary.text = "배민 ${fmtWon(summary.baeminNet)}원 (${summary.baeminCount}건 · $bPct%)"
+        tvCoupangSummary.text = "쿠팡 ${fmtWon(summary.coupangNet)}원 (${summary.coupangCount}건 · $cPct%)"
+
+        val bWeight = if (summary.totalNet > 0) bPct.coerceAtLeast(if (summary.baeminNet > 0) 4 else 0).toFloat() else 50f
+        val cWeight = if (summary.totalNet > 0) cPct.coerceAtLeast(if (summary.coupangNet > 0) 4 else 0).toFloat() else 50f
+        (barBaeminRatio.layoutParams as LinearLayout.LayoutParams).weight = bWeight
+        (barCoupangRatio.layoutParams as LinearLayout.LayoutParams).weight = cWeight
+        barBaeminRatio.requestLayout()
+        barCoupangRatio.requestLayout()
+
+        // 이번 달 목표 달성률 (항상 이번 달 기준 계산)
+        val today = LocalDate.now()
+        val monthStart = today.withDayOfMonth(1).toString()
+        val monthEnd = today.withDayOfMonth(today.lengthOfMonth()).toString()
+        val monthSummary = db.getSummary(monthStart, monthEnd)
+        val goal = store.getMonthlyGoal()
+        val goalPct = ((monthSummary.totalNet * 100) / goal).toInt().coerceIn(0, 100)
+        tvGoalTitle.text = "🎯 이번 달 목표 ${fmtWon(goal)}원 (${fmtWon(monthSummary.totalNet)}원 달성 · 탭하여 변경)"
+        tvGoalPercent.text = "$goalPct%"
+        pbMonthlyGoal.progress = goalPct
+
+        // 일별 누적 막대 차트 (단일 일자가 아닐 때 표시)
+        val isSingleDay = currentPeriod == PeriodFilter.TODAY ||
+            currentPeriod == PeriodFilter.YESTERDAY ||
+            currentPeriod == PeriodFilter.SINGLE_DAY
+        if (isSingleDay || currentTab == ListTab.CALENDAR) {
+            chartCard.visibility = View.GONE
+        } else {
+            chartCard.visibility = View.VISIBLE
+            dailyBarChart.setData(db.getDailyStats(startDate, endDate))
+        }
+
+        if (currentTab == ListTab.CALENDAR) {
+            calendarSection.visibility = View.VISIBLE
+            tvListHint.visibility = View.GONE
+            listContainer.visibility = View.GONE
+            renderCalendar()
+        } else {
+            calendarSection.visibility = View.GONE
+            tvListHint.visibility = View.VISIBLE
+            listContainer.visibility = View.VISIBLE
+            renderList(startDate, endDate)
+        }
+    }
+
+    // ══════════════════════════════════════════════════
+    // 달력 보기 (월간 7열 그리드 + 일별 수익·건수·주유)
+    // ══════════════════════════════════════════════════
+    private fun renderCalendar() {
+        calendarGrid.removeAllViews()
+
+        val startStr = calendarMonth.atDay(1).toString()
+        val endStr = calendarMonth.atEndOfMonth().toString()
+        val stats = db.getDailyStats(startStr, endStr).associateBy { it.workDate }
+        val monthSum = db.getSummary(startStr, endStr)
+
+        tvCalMonthTitle.text = "${calendarMonth.year}년 ${calendarMonth.monthValue}월"
+        val calExpText = if (monthSum.totalMaintenance > 0) {
+            "주유 ${fmtWon(monthSum.totalFuel)} · 정비 ${fmtWon(monthSum.totalMaintenance)}"
+        } else {
+            "주유 ${fmtWon(monthSum.totalFuel)}원"
+        }
+        tvCalMonthTotal.text = "실순수익 ${fmtWon(monthSum.netAfterFuel)}원 · ${monthSum.totalDeliveries}건 ($calExpText)"
+
+        val firstDay = calendarMonth.atDay(1)
+        val startOffset = when (firstDay.dayOfWeek) {
+            DayOfWeek.SUNDAY -> 0
+            DayOfWeek.MONDAY -> 1
+            DayOfWeek.TUESDAY -> 2
+            DayOfWeek.WEDNESDAY -> 3
+            DayOfWeek.THURSDAY -> 4
+            DayOfWeek.FRIDAY -> 5
+            DayOfWeek.SATURDAY -> 6
+        }
+        val daysInMonth = calendarMonth.lengthOfMonth()
+        val totalCells = ((startOffset + daysInMonth + 6) / 7) * 7
+        val today = LocalDate.now()
+        val dp = resources.displayMetrics.density
+
+        var cellIdx = 0
+        while (cellIdx < totalCells) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (4 * dp).toInt() }
+            }
+
+            for (col in 0 until 7) {
+                val dayNum = cellIdx - startOffset + 1
+                val cellCard = MaterialCardView(this).apply {
+                    radius = 8 * dp
+                    layoutParams = LinearLayout.LayoutParams(0, (66 * dp).toInt(), 1f).apply {
+                        val m = (2 * dp).toInt()
+                        setMargins(m, 0, m, 0)
+                    }
+                }
+
+                if (dayNum in 1..daysInMonth) {
+                    val date = calendarMonth.atDay(dayNum)
+                    val dateStr = date.toString()
+                    val st = stats[dateStr]
+                    val isToday = date == today
+                    val isSelected = date == selectedDay && currentPeriod == PeriodFilter.SINGLE_DAY
+
+                    cellCard.setCardBackgroundColor(
+                        Color.parseColor(
+                            when {
+                                isSelected -> "#1E3A5F"
+                                st != null && st.totalNet > 0 -> "#0F2438"
+                                else -> "#0D1426"
+                            }
+                        )
+                    )
+                    cellCard.strokeWidth = (if (isToday || isSelected) 1.5f else 0.8f * dp).toInt().coerceAtLeast(1)
+                    cellCard.strokeColor = Color.parseColor(
+                        when {
+                            isToday -> "#2AC1BC"
+                            isSelected -> "#60A5FA"
+                            else -> "#1E293B"
+                        }
+                    )
+
+                    val box = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        gravity = Gravity.CENTER_HORIZONTAL
+                        val p = (3 * dp).toInt()
+                        setPadding(p, p, p, p)
+                    }
+
+                    val dayColor = when (col) {
+                        0 -> "#F87171"
+                        6 -> "#60A5FA"
+                        else -> "#E2E8F0"
+                    }
+                    val tvDay = TextView(this).apply {
+                        text = dayNum.toString()
+                        setTextColor(Color.parseColor(dayColor))
+                        textSize = 11.5f
+                        setTypeface(null, if (isToday) Typeface.BOLD else Typeface.NORMAL)
+                    }
+                    box.addView(tvDay)
+
+                    if (st != null && st.totalNet > 0) {
+                        val tvAmt = TextView(this).apply {
+                            text = compactWon(st.netReal)
+                            setTextColor(Color.parseColor(if (st.netReal >= 0) "#34D399" else "#F87171"))
+                            textSize = 9.5f
+                            setTypeface(null, Typeface.BOLD)
+                            maxLines = 1
+                        }
+                        val badges = buildString {
+                            append("${st.deliveryCount}건")
+                            if (st.fuelAmount > 0) append("·⛽")
+                            if (st.maintenanceAmount > 0) append("·🔧")
+                        }
+                        val tvCnt = TextView(this).apply {
+                            text = badges
+                            setTextColor(Color.parseColor("#94A3B8"))
+                            textSize = 8.5f
+                            maxLines = 1
+                        }
+                        box.addView(tvAmt)
+                        box.addView(tvCnt)
+                    } else if (st != null && (st.fuelAmount > 0 || st.maintenanceAmount > 0)) {
+                        val totalExp = st.fuelAmount + st.maintenanceAmount
+                        val ico = if (st.maintenanceAmount > 0) "🔧" else "⛽"
+                        val tvFuel = TextView(this).apply {
+                            text = "$ico-${compactWon(totalExp)}"
+                            setTextColor(Color.parseColor("#F87171"))
+                            textSize = 8.5f
+                            maxLines = 1
+                        }
+                        box.addView(tvFuel)
+                    }
+
+                    cellCard.addView(box)
+                    cellCard.isClickable = true
+                    cellCard.isFocusable = true
+                    cellCard.setOnClickListener {
+                        selectedDay = date
+                        currentTab = ListTab.EARNINGS
+                        selectTab(ListTab.EARNINGS)
+                        selectPeriod(PeriodFilter.SINGLE_DAY)
+                    }
+                } else {
+                    cellCard.setCardBackgroundColor(Color.TRANSPARENT)
+                    cellCard.strokeWidth = 0
+                }
+
+                row.addView(cellCard)
+                cellIdx++
+            }
+            calendarGrid.addView(row)
+        }
+    }
+
+    private fun renderList(startDate: String?, endDate: String?) {
+        listContainer.removeAllViews()
+        when (currentTab) {
+            ListTab.EARNINGS -> {
+                tvListHint.text = "수익 항목을 누르면 수정하거나 삭제할 수 있습니다."
+                val items = db.listEarnings(startDate, endDate, 100)
+                if (items.isEmpty()) {
+                    addEmptyNotice("해당 기간에 등록된 수익 내역이 없습니다.\n상단 '+ 수익' 버튼이나 자동수집으로 기록해 보세요.")
+                    return
+                }
+                for (item in items) {
+                    val isCoupang = item.platform == "coupang"
+                    val badge = if (isCoupang) "쿠팡" else "배민"
+                    val accent = if (isCoupang) "#60A5FA" else "#2DD4BF"
+                    val title = "${item.workDate} · [$badge] ${item.deliveryCount}건"
+                    val amount = "${fmtWon(item.netPay.toLong())}원"
+                    val sub = buildString {
+                        if (item.promoPay > 0) append("프로모션 +${fmtWon(item.promoPay.toLong())}원 · ")
+                        if (item.deduction > 0) append("공제 -${fmtWon(item.deduction.toLong())}원 · ")
+                        append(item.memo.ifBlank { if (item.source == "screen_auto") "화면 자동수집" else "수동 등록" })
+                    }
+                    addRowCard(title, amount, sub, accent) {
+                        showEarningActionDialog(item)
+                    }
+                }
+            }
+
+            ListTab.FUEL -> {
+                tvListHint.text = "주유 항목을 누르면 삭제할 수 있습니다."
+                val items = db.listFuel(startDate, endDate, 100)
+                if (items.isEmpty()) {
+                    addEmptyNotice("해당 기간에 등록된 주유 내역이 없습니다.\n상단 '+ 주유' 버튼이나 주유 알림 자동수집으로 기록됩니다.")
+                    return
+                }
+                for (item in items) {
+                    val title = "${item.workDate} · ${item.station.ifBlank { "주유소" }}"
+                    val amount = "-${fmtWon(item.amount.toLong())}원"
+                    val sub = item.memo.ifBlank { if (item.source == "notify_auto") "알림 자동기록" else "수동 등록" }
+                    addRowCard(title, amount, sub, "#F87171") {
+                        AlertDialog.Builder(this)
+                            .setTitle("주유 내역 삭제")
+                            .setMessage("$title (${fmtWon(item.amount.toLong())}원)\n이 기록을 삭제하시겠습니까?")
+                            .setPositiveButton("삭제") { _, _ ->
+                                db.deleteFuel(item.id)
+                                triggerAutoBackup()
+                                refreshDashboard()
+                                toast("주유 내역을 삭제했습니다.")
+                            }
+                            .setNegativeButton("취소", null)
+                            .show()
+                    }
+                }
+            }
+
+            ListTab.MAINTENANCE -> {
+                val items = db.listMaintenance(startDate, endDate, 100)
+                val sumCost = items.sumOf { it.cost.toLong() }
+                val (latestOdo, latestMaintDate) = db.getLatestMaintenanceOdometer()
+                val gpsSinceKm = if (latestMaintDate.isNotBlank()) db.getDistanceKmSince(latestMaintDate) else 0.0
+                val estCurrentOdo = if (latestOdo > 0) latestOdo + gpsSinceKm.toInt() else 0
+                val odoHint = if (estCurrentOdo > 0) " · 추정 누적 ${fmtWon(estCurrentOdo.toLong())}km (GPS +${gpsSinceKm.toInt()}km)" else ""
+                tvListHint.text = "정비 합계 ${fmtWon(sumCost)}원 (${items.size}건)$odoHint"
+                listContainer.addView(makeDialogButton("🔧 + 새 정비 이력 등록하기", "#4F46E5") {
+                    showMaintenanceDialog(null)
+                })
+                if (items.isEmpty()) {
+                    addEmptyNotice("등록된 정비 이력이 없습니다.\n위 버튼이나 상단 '+ 주유·정비'로 엔진오일·타이어·브레이크 등을 기록해 보세요.")
+                    return
+                }
+                for (item in items) {
+                    val odoPart = if (item.odometer > 0) " · ${fmtWon(item.odometer.toLong())}km" else ""
+                    val remainBadge = if (item.nextDueKm > 0 && estCurrentOdo > 0) {
+                        val remain = item.nextDueKm - estCurrentOdo
+                        if (remain <= 0) " ⚠️교체초과(${-remain}km)" else if (remain <= 300) " ⚠️임박(${remain}km남음)" else " (${remain}km남음)"
+                    } else ""
+                    val title = "${item.serviceDate} · [${item.category}] ${item.itemName}$remainBadge"
+                    val amount = "-${fmtWon(item.cost.toLong())}원"
+                    val sub = buildString {
+                        if (item.odometer > 0) append("주행 ${fmtWon(item.odometer.toLong())}km")
+                        if (item.shopName.isNotBlank()) {
+                            if (isNotEmpty()) append(" · ")
+                            append(item.shopName)
+                        }
+                        if (item.nextDueKm > 0 || item.nextDueDate.isNotBlank()) {
+                            if (isNotEmpty()) append(" · ")
+                            append("다음예정:")
+                            if (item.nextDueKm > 0) append(" ${fmtWon(item.nextDueKm.toLong())}km")
+                            if (item.nextDueDate.isNotBlank()) append(" ${item.nextDueDate}")
+                        }
+                        if (item.memo.isNotBlank()) {
+                            if (isNotEmpty()) append(" · ")
+                            append(item.memo)
+                        }
+                        if (isEmpty()) append("수동 정비 기록$odoPart")
+                    }
+                    val accent = if (remainBadge.contains("⚠️")) "#EF4444" else "#FBBF24"
+                    addRowCard(title, amount, sub, accent) {
+                        showMaintenanceActionDialog(item)
+                    }
+                }
+            }
+
+            ListTab.RIDE -> {
+                val rides = db.listRideSessions(startDate, endDate, 100)
+                val camCount = db.countRearCameras()
+                val totalMin = rides.sumOf { it.durationSec } / 60
+                val totalDist = rides.sumOf { it.distanceKm }
+                tvListHint.text = "운행 ${rides.size}회 · ${totalMin / 60}시간 ${totalMin % 60}분 · ${String.format(Locale.US, "%.1f", totalDist)}km (항목 탭 시 GPS 경로 타임라인)"
+                listContainer.addView(makeDialogButton("📷 후면단속카메라 관리 · 공유 동기화 (${camCount}개)", "#BE123C") {
+                    showCameraHubDialog()
+                })
+                listContainer.addView(makeDialogButton("🧾 세금·보험 자동 차감 설정 (${if (store.isTaxEnabled()) "${String.format(Locale.US, "%.1f", store.getTotalTaxRate())}%" else "꺼짐"})", "#D97706") {
+                    showTaxSettingsDialog()
+                })
+                if (rides.isEmpty()) {
+                    addEmptyNotice("저장된 운행 기록이 없습니다.\n상단 '▶ 운행 시작'을 눌러 주행하면 시급·주행거리·콜/조리대기·경로가 자동 저장됩니다.")
+                    return
+                }
+                for (r in rides) {
+                    val hm = formatDurHM(r.durationSec)
+                    val title = "${r.workDate} (${r.startedAt}~${r.endedAt}) · $hm"
+                    val right = "${String.format(Locale.US, "%.1f", r.distanceKm)}km"
+                    val sub = "완료 ${r.completedOrders}건 · 콜대기 ${r.waitCallSec / 60}분 · 조리대기 ${r.waitCookSec / 60}분 · 배달 ${r.deliveringSec / 60}분"
+                    addRowCard(title, right, sub, "#38BDF8") {
+                        showRideTimelineDialog(r)
+                    }
+                }
+            }
+
+            ListTab.LOGS -> {
+                tvListHint.text = "최근 로컬 자동수집·백업 기록 (최대 40건)"
+                val logs = db.getRecentLogs(40)
+                if (logs.isEmpty()) {
+                    addEmptyNotice("기록된 로그가 없습니다.")
+                    return
+                }
+                for (log in logs) {
+                    val accent = when (log.status) {
+                        "ok" -> "#34D399"
+                        "excluded", "duplicate" -> "#FBBF24"
+                        else -> "#94A3B8"
+                    }
+                    addRowCard("[${log.category}] ${log.occurredAt}", log.status.uppercase(Locale.ROOT), log.message, accent, null)
+                }
+            }
+
+            ListTab.CALENDAR -> Unit
+        }
+    }
+
+    private fun addEmptyNotice(msg: String) {
+        val tv = TextView(this).apply {
+            text = msg
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 13f
+            setPadding(16, 28, 16, 28)
+            textAlignment = View.TEXT_ALIGNMENT_CENTER
+        }
+        listContainer.addView(tv)
+    }
+
+    private fun addRowCard(
+        leftTitle: String,
+        rightValue: String,
+        subtitle: String,
+        rightColorHex: String,
+        onClick: (() -> Unit)?
+    ) {
+        val dp = resources.displayMetrics.density
+        val card = MaterialCardView(this).apply {
+            radius = 12 * dp
+            setCardBackgroundColor(Color.parseColor("#131C31"))
+            strokeColor = Color.parseColor("#24314D")
+            strokeWidth = (1 * dp).toInt()
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = (8 * dp).toInt()
+            }
+            if (onClick != null) {
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { onClick() }
+            }
+        }
+
+        val inner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val p = (12 * dp).toInt()
+            setPadding(p, p, p, p)
+        }
+
+        val topRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val tvLeft = TextView(this).apply {
+            text = leftTitle
+            setTextColor(Color.parseColor("#F1F5F9"))
+            textSize = 14f
+            setTypeface(typeface, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val tvRight = TextView(this).apply {
+            text = rightValue
+            setTextColor(Color.parseColor(rightColorHex))
+            textSize = 14.5f
+            setTypeface(typeface, Typeface.BOLD)
+        }
+        topRow.addView(tvLeft)
+        topRow.addView(tvRight)
+
+        val tvSub = TextView(this).apply {
+            text = subtitle
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 12f
+            setPadding(0, (4 * dp).toInt(), 0, 0)
+        }
+
+        inner.addView(topRow)
+        inner.addView(tvSub)
+        card.addView(inner)
+        listContainer.addView(card)
+    }
+
+    private fun showMonthlyGoalDialog() {
+        val dp = resources.displayMetrics.density
+        val pad = (16 * dp).toInt()
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, 0)
+        }
+        val etGoal = makeInput("이번 달 목표 수익 (원)", store.getMonthlyGoal().toString(), InputType.TYPE_CLASS_NUMBER)
+        layout.addView(etGoal)
+
+        AlertDialog.Builder(this)
+            .setTitle("🎯 월 목표 수익 설정")
+            .setView(layout)
+            .setPositiveButton("저장") { _, _ ->
+                val v = etGoal.text.toString().trim().toLongOrNull()
+                if (v == null || v < 100_000L) {
+                    toast("100,000원 이상의 금액을 입력해 주세요.")
+                    return@setPositiveButton
+                }
+                store.setMonthlyGoal(v)
+                refreshDashboard()
+                toast("월 목표를 ${fmtWon(v)}원으로 저장했습니다.")
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    private fun showEarningActionDialog(item: EarningRecord) {
+        val box = createDialogContainer("수익 관리 · ${item.workDate}", "${fmtWon(item.netPay.toLong())}원 (${item.deliveryCount}건)")
+        var dlg: AlertDialog? = null
+        box.addView(makeDialogButton("✏️ 이 수익 내역 수정하기", "#2563EB") {
+            dlg?.dismiss()
+            showEarningDialog(item)
+        })
+        box.addView(makeDialogButton("🗑️ 이 수익 내역 삭제하기", "#DC2626") {
+            dlg?.dismiss()
+            AlertDialog.Builder(this)
+                .setTitle("수익 삭제")
+                .setMessage("이 수익 내역을 삭제하시겠습니까?")
+                .setPositiveButton("삭제") { _, _ ->
+                    db.deleteEarning(item.id)
+                    triggerAutoBackup()
+                    refreshDashboard()
+                    toast("수익 내역을 삭제했습니다.")
+                }
+                .setNegativeButton("취소", null)
+                .show()
+        })
+        dlg = AlertDialog.Builder(this)
+            .setView(box)
+            .setNegativeButton("닫기", null)
+            .create()
+        dlg.show()
+    }
+
+    private fun showAddEarningChooser() {
+        val box = createDialogContainer("➕ 수익 / 미션 등록", "등록할 항목 버튼을 선택해 주세요.")
+        var dlg: AlertDialog? = null
+        box.addView(makeDialogButton("🛵 일반 배달 수익 등록 (건수 · 기본료 · 프로모션)", "#0D9488") {
+            dlg?.dismiss()
+            showEarningDialog(null)
+        })
+        box.addView(makeDialogButton("🏆 미션보상금만 빠르게 추가 (당일 프로모션 합산)", "#D97706") {
+            dlg?.dismiss()
+            showQuickMissionDialog()
+        })
+        dlg = AlertDialog.Builder(this)
+            .setView(box)
+            .setNegativeButton("닫기", null)
+            .create()
+        dlg.show()
+    }
+
+    private fun showQuickMissionDialog() {
+        val dp = resources.displayMetrics.density
+        val pad = (16 * dp).toInt()
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, 0)
+        }
+
+        val rg = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+        val rbBaemin = RadioButton(this).apply { text = "배민커넥트"; id = View.generateViewId(); isChecked = true }
+        val rbCoupang = RadioButton(this).apply { text = "쿠팡이츠"; id = View.generateViewId() }
+        rg.addView(rbBaemin)
+        rg.addView(rbCoupang)
+        layout.addView(rg)
+
+        val etDate = makeInput("달성일 (YYYY-MM-DD)", selectedDay.toString(), InputType.TYPE_CLASS_TEXT)
+        val etAmount = makeInput("미션보상금 (원, 예: 15000)", "", InputType.TYPE_CLASS_NUMBER)
+        val etTitle = makeInput("미션 이름 (예: 점심 피크 미션)", "", InputType.TYPE_CLASS_TEXT)
+        listOf(etDate, etAmount, etTitle).forEach { layout.addView(it) }
+
+        AlertDialog.Builder(this)
+            .setTitle("🏆 미션보상금 빠른 등록")
+            .setView(layout)
+            .setPositiveButton("적립") { _, _ ->
+                val date = etDate.text.toString().trim()
+                val platform = if (rbCoupang.isChecked) "coupang" else "baemin"
+                val amount = etAmount.text.toString().trim().toIntOrNull() ?: 0
+                val title = etTitle.text.toString().trim().ifBlank { "미션 보상" }
+
+                if (!Regex("""^\d{4}-\d{2}-\d{2}$""").matches(date)) {
+                    toast("날짜를 YYYY-MM-DD 형식으로 입력해 주세요.")
+                    return@setPositiveButton
+                }
+                if (amount <= 0) {
+                    toast("미션보상금을 1원 이상 입력해 주세요.")
+                    return@setPositiveButton
+                }
+                val key = "manual_mission|$platform|$date|$amount|${System.currentTimeMillis()}"
+                db.addMissionBonus(platform, date, amount, title, key, "manual_mission")
+                db.addLog("미션수동", "ok", "$title +${fmtWon(amount.toLong())}원 등록")
+                triggerAutoBackup()
+                refreshDashboard()
+                toast("🏆 미션보상금 +${fmtWon(amount.toLong())}원을 합산했습니다.")
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    private fun showEarningDialog(existing: EarningRecord?) {
+        val dp = resources.displayMetrics.density
+        val pad = (16 * dp).toInt()
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, 0)
+        }
+
+        val rg = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+        val rbBaemin = RadioButton(this).apply { text = "배민커넥트"; id = View.generateViewId() }
+        val rbCoupang = RadioButton(this).apply { text = "쿠팡이츠"; id = View.generateViewId() }
+        rg.addView(rbBaemin)
+        rg.addView(rbCoupang)
+        if (existing?.platform == "coupang") rbCoupang.isChecked = true else rbBaemin.isChecked = true
+        layout.addView(rg)
+
+        val defaultDate = existing?.workDate ?: selectedDay.toString()
+        val etDate = makeInput("운행일 (YYYY-MM-DD)", defaultDate, InputType.TYPE_CLASS_TEXT)
+        val etCount = makeInput("배달 건수", existing?.deliveryCount?.toString() ?: "", InputType.TYPE_CLASS_NUMBER)
+        val etBase = makeInput("기본 배달료 (원)", existing?.basePay?.toString() ?: "", InputType.TYPE_CLASS_NUMBER)
+        val etPromo = makeInput("프로모션/미션 수당 (원, 선택)", existing?.promoPay?.takeIf { it > 0 }?.toString() ?: "", InputType.TYPE_CLASS_NUMBER)
+        val etDed = makeInput("공제액 (원, 선택)", existing?.deduction?.takeIf { it > 0 }?.toString() ?: "", InputType.TYPE_CLASS_NUMBER)
+        val etMemo = makeInput("메모 (선택)", existing?.memo ?: "", InputType.TYPE_CLASS_TEXT)
+
+        listOf(etDate, etCount, etBase, etPromo, etDed, etMemo).forEach { layout.addView(it) }
+
+        AlertDialog.Builder(this)
+            .setTitle(if (existing == null) "수익 등록 (로컬 DB)" else "수익 수정")
+            .setView(layout)
+            .setPositiveButton("저장") { _, _ ->
+                val date = etDate.text.toString().trim()
+                val platform = if (rbCoupang.isChecked) "coupang" else "baemin"
+                val count = etCount.text.toString().trim().toIntOrNull() ?: 0
+                val base = etBase.text.toString().trim().toIntOrNull() ?: 0
+                val promo = etPromo.text.toString().trim().toIntOrNull() ?: 0
+                val ded = etDed.text.toString().trim().toIntOrNull() ?: 0
+                val memo = etMemo.text.toString().trim()
+
+                if (!Regex("""^\d{4}-\d{2}-\d{2}$""").matches(date)) {
+                    toast("날짜를 YYYY-MM-DD 형식으로 입력해 주세요.")
+                    return@setPositiveButton
+                }
+                if (base <= 0 && promo <= 0) {
+                    toast("금액을 1원 이상 입력해 주세요.")
+                    return@setPositiveButton
+                }
+
+                if (existing == null) {
+                    db.insertEarning(date, platform, count, base, promo, ded, memo, "manual")
+                    toast("로컬 DB에 수익을 저장했습니다.")
+                } else {
+                    db.updateEarning(existing.id, date, platform, count, base, promo, ded, memo)
+                    toast("수익 내역을 수정했습니다.")
+                }
+                triggerAutoBackup()
+                refreshDashboard()
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    private fun showAddExpenseChooser() {
+        val box = createDialogContainer("⛽ 주유 / 🔧 정비 등록", "등록할 지출 항목 버튼을 선택해 주세요.")
+        var dlg: AlertDialog? = null
+        box.addView(makeDialogButton("⛽ 주유 내역 등록", "#2563EB") {
+            dlg?.dismiss()
+            showFuelDialog()
+        })
+        box.addView(makeDialogButton("🔧 정비 이력 등록 (엔진오일 · 타이어 · 키로수)", "#4F46E5") {
+            dlg?.dismiss()
+            showMaintenanceDialog(null)
+        })
+        dlg = AlertDialog.Builder(this)
+            .setView(box)
+            .setNegativeButton("닫기", null)
+            .create()
+        dlg.show()
+    }
+
+    private fun showMaintenanceActionDialog(item: MaintenanceRecord) {
+        val box = createDialogContainer(
+            "🔧 정비 관리 · ${item.serviceDate}",
+            "[${item.category}] ${item.itemName} (${fmtWon(item.cost.toLong())}원)"
+        )
+        var dlg: AlertDialog? = null
+        box.addView(makeDialogButton("✏️ 이 정비 이력 수정하기", "#2563EB") {
+            dlg?.dismiss()
+            showMaintenanceDialog(item)
+        })
+        box.addView(makeDialogButton("🗑️ 이 정비 이력 삭제하기", "#DC2626") {
+            dlg?.dismiss()
+            AlertDialog.Builder(this)
+                .setTitle("정비 이력 삭제")
+                .setMessage("이 정비 이력을 삭제하시겠습니까?")
+                .setPositiveButton("삭제") { _, _ ->
+                    db.deleteMaintenance(item.id)
+                    triggerAutoBackup()
+                    refreshDashboard()
+                    toast("정비 이력을 삭제했습니다.")
+                }
+                .setNegativeButton("취소", null)
+                .show()
+        })
+        dlg = AlertDialog.Builder(this)
+            .setView(box)
+            .setNegativeButton("닫기", null)
+            .create()
+        dlg.show()
+    }
+
+    private fun showMaintenanceDialog(existing: MaintenanceRecord?) {
+        val dp = resources.displayMetrics.density
+        val pad = (16 * dp).toInt()
+        val scroll = ScrollView(this)
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, (8 * dp).toInt())
+        }
+        scroll.addView(layout)
+
+        val categories = arrayOf(
+            "엔진오일", "브레이크 패드", "타이어", "구동계/벨트/체인",
+            "배터리/전기", "점화플러그/필터", "사고/외장 수리", "정기점검/소모품", "기타"
+        )
+        val spinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, categories)
+            val idx = categories.indexOf(existing?.category ?: "엔진오일").coerceAtLeast(0)
+            setSelection(idx)
+        }
+        layout.addView(spinner)
+
+        val etDate = makeInput("정비 날짜 (YYYY-MM-DD)", existing?.serviceDate ?: selectedDay.toString(), InputType.TYPE_CLASS_TEXT)
+        val etItem = makeInput("정비 항목 * (예: 합성유 10W40, 리어 타이어)", existing?.itemName ?: "", InputType.TYPE_CLASS_TEXT)
+        val etOdo = makeInput("누적 주행거리 (km, 예: 18500)", existing?.odometer?.takeIf { it > 0 }?.toString() ?: "", InputType.TYPE_CLASS_NUMBER)
+        val etCost = makeInput("정비 비용 (원) *", existing?.cost?.toString() ?: "", InputType.TYPE_CLASS_NUMBER)
+        val etShop = makeInput("정비소 / 센터명 (선택)", existing?.shopName ?: "", InputType.TYPE_CLASS_TEXT)
+        val etNextKm = makeInput("다음 교체 예정 (km, 비워두면 자동 추천)", existing?.nextDueKm?.takeIf { it > 0 }?.toString() ?: "", InputType.TYPE_CLASS_NUMBER)
+        val etNextDate = makeInput("다음 점검 예정일 (YYYY-MM-DD, 선택)", existing?.nextDueDate ?: "", InputType.TYPE_CLASS_TEXT)
+        val etMemo = makeInput("메모 (부품 브랜드 등, 선택)", existing?.memo ?: "", InputType.TYPE_CLASS_TEXT)
+
+        listOf(etDate, etItem, etOdo, etCost, etShop, etNextKm, etNextDate, etMemo).forEach { layout.addView(it) }
+
+        AlertDialog.Builder(this)
+            .setTitle(if (existing == null) "🔧 정비 이력 등록 (로컬 DB)" else "🔧 정비 이력 수정")
+            .setView(scroll)
+            .setPositiveButton("저장") { _, _ ->
+                val date = etDate.text.toString().trim()
+                val category = spinner.selectedItem?.toString() ?: "엔진오일"
+                val itemName = etItem.text.toString().trim()
+                val odo = etOdo.text.toString().trim().toIntOrNull() ?: 0
+                val cost = etCost.text.toString().trim().toIntOrNull() ?: -1
+                val shop = etShop.text.toString().trim()
+                var nextKm = etNextKm.text.toString().trim().toIntOrNull() ?: 0
+                val nextDate = etNextDate.text.toString().trim()
+                val memo = etMemo.text.toString().trim()
+
+                if (!Regex("""^\d{4}-\d{2}-\d{2}$""").matches(date)) {
+                    toast("정비 날짜를 YYYY-MM-DD 형식으로 입력해 주세요.")
+                    return@setPositiveButton
+                }
+                if (itemName.isBlank()) {
+                    toast("정비 항목을 입력해 주세요.")
+                    return@setPositiveButton
+                }
+                if (cost < 0) {
+                    toast("정비 비용을 숫자로 입력해 주세요.")
+                    return@setPositiveButton
+                }
+                if (nextDate.isNotBlank() && !Regex("""^\d{4}-\d{2}-\d{2}$""").matches(nextDate)) {
+                    toast("다음 점검 예정일을 YYYY-MM-DD 형식으로 입력해 주세요.")
+                    return@setPositiveButton
+                }
+                // 신규 등록 시 주행거리가 있고 다음 예정 km를 비워뒀으면 분류별 권장 주기 자동 추천
+                if (existing == null && odo > 0 && nextKm == 0) {
+                    val delta = when (category) {
+                        "엔진오일" -> 1500
+                        "브레이크 패드" -> 5000
+                        "구동계/벨트/체인" -> 10000
+                        "타이어" -> 12000
+                        "점화플러그/필터" -> 6000
+                        else -> 0
+                    }
+                    if (delta > 0) nextKm = odo + delta
+                }
+
+                if (existing == null) {
+                    db.insertMaintenance(date, odo, category, itemName, cost, shop, nextKm, nextDate, memo)
+                    db.addLog("정비", "ok", "[$category] $itemName (${fmtWon(cost.toLong())}원)")
+                    toast("🔧 정비 이력을 저장했습니다.")
+                } else {
+                    db.updateMaintenance(existing.id, date, odo, category, itemName, cost, shop, nextKm, nextDate, memo)
+                    toast("정비 이력을 수정했습니다.")
+                }
+                triggerAutoBackup()
+                selectTab(ListTab.MAINTENANCE)
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    private fun showFuelDialog() {
+        val dp = resources.displayMetrics.density
+        val pad = (16 * dp).toInt()
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, 0)
+        }
+
+        val etDate = makeInput("주유일 (YYYY-MM-DD)", selectedDay.toString(), InputType.TYPE_CLASS_TEXT)
+        val etStation = makeInput("주유소명 (예: GS칼텍스)", "", InputType.TYPE_CLASS_TEXT)
+        val etAmount = makeInput("주유 금액 (원)", "", InputType.TYPE_CLASS_NUMBER)
+        val etMemo = makeInput("메모 (선택)", "", InputType.TYPE_CLASS_TEXT)
+        listOf(etDate, etStation, etAmount, etMemo).forEach { layout.addView(it) }
+
+        AlertDialog.Builder(this)
+            .setTitle("주유 내역 등록 (로컬 DB)")
+            .setView(layout)
+            .setPositiveButton("저장") { _, _ ->
+                val date = etDate.text.toString().trim()
+                val station = etStation.text.toString().trim().ifBlank { "주유소" }
+                val amount = etAmount.text.toString().trim().toIntOrNull() ?: 0
+                val memo = etMemo.text.toString().trim()
+
+                if (!Regex("""^\d{4}-\d{2}-\d{2}$""").matches(date)) {
+                    toast("날짜를 YYYY-MM-DD 형식으로 입력해 주세요.")
+                    return@setPositiveButton
+                }
+                if (amount <= 0) {
+                    toast("주유 금액을 입력해 주세요.")
+                    return@setPositiveButton
+                }
+                db.insertFuel(date, station, amount, memo, "manual")
+                triggerAutoBackup()
+                refreshDashboard()
+                toast("로컬 DB에 주유 내역을 저장했습니다.")
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    // ══════════════════════════════════════════════════
+    // 버튼형 로컬 백업 / 복원 허브
+    // ══════════════════════════════════════════════════
+    private fun showBackupHubDialog() {
+        val (eCount, fCount) = db.countAll()
+        val mCount = db.countMaintenance()
+        val lastAuto = store.getLastAutoBackupText()
+        val snapshots = BackupManager.listAutoSnapshots(this)
+
+        val box = createDialogContainer(
+            "💾 로컬 데이터 백업 / 복원",
+            "현재 DB: 수익 ${eCount}건 · 주유 ${fCount}건 · 정비 ${mCount}건\n최근 자동 스냅샷: $lastAuto (${snapshots.size}개 보관)"
+        )
+        var dlg: AlertDialog? = null
+
+        box.addView(makeDialogButton("💾 JSON 백업 파일로 내보내기 (폰 교체용)", "#7C3AED") {
+            dlg?.dismiss()
+            createJsonBackupLauncher.launch(BackupManager.suggestJsonFileName())
+        })
+        box.addView(makeDialogButton("📥 JSON 백업 파일에서 복원하기", "#0D9488") {
+            dlg?.dismiss()
+            openJsonRestoreLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+        })
+        box.addView(makeDialogButton("📊 엑셀(CSV) 파일로 내보내기", "#2563EB") {
+            dlg?.dismiss()
+            createCsvExportLauncher.launch(BackupManager.suggestCsvFileName())
+        })
+        box.addView(makeDialogButton("🕒 최근 7일 자동 백업에서 복원 (${snapshots.size}개)", "#0284C7") {
+            dlg?.dismiss()
+            showAutoSnapshotRestoreDialog()
+        })
+        box.addView(makeDialogButton("🔄 지금 즉시 로컬 스냅샷 저장", "#475569") {
+            bgExecutor.execute {
+                val ok = BackupManager.writeAutoSnapshot(applicationContext, store.getUsername())
+                runOnUiThread {
+                    toast(if (ok) "로컬 자동 스냅샷을 저장했습니다." else "자동 스냅샷 저장 실패")
+                    dlg?.dismiss()
+                }
+            }
+        })
+
+        dlg = AlertDialog.Builder(this)
+            .setView(box)
+            .setNegativeButton("닫기", null)
+            .create()
+        dlg.show()
+    }
+
+    private fun exportJsonToUri(uri: Uri) {
+        bgExecutor.execute {
+            val result = runCatching {
+                val json = BackupManager.buildBackupJson(applicationContext, store.getUsername())
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                } ?: error("파일 쓰기 스트림을 열 수 없습니다.")
+                db.addLog("백업", "ok", "JSON 백업 파일 내보내기 완료")
+            }
+            runOnUiThread {
+                if (result.isSuccess) {
+                    toast("✅ JSON 백업 파일 저장 완료!")
+                    refreshDashboard()
+                } else {
+                    toast("❌ 백업 저장 실패: ${result.exceptionOrNull()?.message}")
+                }
+            }
+        }
+    }
+
+    private fun exportCsvToUri(uri: Uri) {
+        bgExecutor.execute {
+            val result = runCatching {
+                val csv = BackupManager.buildCsvExport(applicationContext)
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(csv.toByteArray(Charsets.UTF_8))
+                } ?: error("파일 쓰기 스트림을 열 수 없습니다.")
+                db.addLog("백업", "ok", "엑셀(CSV) 내보내기 완료")
+            }
+            runOnUiThread {
+                if (result.isSuccess) {
+                    toast("✅ 엑셀(CSV) 파일 저장 완료!")
+                    refreshDashboard()
+                } else {
+                    toast("❌ CSV 저장 실패: ${result.exceptionOrNull()?.message}")
+                }
+            }
+        }
+    }
+
+    private fun importJsonFromUri(uri: Uri) {
+        bgExecutor.execute {
+            val rawResult = runCatching {
+                contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    ?: error("파일을 읽을 수 없습니다.")
+            }
+            if (rawResult.isFailure) {
+                runOnUiThread { toast("❌ 파일 읽기 실패: ${rawResult.exceptionOrNull()?.message}") }
+                return@execute
+            }
+            val parsed = BackupManager.parseAndVerifyBackupJson(rawResult.getOrThrow())
+            runOnUiThread {
+                if (parsed.isFailure) {
+                    AlertDialog.Builder(this)
+                        .setTitle("복원 불가")
+                        .setMessage(parsed.exceptionOrNull()?.message ?: "백업 파일 검증 실패")
+                        .setPositiveButton("확인", null)
+                        .show()
+                } else {
+                    confirmRestoreDialog(parsed.getOrThrow())
+                }
+            }
+        }
+    }
+
+    private fun showAutoSnapshotRestoreDialog() {
+        val snapshots = BackupManager.listAutoSnapshots(this)
+        if (snapshots.isEmpty()) {
+            toast("보관된 자동 백업 스냅샷이 아직 없습니다.")
+            return
+        }
+        val box = createDialogContainer("🕒 최근 7일 자동 백업", "복원할 날짜 스냅샷 버튼을 눌러 주세요.")
+        var dlg: AlertDialog? = null
+        for (snap in snapshots) {
+            box.addView(makeDialogButton("📦 ${snap.displayName}", "#1D4ED8") {
+                dlg?.dismiss()
+                bgExecutor.execute {
+                    val parsed = runCatching { snap.file.readText(Charsets.UTF_8) }
+                        .mapCatching { BackupManager.parseAndVerifyBackupJson(it).getOrThrow() }
+                    runOnUiThread {
+                        if (parsed.isFailure) {
+                            toast("❌ 스냅샷 오류: ${parsed.exceptionOrNull()?.message}")
+                        } else {
+                            confirmRestoreDialog(parsed.getOrThrow())
+                        }
+                    }
+                }
+            })
+        }
+        dlg = AlertDialog.Builder(this)
+            .setView(box)
+            .setNegativeButton("닫기", null)
+            .create()
+        dlg.show()
+    }
+
+    private fun confirmRestoreDialog(backup: ParsedBackup) {
+        val msg = buildString {
+            append("백업 일시: ${backup.exportedAt}\n")
+            append("계정: ${backup.account}\n")
+            append("포함 내역: 수익 ${backup.earnings.size}건 · 주유 ${backup.fuels.size}건 · 정비 ${backup.maintenances.size}건\n\n")
+            append("• 병합 복원: 현재 데이터 유지 + 없는 기록만 추가\n")
+            append("• 전체 덮어쓰기: 현재 로컬 DB를 백업 상태로 교체")
+        }
+        AlertDialog.Builder(this)
+            .setTitle("✅ 백업 무결성 검증 통과")
+            .setMessage(msg)
+            .setPositiveButton("병합 복원") { _, _ -> executeRestore(backup, replaceAll = false) }
+            .setNeutralButton("전체 덮어쓰기") { _, _ -> executeRestore(backup, replaceAll = true) }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    private fun executeRestore(backup: ParsedBackup, replaceAll: Boolean) {
+        bgExecutor.execute {
+            val (addedE, addedF, addedM) = db.restoreSnapshot(backup.earnings, backup.fuels, replaceAll, backup.maintenances)
+            val modeText = if (replaceAll) "전체 덮어쓰기" else "병합"
+            db.addLog("복원", "ok", "$modeText 복원 완료 (수익 ${addedE}건 · 주유 ${addedF}건 · 정비 ${addedM}건)")
+            BackupManager.writeAutoSnapshot(applicationContext, store.getUsername())
+            runOnUiThread {
+                refreshDashboard()
+                toast("✅ $modeText 복원 완료! (수익 ${addedE}건 · 주유 ${addedF}건 · 정비 ${addedM}건)")
+            }
+        }
+    }
+
+    // ══════════════════════════════════════════════════
+    // 버튼형 로컬 자동수집 설정 모달
+    // ══════════════════════════════════════════════════
+    private fun showAutoCollectionDialog() {
+        val accOk = isAccessibilityEnabled()
+        val notiOk = isNotificationListenerEnabled()
+        val isCar = store.getVehicleType() == "car"
+        val diagOn = LocalAccessibilityService.isDiagModeEnabled(this)
+
+        val box = createDialogContainer(
+            "⚙️ 로컬 자동수집 설정",
+            "배달 화면·주유 알림·미션보상금(달성 알림+미션화면)을 로컬 DB에 자동 기록합니다."
+        )
+        var dlg: AlertDialog? = null
+
+        box.addView(
+            makeDialogButton(
+                "📱 배달 화면 자동수집 권한 · ${if (accOk) "✅ 켜짐 (설정)" else "❌ 꺼짐 (켜러 가기)"}",
+                if (accOk) "#059669" else "#DC2626"
+            ) {
+                dlg?.dismiss()
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+        )
+
+        box.addView(
+            makeDialogButton(
+                "🔔 주유 알림 자동수집 권한 · ${if (notiOk) "✅ 켜짐 (설정)" else "❌ 꺼짐 (켜러 가기)"}",
+                if (notiOk) "#059669" else "#DC2626"
+            ) {
+                dlg?.dismiss()
+                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            }
+        )
+
+        box.addView(
+            makeDialogButton(
+                if (isCar) "🚗 주유 모드: 자동차 (전액) → 오토바이로 전환" else "🛵 주유 모드: 오토바이 (2만원 미만) → 자동차로 전환",
+                "#2563EB"
+            ) {
+                val next = if (isCar) "motorcycle" else "car"
+                store.setVehicleType(next)
+                toast(if (next == "car") "자동차 모드(주유 전액 기록)로 변경했습니다." else "오토바이 모드(2만원 미만 기록)로 변경했습니다.")
+                dlg?.dismiss()
+                showAutoCollectionDialog()
+            }
+        )
+
+        box.addView(
+            makeDialogButton(
+                "🧪 화면 진단 로그 모드: ${if (diagOn) "ON → 끄기" else "OFF → 켜기"}",
+                if (diagOn) "#D97706" else "#475569"
+            ) {
+                val next = !diagOn
+                LocalAccessibilityService.setDiagModeEnabled(this, next)
+                toast("화면 진단 덤프 모드: ${if (next) "ON" else "OFF"}")
+                dlg?.dismiss()
+                showAutoCollectionDialog()
+            }
+        )
+
+        box.addView(
+            makeDialogButton("📄 화면 자동수집 진단 덤프 보기", "#7C3AED") {
+                dlg?.dismiss()
+                val dumps = LocalAccessibilityService.readDumps(this).ifBlank { "기록된 덤프가 없습니다." }
+                AlertDialog.Builder(this)
+                    .setTitle("화면 자동수집 덤프")
+                    .setMessage(dumps.take(3500))
+                    .setPositiveButton("닫기", null)
+                    .setNegativeButton("복사") { _, _ ->
+                        val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("ledger_screen_dump", dumps))
+                        toast("덤프 내용을 클립보드에 복사했습니다.")
+                    }
+                    .setNeutralButton("비우기") { _, _ ->
+                        LocalAccessibilityService.clearDumps(this)
+                        toast("덤프를 비웠습니다.")
+                    }
+                    .show()
+            }
+        )
+
+        dlg = AlertDialog.Builder(this)
+            .setView(box)
+            .setNegativeButton("닫기", null)
+            .create()
+        dlg.show()
+    }
+
+    private fun createDialogContainer(title: String, subtitle: String): LinearLayout {
+        val dp = resources.displayMetrics.density
+        val pad = (18 * dp).toInt()
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#0F172A"))
+            setPadding(pad, pad, pad, (8 * dp).toInt())
+
+            addView(TextView(context).apply {
+                text = title
+                setTextColor(Color.parseColor("#F8FAFC"))
+                textSize = 18f
+                setTypeface(null, Typeface.BOLD)
+            })
+            addView(TextView(context).apply {
+                text = subtitle
+                setTextColor(Color.parseColor("#94A3B8"))
+                textSize = 12.5f
+                setPadding(0, (6 * dp).toInt(), 0, (14 * dp).toInt())
+            })
+        }
+    }
+
+    private fun makeDialogButton(label: String, bgColorHex: String, onClick: () -> Unit): MaterialButton {
+        val dp = resources.displayMetrics.density
+        return MaterialButton(this).apply {
+            text = label
+            setTextColor(Color.WHITE)
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            isAllCaps = false
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            backgroundTintList = ColorStateList.valueOf(Color.parseColor(bgColorHex))
+            cornerRadius = (12 * dp).toInt()
+            val hp = (14 * dp).toInt()
+            val vp = (11 * dp).toInt()
+            setPadding(hp, vp, hp, vp)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = (9 * dp).toInt()
+            }
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun isAccessibilityEnabled(): Boolean {
+        val expected = ComponentName(this, LocalAccessibilityService::class.java).flattenToString()
+        val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+        return enabled.split(':').any { it.equals(expected, ignoreCase = true) }
+    }
+
+    private fun isNotificationListenerEnabled(): Boolean {
+        return NotificationManagerCompat.getEnabledListenerPackages(this).contains(packageName)
+    }
+
+    private fun triggerAutoBackup() {
+        val user = store.getUsername()
+        bgExecutor.execute {
+            BackupManager.writeAutoSnapshot(applicationContext, user)
+        }
+    }
+
+    private fun makeInput(hintText: String, initialValue: String, inputTypeFlag: Int): EditText {
+        val dp = resources.displayMetrics.density
+        return EditText(this).apply {
+            hint = hintText
+            setText(initialValue)
+            inputType = inputTypeFlag
+            setTextColor(Color.parseColor("#F8FAFC"))
+            setHintTextColor(Color.parseColor("#64748B"))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (8 * dp).toInt()
+            }
+        }
+    }
+
+    private fun formatDayWithDow(d: LocalDate): String {
+        val dow = when (d.dayOfWeek) {
+            DayOfWeek.MONDAY -> "월"
+            DayOfWeek.TUESDAY -> "화"
+            DayOfWeek.WEDNESDAY -> "수"
+            DayOfWeek.THURSDAY -> "목"
+            DayOfWeek.FRIDAY -> "금"
+            DayOfWeek.SATURDAY -> "토"
+            DayOfWeek.SUNDAY -> "일"
+        }
+        return "${d.monthValue}/${d.dayOfMonth} ($dow)"
+    }
+
+    private fun compactWon(amount: Long): String = when {
+        amount >= 10_000L || amount <= -10_000L -> String.format(Locale.KOREA, "%.1f만", amount / 10_000.0)
+        else -> fmtWon(amount)
+    }
+
+    private fun fmtWon(n: Long): String = String.format(Locale.KOREA, "%,d", n)
+
+    private fun formatDurHM(sec: Long): String {
+        val m = sec / 60
+        val h = m / 60
+        val rm = m % 60
+        return if (h > 0) "${h}시간 ${rm}분" else "${rm}분"
+    }
+
+    // ══════════════════════════════════════════════════
+    // 드림라이더 스타일 Pro 기능 (운행타이머 · 미니HUD · 세금 · 후면단속 · 경로타임라인)
+    // ══════════════════════════════════════════════════
+    private fun toggleRideTracking() {
+        if (RideStateBus.isRunning) {
+            val stopIntent = Intent(this, RideTrackerService::class.java).apply {
+                action = RideTrackerService.ACTION_STOP
+            }
+            startService(stopIntent)
+            toast("운행을 종료하고 기록을 저장했습니다.")
+            uiHandler.postDelayed({ refreshDashboard() }, 600L)
+            return
+        }
+
+        val hasFine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!hasFine) {
+            val perms = mutableListOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                perms.add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            requestLocationPermLauncher.launch(perms.toTypedArray())
+            return
+        }
+        startRideTrackerNow()
+    }
+
+    private fun startRideTrackerNow() {
+        val i = Intent(this, RideTrackerService::class.java).apply {
+            action = RideTrackerService.ACTION_START
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(i)
+        } else {
+            startService(i)
+        }
+        toast("운행을 시작합니다! GPS 주행거리·시급·후면단속 안내 활성화")
+        updateRideControlBanner()
+    }
+
+    private fun sendRidePhaseIntent(phase: RidePhase) {
+        val i = Intent(this, RideTrackerService::class.java).apply {
+            action = RideTrackerService.ACTION_SET_PHASE
+            putExtra(RideTrackerService.EXTRA_PHASE, phase.name)
+        }
+        startService(i)
+        toast("상태 변경: ${phase.label}")
+        updateRideControlBanner()
+    }
+
+    private fun toggleFloatingHud() {
+        if (FloatingHudService.isShowing) {
+            startService(Intent(this, FloatingHudService::class.java).apply {
+                action = FloatingHudService.ACTION_HIDE
+            })
+            toast("미니 HUD 오버레이를 껐습니다.")
+            updateRideControlBanner()
+            return
+        }
+        if (!Settings.canDrawOverlays(this)) {
+            AlertDialog.Builder(this)
+                .setTitle("다른 앱 위에 표시 권한 필요")
+                .setMessage("배민·쿠팡 앱 위에 미니 수익·시급 HUD를 띄우려면 '다른 앱 위에 표시' 권한을 허용해 주세요.")
+                .setPositiveButton("권한 설정 열기") { _, _ ->
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:$packageName")
+                    )
+                    startActivity(intent)
+                }
+                .setNegativeButton("취소", null)
+                .show()
+            return
+        }
+        startService(Intent(this, FloatingHudService::class.java).apply {
+            action = FloatingHudService.ACTION_SHOW
+        })
+        toast("미니 HUD 오버레이를 켰습니다. 드래그로 위치를 옮길 수 있습니다.")
+        updateRideControlBanner()
+    }
+
+    private fun handleQuickCameraClick() {
+        if (RideStateBus.isRunning && RideStateBus.snapshot().lastLat != null) {
+            startService(Intent(this, RideTrackerService::class.java).apply {
+                action = RideTrackerService.ACTION_REPORT_CAMERA
+            })
+            toast("현재 GPS 위치에 후면단속카메라를 등록합니다.")
+        } else {
+            showCameraHubDialog()
+        }
+    }
+
+    private fun updateRideControlBanner() {
+        val snap = RideStateBus.snapshot()
+        btnHudToggle.backgroundTintList = ColorStateList.valueOf(
+            Color.parseColor(if (FloatingHudService.isShowing) "#0D9488" else "#1E40AF")
+        )
+        btnHudToggle.text = if (FloatingHudService.isShowing) "🪟 HUD 켜짐" else "🪟 미니HUD"
+
+        if (!snap.isRunning) {
+            btnRideToggle.text = "▶ 운행 시작"
+            btnRideToggle.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#059669"))
+            ridePhaseRow.visibility = View.GONE
+            val camCnt = db.countRearCameras()
+            tvRideLiveStatus.text = "대기 중 · 후면단속 DB ${camCnt}개 · 운행 시작 시 GPS·시급·음성경고 자동 실행"
+            tvRideLiveStatus.setTextColor(Color.parseColor("#94A3B8"))
+            return
+        }
+
+        btnRideToggle.text = "■ 운행 종료"
+        btnRideToggle.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#DC2626"))
+        ridePhaseRow.visibility = View.VISIBLE
+
+        val activePhase = snap.phase
+        fun stylePhaseBtn(btn: MaterialButton, target: RidePhase, label: String, activeHex: String) {
+            val isOn = activePhase == target
+            btn.text = if (isOn) "● $label" else label
+            btn.backgroundTintList = ColorStateList.valueOf(Color.parseColor(if (isOn) activeHex else "#1E293B"))
+            btn.setTextColor(Color.parseColor(if (isOn) "#FFFFFF" else "#94A3B8"))
+        }
+        stylePhaseBtn(btnPhaseCall, RidePhase.WAIT_CALL, "콜대기", "#0284C7")
+        stylePhaseBtn(btnPhaseCook, RidePhase.WAIT_COOK, "조리대기", "#D97706")
+        stylePhaseBtn(btnPhaseDeliver, RidePhase.DELIVERING, "배달중", "#059669")
+        stylePhaseBtn(btnPhasePause, RidePhase.PAUSED, "휴식", "#475569")
+
+        val hh = snap.durationSec / 3600
+        val mm = (snap.durationSec % 3600) / 60
+        val ss = snap.durationSec % 60
+        val clock = String.format(Locale.US, "%02d:%02d:%02d", hh, mm, ss)
+        val pClock = String.format(Locale.US, "%02d:%02d", snap.phaseElapsedSec / 60, snap.phaseElapsedSec % 60)
+        val dot = when (activePhase) {
+            RidePhase.WAIT_CALL -> "🔵"
+            RidePhase.WAIT_COOK -> "🟠"
+            RidePhase.DELIVERING -> "🟢"
+            RidePhase.PAUSED -> "⏸"
+            RidePhase.IDLE -> "⚪"
+        }
+        val camWarn = if (snap.nearestCameraDistM in 1..400) {
+            "\n⚠️ 전방 ${snap.nearestCameraDistM}m 후면단속 (${snap.nearestCameraLabel} · ${snap.nearestCameraSpeed}km/h)"
+        } else ""
+        tvRideLiveStatus.text =
+            "$dot 현재 [${activePhase.label} $pClock] (${snap.lastSwitchSource}) · 총 $clock · ${String.format(Locale.US, "%.1f", snap.distanceKm)}km\n" +
+                "누적: 콜대기 ${snap.waitCallSec / 60}분 · 조리대기 ${snap.waitCookSec / 60}분 · 배달중 ${snap.deliveringSec / 60}분 · 완료 ${snap.completedOrders}건$camWarn"
+        tvRideLiveStatus.setTextColor(Color.parseColor(if (camWarn.isNotEmpty()) "#FCA5A5" else "#E2E8F0"))
+    }
+
+    private fun showTaxSettingsDialog() {
+        val dp = resources.displayMetrics.density
+        val pad = (18 * dp).toInt()
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+        }
+        val cbEnable = CheckBox(this).apply {
+            text = "총 순수익에 예상 세금·보험료 자동 차감"
+            isChecked = store.isTaxEnabled()
+            setTextColor(Color.parseColor("#F8FAFC"))
+        }
+        val etInc = makeInput("원천징수 사업소득세 (%)", store.getIncomeTaxRate().toString(), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+        val etEmp = makeInput("고용보험 라이더 부담 (%)", store.getEmpInsRate().toString(), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+        val etInd = makeInput("산재보험 라이더 부담 (%)", store.getIndInsRate().toString(), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+        box.addView(cbEnable)
+        box.addView(etInc)
+        box.addView(etEmp)
+        box.addView(etInd)
+
+        AlertDialog.Builder(this)
+            .setTitle("🧾 세금·보험 자동 차감 설정")
+            .setView(box)
+            .setPositiveButton("저장") { _, _ ->
+                store.setTaxEnabled(cbEnable.isChecked)
+                store.setIncomeTaxRate(etInc.text.toString().toFloatOrNull() ?: 3.3f)
+                store.setEmpInsRate(etEmp.text.toString().toFloatOrNull() ?: 0.8f)
+                store.setIndInsRate(etInd.text.toString().toFloatOrNull() ?: 0.8f)
+                refreshDashboard()
+                toast("세금·보험 설정을 저장했습니다.")
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    private fun showCameraHubDialog() {
+        val count = db.countRearCameras()
+        val alertOn = store.isCameraAlertEnabled()
+        val radiusM = store.getCameraAlertRadiusM()
+        val box = createDialogContainer(
+            "📷 후면단속카메라 안전알림 관리",
+            "등록 지점 ${count}개 · 음성경고 ${if (alertOn) "켜짐 (${radiusM}m 앞)" else "꺼짐"}"
+        )
+        var dlg: AlertDialog? = null
+
+        box.addView(makeDialogButton("☁️ 지인 공유 서버 DB 동기화 (delivery.yhlee.cloud)", "#2563EB") {
+            dlg?.dismiss()
+            bgExecutor.execute {
+                val res = CameraSyncClient.pullFromServer(store.getServerUrl(), store.getSessionCookie(), db)
+                if (RideStateBus.isRunning) {
+                    startService(Intent(this, RideTrackerService::class.java).apply {
+                        action = RideTrackerService.ACTION_RELOAD_CAMERAS
+                    })
+                }
+                runOnUiThread {
+                    toast(res.message)
+                    refreshDashboard()
+                }
+            }
+        })
+
+        box.addView(makeDialogButton("📂 공공데이터포털 무인단속 CSV 가져오기", "#0D9488") {
+            dlg?.dismiss()
+            openCameraCsvLauncher.launch(arrayOf("text/*", "application/octet-stream"))
+        })
+
+        box.addView(makeDialogButton("📍 좌표/도로명 직접 등록하기", "#7C3AED") {
+            dlg?.dismiss()
+            showManualCameraDialog()
+        })
+
+        box.addView(makeDialogButton(
+            if (alertOn) "🔊 TTS 음성 경고: ON (${radiusM}m) → 끄기" else "🔇 TTS 음성 경고: OFF → 켜기",
+            if (alertOn) "#D97706" else "#475569"
+        ) {
+            store.setCameraAlertEnabled(!alertOn)
+            dlg?.dismiss()
+            showCameraHubDialog()
+        })
+
+        box.addView(makeDialogButton("📏 경고 거리 변경 (현재 ${radiusM}m → 순환)", "#0284C7") {
+            val next = when (radiusM) {
+                200 -> 300
+                300 -> 500
+                else -> 200
+            }
+            store.setCameraAlertRadiusM(next)
+            toast("후면단속 경고 거리: 전방 ${next}m")
+            dlg?.dismiss()
+            showCameraHubDialog()
+        })
+
+        dlg = AlertDialog.Builder(this)
+            .setView(box)
+            .setNegativeButton("닫기", null)
+            .create()
+        dlg.show()
+    }
+
+    private fun showManualCameraDialog() {
+        val snap = RideStateBus.snapshot()
+        val dp = resources.displayMetrics.density
+        val pad = (18 * dp).toInt()
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+        }
+        val etLat = makeInput("위도 (예: 37.5665)", snap.lastLat?.let { String.format(Locale.US, "%.6f", it) } ?: "", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+        val etLng = makeInput("경도 (예: 126.9780)", snap.lastLng?.let { String.format(Locale.US, "%.6f", it) } ?: "", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+        val etRoad = makeInput("도로명 / 교차로명", "", InputType.TYPE_CLASS_TEXT)
+        val etSpeed = makeInput("제한속도 (km/h)", "50", InputType.TYPE_CLASS_NUMBER)
+        val cbShare = CheckBox(this).apply {
+            text = "지인 공유 서버(delivery.yhlee.cloud)에도 함께 제보"
+            isChecked = true
+            setTextColor(Color.parseColor("#E2E8F0"))
+        }
+        box.addView(etLat)
+        box.addView(etLng)
+        box.addView(etRoad)
+        box.addView(etSpeed)
+        box.addView(cbShare)
+
+        AlertDialog.Builder(this)
+            .setTitle("📷 후면단속 지점 수동 등록")
+            .setView(box)
+            .setPositiveButton("등록") { _, _ ->
+                val lat = etLat.text.toString().toDoubleOrNull()
+                val lng = etLng.text.toString().toDoubleOrNull()
+                val road = etRoad.text.toString().trim().ifBlank { "후면단속 지점" }
+                val spd = etSpeed.text.toString().toIntOrNull() ?: 50
+                if (lat == null || lng == null || lat !in 32.5..39.2 || lng !in 124.0..132.5) {
+                    toast("대한민국 위도·경도 범위를 정확히 입력해 주세요.")
+                    return@setPositiveButton
+                }
+                val id = db.insertRearCamera(lat, lng, road, "", spd, "user", "수동 등록")
+                if (id > 0L) {
+                    startService(Intent(this, RideTrackerService::class.java).apply {
+                        action = RideTrackerService.ACTION_RELOAD_CAMERAS
+                    })
+                    if (cbShare.isChecked && store.isLoggedIn()) {
+                        bgExecutor.execute {
+                            CameraSyncClient.pushToServer(store.getServerUrl(), store.getSessionCookie(), lat, lng, road, "", spd, "수동 제보")
+                        }
+                    }
+                    toast("후면단속 지점을 등록했습니다.")
+                    refreshDashboard()
+                } else {
+                    toast("이미 50m 이내에 등록된 지점입니다.")
+                }
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    private fun importCameraCsvFromUri(uri: Uri) {
+        bgExecutor.execute {
+            val bytes = runCatching { contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+            if (bytes == null || bytes.isEmpty()) {
+                runOnUiThread { toast("CSV 파일을 읽지 못했습니다.") }
+                return@execute
+            }
+            val (added, skipped) = CameraSyncClient.importPublicCsv(bytes, db)
+            startService(Intent(this, RideTrackerService::class.java).apply {
+                action = RideTrackerService.ACTION_RELOAD_CAMERAS
+            })
+            runOnUiThread {
+                toast("공공데이터 후면단속 ${added}건 등록 (중복/제외 ${skipped}건)")
+                refreshDashboard()
+            }
+        }
+    }
+
+    private fun showRideTimelineDialog(session: RideSessionRecord) {
+        val dp = resources.displayMetrics.density
+        val pad = (14 * dp).toInt()
+        val daySum = db.getSummary(session.workDate, session.workDate)
+        val dispOrders = maxOf(session.completedOrders, daySum.totalDeliveries)
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#0B1120"))
+            setPadding(pad, pad, pad, pad)
+        }
+
+        // 상단 다크 요약 배너 (공유 카드 스타일)
+        val heroCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setBackgroundColor(Color.parseColor("#131C31"))
+            setPadding((12 * dp).toInt(), (10 * dp).toInt(), (12 * dp).toInt(), (10 * dp).toInt())
+        }
+        heroCard.addView(TextView(this).apply {
+            text = "${session.workDate} · ${session.startedAt} ~ ${session.endedAt} · ${formatDurHM(session.durationSec)}"
+            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+        })
+        val payPart = if (daySum.totalNet > 0L) " · ${String.format(Locale.KOREA, "%,d", daySum.totalNet)}원" else ""
+        heroCard.addView(TextView(this).apply {
+            text = "${dispOrders}건$payPart"
+            setTextColor(Color.parseColor("#FACC15"))
+            textSize = 18.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(0, (3 * dp).toInt(), 0, (2 * dp).toInt())
+        })
+        heroCard.addView(TextView(this).apply {
+            text = "${String.format(Locale.US, "%.1f", session.distanceKm)}km · 콜대기 ${session.waitCallSec / 60}분 · 조리대기 ${session.waitCookSec / 60}분 · 배달 ${session.deliveringSec / 60}분"
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 11f
+            gravity = Gravity.CENTER
+        })
+        box.addView(heroCard)
+
+        val mapView = RideTimelineView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (340 * dp).toInt()
+            ).apply { topMargin = (8 * dp).toInt() }
+            setTileServer(store.getServerUrl(), store.getSessionCookie())
+            setSession(session)
+        }
+
+        // 확대 / 축소 / 전체 맞춤 툴바
+        val ctrlRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, (6 * dp).toInt(), 0, 0)
+        }
+        fun makeCtrl(lbl: String, onClick: () -> Unit): MaterialButton = MaterialButton(this).apply {
+            text = lbl
+            textSize = 11.5f
+            setTextColor(Color.WHITE)
+            backgroundTintList = ColorStateList.valueOf(Color.parseColor("#1E293B"))
+            cornerRadius = (8 * dp).toInt()
+            minWidth = 0
+            minimumWidth = 0
+            setPadding((10 * dp).toInt(), 0, (10 * dp).toInt(), 0)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                (34 * dp).toInt()
+            ).apply { leftMargin = (6 * dp).toInt() }
+            setOnClickListener { onClick() }
+        }
+        val headerTop = "${session.workDate} · ${session.startedAt} ~ ${session.endedAt} · ${formatDurHM(session.durationSec)}"
+        val countText = "${dispOrders}건"
+        val payOnlyText = if (daySum.totalNet > 0L) "${String.format(Locale.KOREA, "%,d", daySum.totalNet)}원" else ""
+        val metaLine = "${String.format(Locale.US, "%.1f", session.distanceKm)}km · 콜대기 ${session.waitCallSec / 60}분 · 조리대기 ${session.waitCookSec / 60}분 · 배달 ${session.deliveringSec / 60}분"
+
+        ctrlRow.addView(makeCtrl("＋ 확대") { mapView.zoomIn() })
+        ctrlRow.addView(makeCtrl("－ 축소") { mapView.zoomOut() })
+        ctrlRow.addView(makeCtrl("🎯 전체") { mapView.fitToRoute() })
+
+        val exportRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (8 * dp).toInt() }
+        }
+        val tvExportStatus = TextView(this).apply {
+            text = ""
+            setTextColor(Color.parseColor("#38BDF8"))
+            textSize = 11.5f
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            setPadding(0, (5 * dp).toInt(), 0, 0)
+        }
+
+        val btnSaveImg = makeDialogButton("📸 이미지 (PNG)", "#059669") {}
+        btnSaveImg.gravity = Gravity.CENTER
+        btnSaveImg.textSize = 12.5f
+        btnSaveImg.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            rightMargin = (5 * dp).toInt()
+        }
+
+        val btnSaveVid = makeDialogButton("🎬 동영상 (MP4)", "#7C3AED") {}
+        btnSaveVid.gravity = Gravity.CENTER
+        btnSaveVid.textSize = 12.5f
+        btnSaveVid.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            leftMargin = (5 * dp).toInt()
+        }
+
+        btnSaveImg.setOnClickListener {
+            btnSaveImg.isEnabled = false
+            btnSaveVid.isEnabled = false
+            tvExportStatus.visibility = View.VISIBLE
+            tvExportStatus.text = "🖼️ 고화질 PNG(1080p) 이미지 생성 중..."
+            val sUrl = store.getServerUrl()
+            val sCookie = store.getSessionCookie()
+            val selIdx = mapView.getCurrentSelectedMarkerIdx()
+            bgExecutor.execute {
+                val res = RouteVideoExporter.exportImageToGallery(
+                    context = applicationContext,
+                    session = session,
+                    dayNetWon = daySum.totalNet,
+                    dayDeliveries = daySum.totalDeliveries,
+                    serverUrl = sUrl,
+                    sessionCookie = sCookie,
+                    selectedMarkerIdx = selIdx
+                ) { msg ->
+                    runOnUiThread { tvExportStatus.text = msg }
+                }
+                runOnUiThread {
+                    btnSaveImg.isEnabled = true
+                    btnSaveVid.isEnabled = true
+                    res.onSuccess { where ->
+                        tvExportStatus.text = "✅ $where 저장 완료!"
+                        toast("✅ $where 에 고화질 이미지를 저장했습니다!")
+                    }.onFailure { err ->
+                        tvExportStatus.text = "⚠️ ${err.message ?: "이미지 저장 실패"}"
+                        toast(err.message ?: "이미지 저장에 실패했습니다.")
+                    }
+                }
+            }
+        }
+        btnSaveVid.setOnClickListener {
+            btnSaveImg.isEnabled = false
+            btnSaveVid.isEnabled = false
+            tvExportStatus.visibility = View.VISIBLE
+            tvExportStatus.text = "🎬 동선 타임랩스 동영상 준비 중..."
+            val sUrl = store.getServerUrl()
+            val sCookie = store.getSessionCookie()
+            bgExecutor.execute {
+                val res = RouteVideoExporter.exportToGallery(
+                    context = applicationContext,
+                    session = session,
+                    dayNetWon = daySum.totalNet,
+                    dayDeliveries = daySum.totalDeliveries,
+                    serverUrl = sUrl,
+                    sessionCookie = sCookie
+                ) { msg ->
+                    runOnUiThread { tvExportStatus.text = msg }
+                }
+                runOnUiThread {
+                    btnSaveImg.isEnabled = true
+                    btnSaveVid.isEnabled = true
+                    res.onSuccess { where ->
+                        tvExportStatus.text = "✅ $where 저장 완료!"
+                        toast("✅ $where 에 동영상을 저장했습니다!")
+                    }.onFailure { err ->
+                        tvExportStatus.text = "⚠️ ${err.message ?: "동영상 생성 실패"}"
+                        toast(err.message ?: "동영상 생성에 실패했습니다.")
+                    }
+                }
+            }
+        }
+
+        exportRow.addView(btnSaveImg)
+        exportRow.addView(btnSaveVid)
+
+        box.addView(mapView)
+        box.addView(ctrlRow)
+        box.addView(exportRow)
+        box.addView(tvExportStatus)
+        box.addView(TextView(this).apply {
+            text = "🟨 노란 번호: 픽업  ·  ⬛ 검정 번호: 전달  (번호 탭→말풍선·구간 동선, 드래그 이동)"
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 10.5f
+            setPadding(0, (6 * dp).toInt(), 0, 0)
+        })
+
+        AlertDialog.Builder(this)
+            .setView(box)
+            .setPositiveButton("닫기", null)
+            .setNegativeButton("기록 삭제") { _, _ ->
+                db.deleteRideSession(session.id)
+                refreshDashboard()
+                toast("운행 기록을 삭제했습니다.")
+            }
+            .show()
+    }
+
+    private fun saveRouteBitmapToGallery(bitmap: Bitmap, workDate: String, onDone: () -> Unit) {
+        val ts = SimpleDateFormat("HHmmss", Locale.US).format(Date())
+        val safeDate = workDate.replace(Regex("[^0-9\\-]"), "").ifBlank { "ride" }
+        val fileName = "delivery-route-${safeDate}-${ts}.png"
+        bgExecutor.execute {
+            val savedPath = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                        put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                        put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/배달장부")
+                        put(MediaStore.Images.Media.IS_PENDING, 1)
+                    }
+                    val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                        ?: error("MediaStore insert failed")
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) error("PNG compress failed")
+                    } ?: error("OutputStream null")
+                    values.clear()
+                    values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                    contentResolver.update(uri, values, null, null)
+                    "갤러리(Pictures/배달장부)"
+                } else {
+                    val dir = File(getExternalFilesDir(Environment.DIRECTORY_PICTURES), "배달장부").apply { mkdirs() }
+                    val file = File(dir, fileName)
+                    FileOutputStream(file).use { out ->
+                        if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) error("PNG compress failed")
+                    }
+                    MediaScannerConnection.scanFile(applicationContext, arrayOf(file.absolutePath), arrayOf("image/png"), null)
+                    file.name
+                }
+            }.getOrNull()
+            bitmap.recycle()
+            runOnUiThread {
+                onDone()
+                if (savedPath != null) {
+                    toast("✅ $savedPath 에 이미지를 저장했습니다!")
+                } else {
+                    toast("❌ 이미지 저장에 실패했습니다.")
+                }
+            }
+        }
+    }
+
+    private fun toast(msg: String) {
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+}

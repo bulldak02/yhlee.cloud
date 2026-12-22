@@ -1,0 +1,3 @@
+-keep class cloud.yhlee.rider.** { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**

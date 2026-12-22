@@ -1,0 +1,259 @@
+{% extends "base.html" %}
+{% block title %}메일 쓰기 — yhlee.cloud 메일{% endblock %}
+
+{% block body %}
+<!-- ── 헤더 ── -->
+<header class="header">
+  <button type="button" class="btn-menu-toggle" aria-label="메뉴 열기">☰</button>
+  <div class="header-logo">
+    <span>📬</span> yhlee.cloud 메일
+  </div>
+  <div class="header-search">
+    <form action="{{ url_for('inbox') }}" method="get">
+      <input type="text" name="q" placeholder="메일 검색">
+      <button type="submit">🔍</button>
+    </form>
+  </div>
+  <div class="header-user">
+    <div>
+      <div class="user-name">
+        {{ username }}
+        {% if is_admin %}<span class="badge-admin">관리자</span>{% endif %}
+      </div>
+      <div class="user-email">{{ email }}</div>
+    </div>
+    <form method="post" action="{{ url_for('logout') }}" class="logout-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn-logout">로그아웃</button>
+    </form>
+  </div>
+</header>
+
+<div class="layout">
+  <!-- 사이드바 -->
+  <aside class="sidebar">
+    <a href="{{ url_for('compose') }}" class="btn-compose">✏️ 메일 쓰기</a>
+    <ul class="folder-list">
+      {% for f in folder_order %}
+      <li>
+        <a href="{{ url_for('inbox', folder_name=f) }}"
+           class="folder-item {{ 'active' if current_folder == f else '' }}">
+          <span class="folder-icon">{{ folder_icons.get(f, '📁') }}</span>
+          <span class="folder-name">{{ folder_labels.get(f, f) }}</span>
+          {% if folder_counts.get(f, {}).get('unseen', 0) > 0 %}
+          <span class="folder-count unseen">{{ folder_counts[f]['unseen'] }}</span>
+          {% elif folder_counts.get(f, {}).get('total', 0) > 0 %}
+          <span class="folder-count">{{ folder_counts[f]['total'] }}</span>
+          {% endif %}
+        </a>
+      </li>
+      {% if f == 'Sent' %}
+      <li>
+        <a href="{{ url_for('read_receipts') }}"
+           class="folder-item {{ 'active' if current_folder == 'receipts' else '' }}">
+          <span class="folder-icon">✅</span>
+          <span class="folder-name">수신 확인</span>
+        </a>
+      </li>
+      {% endif %}
+      {% endfor %}
+    </ul>
+    <div class="sidebar-divider"></div>
+    <a href="{{ url_for('settings') }}" class="sidebar-link">⚙️ <span class="folder-name">설정</span></a>
+    {% if is_admin %}
+    <a href="{{ url_for('admin_dashboard') }}" class="sidebar-link admin-link">
+      🛡️ <span class="folder-name">관리자</span>
+      {% if pending_count > 0 %}
+      <span class="sidebar-badge-pending">{{ pending_count }}</span>
+      {% endif %}
+    </a>
+    {% endif %}
+  </aside>
+
+  <!-- 메인 -->
+  <main class="main-content">
+    <div class="toolbar">
+      <a href="{{ url_for('inbox') }}" class="btn-toolbar">◀ 받은편지함</a>
+      <span class="toolbar-title">✏️ 메일 쓰기</span>
+    </div>
+
+    <form class="compose-form" method="post" action="{{ url_for('send_mail') }}" enctype="multipart/form-data" id="composeForm">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="form-group">
+        <label>보내는 사람</label>
+        <input type="email" value="{{ email }}" disabled>
+      </div>
+      <div class="form-group">
+        <label>받는 사람</label>
+        <input type="text" name="to" placeholder="이메일 주소 입력"
+               value="{{ reply_to }}" required autofocus>
+      </div>
+      <div class="form-group">
+        <label>참조 (CC)</label>
+        <input type="text" name="cc" placeholder="참조할 이메일 주소 (선택)">
+      </div>
+      <div class="form-group">
+        <label>제목</label>
+        <input type="text" name="subject" placeholder="제목을 입력하세요"
+               value="{{ reply_subject }}" required>
+      </div>
+
+      <!-- 파일 첨부 영역 -->
+      <div class="form-group attachment-section">
+        <div class="attachment-header">
+          <label>파일 첨부</label>
+          <div class="attachment-actions">
+            <label for="fileInput" class="btn-attach">📎 파일 선택</label>
+            <input type="file" id="fileInput" name="attachments" multiple style="display:none">
+            <span class="attachment-summary" id="attachmentSummary">총 0개 (0 KB) / 최대 25 MB</span>
+          </div>
+        </div>
+        <div class="drop-zone" id="dropZone">
+          <div class="drop-zone-prompt">
+            <span class="drop-zone-icon">📁</span>
+            <span>여기에 파일을 끌어다 놓거나 <strong>[파일 선택]</strong> 버튼을 누르세요.</span>
+          </div>
+          <div class="attached-file-list" id="attachedFileList"></div>
+        </div>
+      </div>
+
+      <textarea name="body" placeholder="내용을 입력하세요...">{{ reply_body }}</textarea>
+
+      <div class="compose-actions">
+        <button type="submit" class="btn-send">📤 보내기</button>
+        <a href="{{ url_for('inbox') }}" class="btn-cancel">취소</a>
+        <label class="receipt-opt" title="상대방이 메일을 열람하면 수신 확인 메뉴에 표시됩니다">
+          <input type="checkbox" name="track_receipt" value="1" checked>
+          <span>✅ 수신 확인 사용</span>
+        </label>
+      </div>
+    </form>
+  </main>
+</div>
+
+<script>
+(function() {
+  const fileInput = document.getElementById('fileInput');
+  const dropZone = document.getElementById('dropZone');
+  const fileList = document.getElementById('attachedFileList');
+  const summary = document.getElementById('attachmentSummary');
+  const dt = new DataTransfer();
+
+  function formatBytes(bytes) {
+    if (bytes === 0) return '0 B';
+    const k = 1024;
+    const sizes = ['B', 'KB', 'MB', 'GB'];
+    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+  }
+
+  function getFileIcon(name, type) {
+    const ext = name.split('.').pop().toLowerCase();
+    if (type.startsWith('image/') || ['jpg','jpeg','png','gif','webp','bmp','svg'].includes(ext)) return '🖼️';
+    if (ext === 'pdf') return '📕';
+    if (['zip','7z','rar','tar','gz'].includes(ext)) return '🗜️';
+    if (['doc','docx','hwp','hwpx','txt'].includes(ext)) return '📄';
+    if (['xls','xlsx','csv'].includes(ext)) return '📊';
+    if (['ppt','pptx'].includes(ext)) return '📽️';
+    return '📎';
+  }
+
+  function renderFiles() {
+    fileList.innerHTML = '';
+    let totalSize = 0;
+
+    for (let i = 0; i < dt.files.length; i++) {
+      const file = dt.files[i];
+      totalSize += file.size;
+
+      const item = document.createElement('div');
+      item.className = 'attached-file-item';
+
+      const icon = document.createElement('span');
+      icon.className = 'attached-file-icon';
+      icon.textContent = getFileIcon(file.name, file.type);
+
+      const name = document.createElement('span');
+      name.className = 'attached-file-name';
+      name.textContent = file.name;
+      name.title = file.name;
+
+      const size = document.createElement('span');
+      size.className = 'attached-file-size';
+      size.textContent = formatBytes(file.size);
+
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'attached-file-remove';
+      removeBtn.textContent = '✕';
+      removeBtn.title = '제거';
+      removeBtn.onclick = (function(index) {
+        return function(e) {
+          e.stopPropagation();
+          dt.items.remove(index);
+          fileInput.files = dt.files;
+          renderFiles();
+        };
+      })(i);
+
+      item.appendChild(icon);
+      item.appendChild(name);
+      item.appendChild(size);
+      item.appendChild(removeBtn);
+      fileList.appendChild(item);
+    }
+
+    if (dt.files.length > 0) {
+      dropZone.classList.add('has-files');
+    } else {
+      dropZone.classList.remove('has-files');
+    }
+
+    summary.textContent = `총 ${dt.files.length}개 (${formatBytes(totalSize)}) / 최대 25 MB`;
+    if (totalSize > 25 * 1024 * 1024) {
+      summary.style.color = '#e53e3e';
+      summary.textContent += ' ⚠️ 25MB 초과';
+    } else {
+      summary.style.color = '';
+    }
+  }
+
+  function addFiles(files) {
+    for (let i = 0; i < files.length; i++) {
+      dt.items.add(files[i]);
+    }
+    fileInput.files = dt.files;
+    renderFiles();
+  }
+
+  fileInput.addEventListener('change', function() {
+    addFiles(this.files);
+  });
+
+  dropZone.addEventListener('dragover', function(e) {
+    e.preventDefault();
+    dropZone.classList.add('dragover');
+  });
+
+  dropZone.addEventListener('dragleave', function(e) {
+    e.preventDefault();
+    dropZone.classList.remove('dragover');
+  });
+
+  dropZone.addEventListener('drop', function(e) {
+    e.preventDefault();
+    dropZone.classList.remove('dragover');
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      addFiles(e.dataTransfer.files);
+    }
+  });
+
+  dropZone.addEventListener('click', function(e) {
+    if (e.target.closest('.attached-file-remove')) return;
+    if (dt.files.length === 0) {
+      fileInput.click();
+    }
+  });
+})();
+</script>
+{% endblock %}

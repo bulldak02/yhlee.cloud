@@ -1,0 +1,430 @@
+package cloud.yhlee.rider
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.speech.tts.TextToSpeech
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.time.LocalDate
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.Executors
+import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * 웹 연동 버전용 Foreground GPS 운행·시급·후면단속 TTS 서비스.
+ * - 운행 종료 시 GPS 주행거리·콜/조리대기·경로 타임라인을 delivery.yhlee.cloud(/api/webhook/ride)로 자동 전송
+ * - 오프라인 시 QueueDbHelper 대기열에 보관 후 자동 재전송
+ * - 원터치 후면단속 제보 시 로컬 캐시 + 서버 공유 DB(/api/webhook/camera) 동시 등록
+ */
+class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListener {
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val bgExecutor = Executors.newSingleThreadExecutor()
+    private lateinit var store: SecureStore
+    private lateinit var db: QueueDbHelper
+
+    private var locationManager: LocationManager? = null
+    private var lastValidLocation: Location? = null
+    private var lastTrackPointLoc: Location? = null
+
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var cachedCameras: List<RearCameraRecord> = emptyList()
+    private val lastAlertMsByCam = HashMap<Long, Long>()
+    private val lastCloseAlertMsByCam = HashMap<Long, Long>()
+    private var tickCount = 0
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            if (!RiderRideStateBus.isRunning) return
+            RiderRideStateBus.tickOneSecond()
+            tickCount++
+            if (tickCount % 5 == 0) updateNotification()
+            handler.postDelayed(this, 1000L)
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        store = SecureStore(applicationContext)
+        db = QueueDbHelper(applicationContext)
+        ensureChannel()
+        tts = runCatching { TextToSpeech(applicationContext, this) }.getOrNull()
+        reloadCamerasAsync(syncServer = true)
+    }
+
+    override fun onInit(status: Int) {
+        if (status == TextToSpeech.SUCCESS) {
+            tts?.language = Locale.KOREA
+            ttsReady = true
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopSessionAndUpload()
+                return START_NOT_STICKY
+            }
+            ACTION_SET_PHASE -> {
+                val name = intent.getStringExtra(EXTRA_PHASE) ?: return START_STICKY
+                val phase = runCatching { RiderPhase.valueOf(name) }.getOrNull() ?: return START_STICKY
+                val marker = when (phase) {
+                    RiderPhase.DELIVERING -> "pickup"
+                    RiderPhase.WAIT_CALL -> "deliver"
+                    else -> null
+                }
+                RiderRideStateBus.setPhase(phase, marker, phase.label)
+                updateNotification()
+                return START_STICKY
+            }
+            ACTION_REPORT_CAMERA -> {
+                reportCurrentCamera()
+                return START_STICKY
+            }
+            ACTION_RELOAD_CAMERAS -> {
+                reloadCamerasAsync(syncServer = false)
+                return START_STICKY
+            }
+            else -> {
+                if (!RiderRideStateBus.isRunning) {
+                    val startText = SimpleDateFormat("HH:mm", Locale.KOREA).format(Date())
+                    RiderRideStateBus.startSession(startText)
+                    lastValidLocation = null
+                    lastTrackPointLoc = null
+                    lastAlertMsByCam.clear()
+                    lastCloseAlertMsByCam.clear()
+                    tickCount = 0
+                    startForeground(NOTIF_ID, buildNotification())
+                    startLocationUpdates()
+                    reloadCamerasAsync(syncServer = true)
+                    handler.removeCallbacks(ticker)
+                    handler.postDelayed(ticker, 1000L)
+                    speak("배달 운행을 시작합니다. 안전 운행하세요.")
+                }
+                return START_STICKY
+            }
+        }
+    }
+
+    private fun startLocationUpdates() {
+        val hasFine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!hasFine && !hasCoarse) return
+
+        val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
+        locationManager = lm
+        runCatching {
+            if (hasFine && lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2500L, 5f, this, Looper.getMainLooper())
+            }
+            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 6000L, 15f, this, Looper.getMainLooper())
+            }
+            val seed = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+            if (seed != null) {
+                RiderRideStateBus.updateLocation(seed.latitude, seed.longitude, 0.0, 0, true)
+                lastValidLocation = seed
+                lastTrackPointLoc = seed
+            }
+        }
+    }
+
+    override fun onLocationChanged(location: Location) {
+        if (!RiderRideStateBus.isRunning) return
+        if (location.hasAccuracy() && location.accuracy > 45f) return
+
+        var addedKm = 0.0
+        val prev = lastValidLocation
+        if (prev != null) {
+            val stepM = prev.distanceTo(location)
+            val dtSec = ((location.time - prev.time).coerceAtLeast(1000L)) / 1000.0
+            val impliedKmh = (stepM / dtSec) * 3.6
+            if (stepM in 4.0f..550.0f && impliedKmh <= 150.0) {
+                addedKm = stepM / 1000.0
+            }
+        }
+        lastValidLocation = location
+
+        val speedKmh = if (location.hasSpeed()) (location.speed * 3.6f).toInt() else 0
+        val recordTrack = lastTrackPointLoc == null || lastTrackPointLoc!!.distanceTo(location) >= 35f
+        if (recordTrack) lastTrackPointLoc = location
+
+        RiderRideStateBus.updateLocation(location.latitude, location.longitude, addedKm, speedKmh, recordTrack)
+        checkRearCameras(location.latitude, location.longitude, speedKmh)
+    }
+
+    @Deprecated("Deprecated in API 29")
+    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+    override fun onProviderEnabled(provider: String) = Unit
+    override fun onProviderDisabled(provider: String) = Unit
+
+    private fun checkRearCameras(lat: Double, lng: Double, speedKmh: Int) {
+        val cams = cachedCameras
+        if (cams.isEmpty()) {
+            RiderRideStateBus.updateNearestCamera("", -1, 50)
+            return
+        }
+        val alertRadiusM = store.getCameraAlertRadiusM()
+        val nowMs = System.currentTimeMillis()
+        var nearestCam: RearCameraRecord? = null
+        var nearestDistM = Double.MAX_VALUE
+
+        for (cam in cams) {
+            if (abs(cam.lat - lat) > 0.006 || abs(cam.lng - lng) > 0.007) continue
+            val d = haversineMeters(lat, lng, cam.lat, cam.lng)
+            if (d < nearestDistM) {
+                nearestDistM = d
+                nearestCam = cam
+            }
+        }
+
+        if (nearestCam == null || nearestDistM > 500.0) {
+            RiderRideStateBus.updateNearestCamera("", -1, 50)
+            return
+        }
+
+        val distInt = nearestDistM.toInt()
+        RiderRideStateBus.updateNearestCamera(nearestCam.roadName, distInt, nearestCam.speedLimit)
+
+        if (!store.isCameraAlertEnabled()) return
+
+        if (distInt <= alertRadiusM) {
+            val prevAlert = lastAlertMsByCam[nearestCam.id] ?: 0L
+            if (nowMs - prevAlert >= 90_000L) {
+                lastAlertMsByCam[nearestCam.id] = nowMs
+                playBeep()
+                val rounded = ((distInt + 25) / 50) * 50
+                val distSpeak = if (rounded >= 50) "전방 ${rounded}미터" else "전방"
+                speak("$distSpeak, 후면 단속카메라 구간입니다. 제한속도 ${nearestCam.speedLimit}킬로미터입니다.")
+            } else if (distInt <= 120 && speedKmh >= 20) {
+                val prevClose = lastCloseAlertMsByCam[nearestCam.id] ?: 0L
+                if (nowMs - prevClose >= 60_000L) {
+                    lastCloseAlertMsByCam[nearestCam.id] = nowMs
+                    playBeep()
+                    speak("후면 단속카메라 근접! 감속하세요.")
+                }
+            }
+        }
+    }
+
+    private fun reportCurrentCamera() {
+        val snap = RiderRideStateBus.snapshot()
+        val lat = snap.lastLat
+        val lng = snap.lastLng
+        if (lat == null || lng == null) {
+            speak("GPS 위치를 아직 수신하지 못했습니다.")
+            return
+        }
+        val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.KOREA).format(Date())
+        bgExecutor.execute {
+            val label = "라이더 제보 (${SimpleDateFormat("MM/dd HH:mm", Locale.KOREA).format(Date())})"
+            val id = db.insertRearCamera(lat, lng, label, "", 50, "user", "웹 연동 앱 원터치 제보")
+            if (id > 0L) {
+                RiderRideStateBus.addCameraMarker(lat, lng, label)
+                cachedCameras = db.listRearCameras()
+            }
+            if (store.isLoggedIn()) {
+                val payload = JSONObject().apply {
+                    put("lat", lat)
+                    put("lng", lng)
+                    put("road_name", label)
+                    put("direction", "")
+                    put("speed_limit", 50)
+                    put("memo", "웹 연동 앱 원터치 제보")
+                }.toString()
+                when (val res = ApiClient.sendWebhook(store.getServerUrl(), ENDPOINT_CAMERA, store.getWebhookToken(), payload)) {
+                    is WebhookSendResult.Sent -> {
+                        db.addLog("후면단속", res.status, "서버 제보 완료 (${String.format(Locale.US, "%.5f, %.5f", lat, lng)})", ts)
+                    }
+                    is WebhookSendResult.RetryableFailure -> {
+                        db.enqueue(ENDPOINT_CAMERA, payload, ts, res.message)
+                        db.addLog("후면단속", "queued", "서버 미응답 → 재전송 대기열 저장", ts)
+                        RetryWorker.schedulePeriodic(applicationContext)
+                    }
+                    else -> Unit
+                }
+            }
+            speak(if (id > 0L) "현재 위치에 후면 단속카메라가 등록되었습니다." else "이미 근처에 등록된 단속 지점입니다.")
+        }
+    }
+
+    private fun reloadCamerasAsync(syncServer: Boolean) {
+        bgExecutor.execute {
+            if (syncServer && store.isLoggedIn()) {
+                ApiClient.pullSharedCameras(store.getServerUrl(), store.getWebhookToken(), db)
+            }
+            cachedCameras = db.listRearCameras()
+        }
+    }
+
+    private fun stopSessionAndUpload() {
+        handler.removeCallbacks(ticker)
+        runCatching { locationManager?.removeUpdates(this) }
+        val exported = RiderRideStateBus.finishAndExport()
+        if (exported != null) {
+            val (snap, jsonPair) = exported
+            if (snap.durationSec >= 30L && store.isLoggedIn()) {
+                val today = LocalDate.now().toString()
+                val endedAt = SimpleDateFormat("HH:mm", Locale.KOREA).format(Date())
+                val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.KOREA).format(Date())
+                val payload = JSONObject().apply {
+                    put("work_date", today)
+                    put("started_at", snap.startedAtText)
+                    put("ended_at", endedAt)
+                    put("duration_sec", snap.durationSec)
+                    put("wait_call_sec", snap.waitCallSec)
+                    put("wait_cook_sec", snap.waitCookSec)
+                    put("delivering_sec", snap.deliveringSec)
+                    put("distance_km", Math.round(snap.distanceKm * 100.0) / 100.0)
+                    put("completed_orders", snap.completedOrders)
+                    put("track_json", jsonPair.first)
+                    put("events_json", jsonPair.second)
+                    put("memo", "웹 연동 앱 GPS 자동 운행 기록")
+                }.toString()
+
+                bgExecutor.execute {
+                    when (val res = ApiClient.sendWebhook(store.getServerUrl(), ENDPOINT_RIDE, store.getWebhookToken(), payload)) {
+                        is WebhookSendResult.Sent -> {
+                            db.addLog("운행전송", "ok", "웹 서버 저장 완료 · ${formatMin(snap.durationSec)} · ${String.format(Locale.US, "%.1f", snap.distanceKm)}km · ${snap.completedOrders}건", ts)
+                        }
+                        is WebhookSendResult.RetryableFailure -> {
+                            db.enqueue(ENDPOINT_RIDE, payload, ts, res.message)
+                            db.addLog("운행전송", "queued", "서버 미응답 → 재전송 대기열 저장 (${formatMin(snap.durationSec)})", ts)
+                            RetryWorker.schedulePeriodic(applicationContext)
+                        }
+                        is WebhookSendResult.AuthFailed -> {
+                            db.addLog("운행전송", "auth_error", res.message, ts)
+                        }
+                        is WebhookSendResult.BadPayload -> {
+                            db.addLog("운행전송", "ignored", res.message, ts)
+                        }
+                    }
+                }
+            }
+            speak("운행을 종료하고 웹 대시보드로 기록을 전송합니다.")
+        }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun playBeep() {
+        runCatching {
+            val tg = ToneGenerator(AudioManager.STREAM_ALARM, 90)
+            tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 350)
+            handler.postDelayed({ runCatching { tg.release() } }, 500L)
+        }
+    }
+
+    private fun speak(text: String) {
+        if (!ttsReady) return
+        runCatching {
+            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "rider_ride_${System.currentTimeMillis()}")
+        }
+    }
+
+    private fun ensureChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val ch = NotificationChannel(
+                CHANNEL_ID,
+                "배달 운행·후면단속 안내",
+                NotificationManager.IMPORTANCE_LOW
+            )
+            nm.createNotificationChannel(ch)
+        }
+    }
+
+    private fun buildNotification(): Notification {
+        val snap = RiderRideStateBus.snapshot()
+        val openIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val camPart = if (snap.nearestCameraDistM in 1..400) " · ⚠️후면단속 ${snap.nearestCameraDistM}m" else ""
+        val content = "${snap.phase.label} · ${formatMin(snap.durationSec)} · ${String.format(Locale.US, "%.1f", snap.distanceKm)}km$camPart"
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_scooter)
+            .setContentTitle("웹 연동 운행 중 (${snap.completedOrders}건)")
+            .setContentText(content)
+            .setOngoing(true)
+            .setContentIntent(openIntent)
+            .build()
+    }
+
+    private fun updateNotification() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(NOTIF_ID, buildNotification())
+    }
+
+    private fun formatMin(sec: Long): String {
+        val m = sec / 60
+        val h = m / 60
+        val rm = m % 60
+        return if (h > 0) "${h}시간 ${rm}분" else "${rm}분 ${sec % 60}초"
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(ticker)
+        runCatching { locationManager?.removeUpdates(this) }
+        runCatching {
+            tts?.stop()
+            tts?.shutdown()
+        }
+        bgExecutor.shutdownNow()
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    companion object {
+        const val ACTION_START = "cloud.yhlee.rider.RIDE_START"
+        const val ACTION_STOP = "cloud.yhlee.rider.RIDE_STOP"
+        const val ACTION_SET_PHASE = "cloud.yhlee.rider.RIDE_SET_PHASE"
+        const val ACTION_REPORT_CAMERA = "cloud.yhlee.rider.RIDE_REPORT_CAM"
+        const val ACTION_RELOAD_CAMERAS = "cloud.yhlee.rider.RIDE_RELOAD_CAMS"
+        const val EXTRA_PHASE = "phase"
+
+        private const val ENDPOINT_RIDE = "/api/webhook/ride"
+        private const val ENDPOINT_CAMERA = "/api/webhook/camera"
+        private const val CHANNEL_ID = "rider_gps_channel"
+        private const val NOTIF_ID = 4202
+
+        fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+            val r = 6_371_000.0
+            val dLat = Math.toRadians(lat2 - lat1)
+            val dLon = Math.toRadians(lon2 - lon1)
+            val a = sin(dLat / 2).pow(2.0) +
+                cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLon / 2).pow(2.0)
+            return 2.0 * r * asin(sqrt(a.coerceIn(0.0, 1.0)))
+        }
+    }
+}

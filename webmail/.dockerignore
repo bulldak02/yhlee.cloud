@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.git/
+.gitignore
+README.md
+caddy/
+dovecot/
+sendmail/
+rspamd/
+.env
+initial_users.txt

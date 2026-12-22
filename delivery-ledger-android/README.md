@@ -1,0 +1,208 @@
+# 배달장부 로컬 (`delivery-ledger-android` · `cloud.yhlee.ledger`)
+
+본인 및 지인 배포용 **완전 로컬 SQLite DB + 승인 계정 로그인 접속관리** 안드로이드 앱입니다.
+기존 개인용 앱(`delivery-rider-android` · `cloud.yhlee.rider`, 메일 알림 포함)과 별도 패키지로 분리되어 있어 충돌 없이 나란히 설치할 수 있습니다.
+
+## 핵심 설계
+- **데이터 100% 폰 내부 저장 (`LocalLedgerDb`)**:
+  - 수익(`earnings`), 주유(`fuel_logs`), 수집 로그(`activity_logs`)가 전부 휴대폰 내부 SQLite DB(`delivery_ledger.db`)에만 저장되며 외부 서버로 전송되지 않습니다.
+- **승인 계정 접속 관리 (`AuthClient` + `SecureAuthStore`)**:
+  - `https://delivery.yhlee.cloud`의 `/api/auth/login` · `/api/auth/register` · `/api/auth/me` · `/api/auth/logout`만 사용해 접속 권한을 관리합니다.
+  - 지인이 앱에서 직접 가입 신청을 보내면, 관리자가 `delivery.yhlee.cloud` 웹에서 **가입 승인** 시 접속할 수 있습니다.
+  - 세션 쿠키는 `Android Keystore (AES-256-GCM)`에 암호화 보관되며, **오프라인 7일 유예** + **12시간 주기 온라인 세션 재검증**을 지원합니다.
+  - 로그아웃 또는 세션 해제 시에도 폰 내부 로컬 DB 데이터는 절대 삭제되지 않습니다.
+- **로컬 자동수집**:
+  - `LocalAccessibilityService`: 순수 읽기 전용(`canPerformGestures="false"`), 배민커넥트(`배달내역`)·쿠팡이츠(`내 수입`) 일별 건수·금액을 로컬 DB에 스마트 Upsert.
+  - `LocalNotificationService`: 주유 결제 알림을 기기 내부에서 직접 파싱해 로컬 DB에 기록(오토바이 2만원 미만 / 자동차 전액 모드 전환, 은행 입출금 알림 제외).
+- **로컬 데이터 백업 / 복원 (`BackupManager`)**:
+  - **JSON 백업 내보내기 / 복원 (SAF)**: SHA-256 무결성 체크섬 검증 + **병합 복원** / **전체 덮어쓰기** 선택 지원.
+  - **엑셀(CSV) 내보내기**: UTF-8 BOM 포함, 수식 주입(`=`,`+`,`-`,`@`) 방지 처리.
+  - **자동 롤링 스냅샷**: 데이터 변경 시 앱 내부 `filesDir/auto_backups/`에 최근 7일치 자동 보관 및 원클릭 복원 지원.
+
+## APK 빌드 방법
+```bash
+cd /Users/killsonic/docker/delivery-ledger-android
+DOCKER_BUILDKIT=1 docker build \
+  --secret id=keystore_pass,src=.keystore_pass \
+  -t delivery-ledger-builder .
+```
+- 결과물: `out/delivery-ledger-local.apk` (`release.keystore`와 `.keystore_pass`는 `0600` 권한으로 로컬에만 보관하며 Git에 커밋하지 않음)
+
+---
+
+## 📝 작업 히스토리 및 인수인계 메모 (Next AI Note)
+
+> 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
+
+### [2026-12-22 #23] `v2.1.9` (`versionCode 23`) 동선 동영상·지도 8건 끊김(600점 GPS 상한) 근본 해결 · 기존 기록 자동 복원 · `yhlee.cloud` 엔딩 아웃트로 추가
+- **변경 파일**: `app/build.gradle.kts`, `out/{delivery-ledger-local.apk,version.json}`, `app/src/main/java/cloud/yhlee/ledger/{RideStateBus,RideTrackerService,RouteVideoExporter,RideTimelineView}.kt`
+- **원인 및 수정**:
+  - **8건 끊김 근본 해결 (`RideStateBus.kt`)**: 기존 `trackPoints.size < 600` 상한(35m/점 = 21km ≈ 8건) 때문에 장거리 운행에서 9건 이후 GPS 경로가 잘리고 마커가 전부 마지막 점(`599`)에 몰리던 문제를 해결. 메모리 상한을 `10,000점`(자동 1/2 데시메이션 + 마커 `trackIdx` 재매핑)·마커 상한 `800개`로 확장하고, 저장 시 최대 `2,400점` 균등 리샘플링(픽업/전달 마커 정점 100% 보존)을 적용.
+  - **기존 끊긴 기록 자동 꼬리 복원 (`RouteVideoExporter.kt`, `RideTimelineView.kt`)**: 구버전에서 이미 600점으로 잘려 저장된 과거 운행 기록도 마지막 점에 몰린 픽업/전달 마커 좌표를 시간순으로 ~80m 간격 보간 연결(`reconstructTruncatedTail`)해 지도·PNG·MP4 모두 끝 건수(예: 38건)까지 끊김 없이 재생.
+  - **부드러운 거리 비례 재생·메모리/인코더 안정화 (`RouteVideoExporter.kt`)**: 인덱스 기반 대신 누적 거리(`cumDist`) 이진 탐색으로 전 구간 등속 재생, 주문 수 연동 재생 시간(`14~24초`), 타일 예열 확장(마커 좌표 포함 최대 280장·`RGB_565` 디코딩·스마트 `followZoom 14~16`), `MediaCodec` `drain()` 타임아웃/EOS 루프 가드 적용.
+  - **`yhlee.cloud` 엔딩 아웃트로 & 중복 저장 차단**: 영상 우하단 상시 `yhlee.cloud` 배지 + 마지막 3초 줌아웃 아웃트로 페이드인 **`yhlee.cloud`** 시그니처 카드 추가, `finishAndExport()` `isRunning` 가드(`RideTrackerService.kt`)로 종료 연타 시 중복 저장 방지.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v2.1.9`, `2,064,989 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 동시 반영(키스토어 미복사), `docker builder prune -af`(`4.516 GB` 회수, 내장 SSD 여유 `36 GiB`) 확인.
+
+### [2026-12-16 #22] `v2.1.8` (`versionCode 22`) 주유 알림 파밍 확장 (`에스지에너지` · 우리카드 마스킹 `주식회사 에스*` · 멀티라인 알림 지원)
+- **변경 파일**: `app/build.gradle.kts`, `out/{delivery-ledger-local.apk,version.json}`, `app/src/main/java/cloud/yhlee/ledger/LocalNotificationService.kt`
+- **내용**:
+  - `FUEL_KEYWORDS` 및 `extractStationName`에 `에스지에너지`, `에스오일`, 우리카드 마스킹 표기(`주식회사 에스*`, `주식회사에스*`, `(주)에스*`, `(주) 에스*`)를 추가하고 모두 `에스지에너지`로 통일해 카드사·페이 앱 동시 알림의 중복 저장을 자동 차단.
+  - `extractWonAmount`에서 `총누적`/`누적`/`잔액` 이후 금액을 제외하고, InboxStyle 멀티라인 알림(`Notification.EXTRA_TEXT_LINES`)도 수집하도록 보강.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v2.1.8`, `2,061,389 bytes`), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 동시 반영(외장 SSD 키스토어 제거), 빌드 캐시 정리(`4.49 GB` 회수, 내장 SSD 여유 `22 GiB`) 확인.
+
+### [2026-12-16 #21] `v2.1.7` (`versionCode 21`) 배민 2건 이상 묶음배달 고유 주문키 2줄 결합 및 다건 완료 팝업 감지 수정
+- **변경 파일**: `app/build.gradle.kts`, `out/{delivery-ledger-local.apk,version.json}`, `app/src/main/java/cloud/yhlee/ledger/LocalAccessibilityService.kt`
+- **원인 및 수정**:
+  - 배민 2건 묶음배달 실측 덤프에서 `주문정보` 첫 줄(`T2IV0000`)이 두 매장(`열정국밥 파주문발점`·`써브웨이 파주교하점`)에서 완전히 동일하고 둘째 줄 4자리(`6DW1` vs `6C3B`)만 다른 것을 확인. `extractOrderCode()`가 첫 줄만 추출해 1차 픽업 후 2차 매장(`가게 도착`) 이동 시 동일 주문으로 오판(`sameOrder=true`)되어 `조리대기`에 머물던 문제를 `주문정보` 2줄 결합 키(`T2IV0000-6DW1` vs `T2IV0000-6C3B`, 폴백 `store:가게명`)로 해결하고 진단 덤프 헤더에 `ord=` 출력 추가.
+  - 배민 React Native CTA가 `TYPE_VIEW_CLICKED` 없이 화면 전환되는 환경에서 다건 완료 팝업(`배달완료` + `배달료` + `배달 이어서 하기`)이 완료 건수(+1)와 전달 마커를 누락하지 않도록 `isBaeminCompletePopup` 및 `"배달 이어서"` 감지(`completionKey = "$label|$lastSeenOrderCode"`, 클릭·팝업 중복 방지 포함)를 추가.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v2.1.7`, `2,060,921 bytes`), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 동시 반영(외장 SSD 키스토어 제거), 빌드 캐시 정리 확인.
+
+### [2026-12-15 #20] `v2.1.6` (`versionCode 20`) 배민커넥트 콜 수락·QR 픽업·배달중·타 앱 간섭 5대 버그 정밀 수정
+- **변경 파일**: `app/build.gradle.kts`, `out/{delivery-ledger-local.apk,version.json}`, `app/src/main/java/cloud/yhlee/ledger/{RideStateBus,LocalAccessibilityService}.kt`
+- **원인 및 수정**:
+  - **고정 위치안내문 `"배차 수락시점부터"` 오탐 제거**: 배민 진행 중 화면 하단 고정 문구(`배달 안내를 위해 고객에게 배차 수락시점부터...`)가 부분일치 `OFFER_POPUP_MARKERS`에 걸려 매 스캔마다 조기 반환되던 치명 버그를 해결. 수락 전 콜 팝업·`배달리스트` 대기 탭(`배차수락`/`배정받은 배달이 없습니다.`)·배달 중 신규 배차 팝업(`거절`+`배차수락`, `모두 거절`+`N건 모두 수락`)을 단독 줄 정확 일치(`OFFER_BUTTON_EXACT_LINES`)로 정교화.
+  - **배민 메인 CTA(`ai-mode-delivery-status-cta-button`) 최우선 수집**: React Native에서 `isVisibleToUser=false`/비활성/상단 위치로 누락되던 `가게 도착`·`픽업 완료`·`전달 사진 촬영`을 `isPrimaryContainer=true`로 무조건 최우선 수집(동일 주문 `가게 도착` 직후 잔상 역전환 방지도 추가).
+  - **QR/바코드 픽업(마트·편의점) 대응 & 즉시 배달중 전환**: `isQrPickupActionText` 및 QR 스캔 상태 문구(`QR코드를 스캔`/`바코드 스캔`)를 조리대기로 유지하고, QR 스캔 완료 직후 `전달 사진 촬영`/`전달지로 이동해주세요`가 뜨면 클릭 10초 잠금을 우회(`bypassClickHold`)해 0.5초 내 즉시 `조리대기 → 배달중`으로 전환.
+  - **배민·쿠팡 동시 사용 시 타 앱 대기화면 간섭 차단**: `RideStateBus.activeOrderPlatform`을 도입해 한 앱에서 진행 중일 때 대기 상태인 다른 앱 화면을 잠시 확인해도 `콜대기` 리셋이나 완료 오카운트가 발생하지 않도록 격리.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v2.1.6`, `2,060,357 bytes`), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 동시 반영(외장 SSD 키스토어 제거), 빌드 캐시 정리(`2.73 GB` 회수, 내장 SSD 여유 `24 GiB`) 확인.
+
+### [2026-12-15 #19] `v2.1.5` (`versionCode 19`) 배민커넥트 조리대기 자동감지 수정 (깊은 React Native 뷰 탐색 확장 · 콜 제안 팝업 오탐 차단)
+- **변경 파일**: `app/build.gradle.kts`, `out/{delivery-ledger-local.apk,version.json}`, `app/src/main/java/cloud/yhlee/ledger/LocalAccessibilityService.kt`
+- **원인 및 수정**:
+  - 배민커넥트 실제 덤프(`com.woowahan.bros`)에서 `[desc] Bottom Sheet` 안의 `주문정보`·`가게명`까지만 수집되고 하단 액션 버튼(`매장 도착`/`픽업 완료`/`조리중`)이 React Native 중첩 깊이 25단계를 넘어 잘리던 문제를 수정: `collectVisibleTextAndCtas` 탐색 깊이 `25 → 64`(노드 상한 `2500`, 텍스트 라인 상한 `240`, 덤프 출력 `100줄`, 클릭 탐색 깊이 `4 → 10`)로 확장하고 덤프 헤더에 `d=최대깊이/n=방문노드` 진단 정보 추가.
+  - 조리 중 비활성화된 `PICKUP_COMPLETE` 버튼 및 `COOK_WAIT_STATUS_MARKERS`(`조리중`, `조리대기`, `픽업 대기`, `음식 준비중`, `매장 도착 완료`, `조리 완료 예정` 등) 감지 추가.
+  - 수락 전 신규 콜 제안 팝업(`2건 모두 수락`/`모두 거절`/`즉시배정` 등)의 `픽업지`/`전달지` 문구 때문에 `콜대기 → 배달중`으로 미리 전환되던 버그를 `OFFER_POPUP_MARKERS` 조기 반환으로 차단하고, 배민 대기 순환 문구 `"가까운 배차를 찾고"`를 `WAITING_SCREEN_MARKERS`에 추가.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v2.1.5`, `2,058,805 bytes`), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 동시 반영(외장 SSD 키스토어 제거), 빌드 캐시 정리(`2.73 GB` 회수, 내장 SSD 여유 `24 GiB`) 확인.
+
+### [2026-12-13 #18] `v2.1.4` (`versionCode 18`) 지도·PNG(`1080×1560`)·타임랩스 MP4(**Full HD `1080×1920 @ 10 Mbps`**) 초고화질 업그레이드 및 글자 깨짐 해결
+- **변경 파일**: `app/build.gradle.kts`, `out/{delivery-ledger-local.apk,version.json}`, `app/src/main/java/cloud/yhlee/ledger/{RideTimelineView,RouteVideoExporter,MainActivity}.kt`
+- **내용**:
+  - **타일·글자 깨짐 근본 원인 수정**: `canvas.drawBitmap`에 바이리니어 필터(`Paint.FILTER_BITMAP_FLAG | ANTI_ALIAS_FLAG | DITHER_FLAG`)와 텍스트 `Paint.SUBPIXEL_TEXT_FLAG`를 전면 적용하고, 실시간 지도 `tileScale()` 최대 확대를 `2.0×` → `1.0~1.25×`로 낮춰 한 단계 높은 선명한 브이월드 줌 타일을 사용하도록 개선.
+  - **Full HD PNG 공유 카드 (`RouteVideoExporter.exportImageToGallery`)**: 화면 캡처 대신 백그라운드 스레드에서 브이월드 타일을 동기 예열해 **`1080×1560` 무손실 PNG**로 새로 렌더링 후 `MediaStore`(`Pictures/배달장부/`)에 저장.
+  - **Full HD 10 Mbps 타임랩스 MP4 (`RouteVideoExporter.exportToGallery`)**: **`1080×1920 @ 10 Mbps` (30fps H.264)**, `TILE_SCALE = 1.25`, 사전 타일 예열 최대 180장으로 업그레이드(기기 하드웨어 인코더 미지원 시 `720×1280 @ 6 Mbps` 안전 폴백).
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v2.1.4`, `2,058,249 bytes`), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 동시 반영(외장 SSD 키스토어 제거), 빌드 캐시 정리(`3.1GB` 회수, 내장 SSD 여유 `13Gi`) 확인.
+
+### [2026-12-13 #17] `v2.1.3` (`versionCode 17`) 앱 내 브이월드 동선 지도 **`📸 이미지 저장(PNG)`** 및 하드웨어 **`🎬 타임랩스 동영상 저장(MP4)`** 탑재
+- **변경 파일**: `app/build.gradle.kts`, `out/{delivery-ledger-local.apk,version.json}`, `app/src/main/java/cloud/yhlee/ledger/{RideTimelineView,RouteVideoExporter,MainActivity}.kt`
+- **내용**:
+  - **고화질 PNG 공유 카드 저장 (`RideTimelineView.renderShareCardBitmap` + `MediaStore`)**: 상단 다크 요약 배너 + 현재 브이월드/OSM 지도(동선·번호 마커·말풍선) + 3색 단계 바 + 하단 출처 바를 PNG로 합성해 Android 10+ 무권한 `MediaStore`(`Pictures/배달장부/`)에 바로 저장.
+  - **네이티브 H.264 MP4 타임랩스 동영상 (`RouteVideoExporter.kt`)**: 외부 라이브러리 없이 Android 내장 `MediaCodec(video/avc, COLOR_FormatSurface)` + `MediaMuxer`로 `720×1280` 30fps 세로 동선 타임랩스(사전 타일 예열 → 1초 전체 요약 → 14초 부드러운 카메라 추적·파란 배달 구간·실시간 건수/수익/거리 카운터·픽업/전달 말풍선 → 1초 줌아웃 → 3초 피날레, `KEY_MAX_B_FRAMES=0` + 고정 PTS 증분으로 100% 프레임 정확도 보장)를 생성해 갤러리 `Movies/배달장부/`에 저장.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v2.1.3`, `2,054,721 bytes`), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 동시 반영, 빌드 캐시 정리(`3.1GB` 회수, 내장 SSD 여유 `14GiB`) 확인.
+
+### [2026-12-13 #16] `v2.1.2` (`versionCode 16`) 2콜·3콜 묶음배달 조리대기·배달완료 자동감지 3대 버그 수정
+- **변경 파일**: `app/build.gradle.kts`, `out/{delivery-ledger-local.apk,version.json}`, `app/src/main/java/cloud/yhlee/ledger/{RideStateBus,LocalAccessibilityService}.kt`
+- **내용**:
+  - **2차 매장 이동 시 `조리대기` 즉시 종료**: 1차 매장 픽업 후 다음 매장(`매장 도착` CTA 또는 접힌 시트의 `픽업 + 주문 번호`)으로 넘어갈 때 주문코드(`ORDER_CODE_REGEX`) 변경을 추적해 즉시 1차 픽업 마커(조리시간 포함)를 기록하고 `배달중`으로 전환(다음 매장 이동 시간이 `조리대기`에 누적되던 버그 제거).
+  - **사진 촬영 직전 안내 팝업 오인식 차단**: `"실제 배달을 완료하신 후 사진 촬영을 진행해 주세요."` 팝업이 `"배달을 완료"` 부분일치로 `콜대기` 오판되던 문제를 사진/도착확인 제외 조건 및 완료 배너 엄격화로 해결(`상세 수입 내역`·`완료 시간` 영수증 화면도 비운행 화면으로 차단).
+  - **다건 묶음배달 완료 팝업 정밀 처리**: 완료 팝업에 `다음 배달 시작하기`가 있으면 `배달중`을 유지한 채 `+1건`·전달 마커만 기록하고, 팝업별 고유 키(`completionKey`) 중복 제거로 카운트다운 재스캔 중복과 동일 아파트 연속 배달 누락을 동시에 방지.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v2.1.2`, `2,038,353 bytes`), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 동시 반영, 빌드 캐시 정리(`3.1GB` 회수, 내장 SSD 여유 `14GiB`) 확인.
+
+### [2026-12-13 #15] `v2.1.1` (`versionCode 15`) 국토교통부 브이월드 지도 홈서버 프록시 연동 및 기기 캐시·OSM 폴백
+- **변경 파일**: `app/build.gradle.kts`, `out/{delivery-ledger-local.apk,version.json}`, `app/src/main/java/cloud/yhlee/ledger/{RideTimelineView,MainActivity}.kt`
+- **내용**: APK에 외부 지도 API 키를 전혀 포함하지 않고, 로그인된 세션 쿠키로 홈서버 `/api/map-tiles/{z}/{x}/{y}.png?v=vw`를 조회해 **국토교통부 브이월드** 한국 도로 지도를 렌더링(`cacheDir/vworld_tiles` 영구 캐시 + `출처: 국토교통부 브이월드` 배지 자동 전환). 미인증·오프라인·프록시 장애 시에는 기존 OpenStreetMap 타일로 자동 폴백.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v2.1.1`, `2,037,461 bytes`), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 동시 반영, 빌드 캐시 정리(`4.1GB` 회수, 내장 SSD 여유 `13GiB`) 확인.
+
+### [2026-12-13 #14] `v2.1.0` (`versionCode 14`) 무료 실제 한국 도로 지도(OpenStreetMap) 위 픽업·배달 동선 시각화 및 확장 마커 도입
+- **변경 파일**: `app/build.gradle.kts`, `out/{delivery-ledger-local.apk,version.json}`, `app/src/main/java/cloud/yhlee/ledger/{RideStateBus,RideTimelineView,MainActivity}.kt`
+- **내용**:
+  - **네이티브 실제 도로 지도 뷰 (`RideTimelineView.kt`)**: 외부 유료 SDK/API 키 없이 무료 OpenStreetMap 한국어 도로 타일을 직접 가져와 메모리(`LruCache 64장`) + 앱 디스크(`cacheDir/osm_tiles`)에 2단 캐싱하고, HiDPI `scaleFactor` 보정 자동 맞춤(`autoFitIfNeeded`)·드래그 이동·`＋ 확대 / － 축소 / 🎯 전체` 툴바를 지원.
+  - **확장 이벤트 마커 (`RideStateBus.kt`)**: `events_json`에 플랫폼(`plat`), 주문 순번(`seq`), 조리대기 초(`cook`), 시각(`tm`), GPS 인덱스(`idx`)를 함께 기록해 지도 위 번호형 픽업(`🟨`)·전달(`⬛`)·후면단속(`🔴`) 배지, 마커 탭 말풍선(`[쿠팡/배민] [픽업/전달] 조리 N초`), 선택 주문 구간 파란색 하이라이트와 상단 다크 요약 배너(`MainActivity.showRideTimelineDialog`)를 표시.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v2.1.0`, `2,035,985 bytes`), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 동시 반영, 빌드 캐시 정리(`3.1GB` 회수, 내장 SSD 여유 `14GiB`) 확인.
+
+### [2026-12-13 #13] `v2.0.5` (`versionCode 13`) 콜 수락→매장 이동 즉시 `콜대기` 종료 + 배달 오토바이 상단 알림바·앱 아이콘 적용
+- **변경 파일**: `app/build.gradle.kts`, `out/{delivery-ledger-local.apk,version.json}`, `app/src/main/{AndroidManifest.xml,res/{drawable/{ic_stat_scooter,ic_launcher_bg,ic_launcher_fg}.xml,mipmap-anydpi-v26/{ic_launcher,ic_launcher_round}.xml},java/cloud/yhlee/ledger/{RideStateBus,LocalAccessibilityService,RideTrackerService}.kt}`
+- **내용**:
+  - **콜 수락·매장 이동 즉시 `콜대기` 종료**: `WAIT_CALL` 상태에서 `ARRIVE_STORE`(`매장 도착`) 또는 활성 주문(`배달목록`·`픽업`·`주문 번호`·`주문정보` 등) 감지 시 즉시 `DELIVERING(픽업이동, pickedUp=false)`으로 전환해 `콜대기` 누적을 종료하고, 픽업 전 배정 취소로 대기 복귀 시에는 `hasPickedUpCurrentOrder()` 검증으로 완료 건수 오카운트를 차단.
+  - **쿠팡 배달 완료 팝업 즉시 감지**: `... 배달 완료 X원` + `기본 수수료` 완료 요약 팝업 및 배민 `새로운 대기배달` 대기 문구를 반영해 완료 직후 즉시 `콜대기`(+1건)로 복귀.
+  - **배달 오토바이 아이콘 2종 적용**: 상단 상태바 포그라운드 알림 아이콘을 커스텀 벡터(`ic_stat_scooter.xml`)로 교체하고, 홈 화면·최근 앱용 적응형 아이콘(`ic_launcher`, 다크 원형 배경 + 에메랄드 배달통 오토바이)을 추가.
+- **검증**: 기존 `release.keystore` 동일 키 서명 빌드(`v2.0.5`, `2,027,529 bytes`), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 동시 반영, 빌드 캐시 정리(내장 SSD 여유 `14GiB`) 확인.
+
+### [2026-12-13 #12] `v2.0.4` (`versionCode 12`) 쿠팡이츠 `밀어서 픽업 완료` 직후 접힌 화면 `고객님께 배달중` 즉시 전환 지원
+- **변경 파일**: `app/build.gradle.kts`, `out/{delivery-ledger-local.apk,version.json}`, `app/src/main/java/cloud/yhlee/ledger/LocalAccessibilityService.kt`
+- **내용**: 쿠팡이츠에서 `매장 도착 → 조리대기(밀어서 픽업 완료)` 전환은 정상 동작했으나 `밀어서 픽업 완료` 직후 하단 시트가 접히면서 `밀어서 배달 완료` 버튼 대신 `[desc] 고객님께 배달중` 헤더만 표시되어 `조리대기`에 머물던 케이스를 해결. `DELIVERING_STATUS_MARKERS`(`고객님께 배달중`·`고객에게 배달중`·`전달지로 이동`·`배달지로 이동`) 감지 및 쿠팡 대기 문구(`가까운 주문을 찾는 중`), 주문 활성 마커(`배달목록`·`배달 방법`·`주문 번호`·`주문금액`) 보강.
+- **검증**: 기존 `release.keystore` 동일 키 서명 빌드(`v2.0.4`, `2,023,840 bytes`), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 동시 반영, 빌드 캐시 정리(내장 SSD 여유 `14GiB`) 확인.
+
+### [2026-12-13 #11] `v2.0.3` (`versionCode 11`) 배민·쿠팡 실제 덤프 기반 치명 버그 4종 완전 해결
+- **변경 파일**: `app/build.gradle.kts`, `out/{delivery-ledger-local.apk,version.json}`, `app/src/main/{res/xml/accessibility_service_config.xml,java/cloud/yhlee/ledger/{LocalAccessibilityService,MainActivity}.kt}`
+- **내용**:
+  - **플로팅 아이콘 홈화면 오인식 차단**: 배민·쿠팡 원형 플로팅 아이콘이 홈 화면/타 앱 위에서 이벤트를 낼 때 `rootInActiveWindow.packageName` 검증이 없어 삼성 런처를 스캔·덤프하던 버그를 `rootPkg` 엄격 검증으로 원천 차단하고, `flagRetrieveInteractiveWindows`로 동일 배달 앱의 보조 창(BottomSheet/팝업)만 함께 수집.
+  - **배민 `배차대기중_상단_마이페이지_버튼` 감지 중단 버그 수정**: 배민 배달 화면 상단 아이콘의 내부 `contentDescription`에 `"마이페이지"`가 포함되어 `NON_RIDE_SCREEN_MARKERS`에서 감지가 즉시 종료되던 문제를 밑줄(`_`) 내부 태그 필터(`cleanLines`)로 해결(쿠팡 `[desc]` 한글 텍스트는 정상 유지).
+  - **배민 `button-base`/`TakePhotoGuideConfirm` 클릭 한글 추출**: 클릭 컨테이너의 영문 `contentDescription`에 조기 반환하지 않고 항상 자식·부모 노드의 한글 텍스트(`매장 도착`·`픽업 완료`·`전달 완료`)를 우선 추출하도록 `extractClickedText()` 전면 수정 및 `[CLICK]` 진단 로그 추가.
+  - **숨김 토스트 오탐 차단 & 실제 대기화면 반영**: 배민 빈 대기 화면에도 숨겨져 상주하는 `픽업 완료 되었습니다` 등을 `node.isVisibleToUser`·정확 주문 마커(`ACTIVE_ORDER_EXACT_LINES`)로 차단하고, 배민 대기(`배차를 받아보세요`·`바쁨 지역으로 이동`)·쿠팡 대기(`온라인 상태입니다`·`대기 주문 탭`) 문구 반영 및 덤프 창 `복사` 버튼 추가.
+- **검증**: 기존 `release.keystore` 동일 키 서명 빌드(`v2.0.3`, `2,023,704 bytes`), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 동시 반영, 빌드 캐시 정리(내장 SSD 여유 `14GiB`) 확인.
+
+### [2026-12-13 #10] `v2.0.2` (`versionCode 10`) `매장 도착 → 조리대기 / 픽업 완료 → 배달중 / 전달 완료 → 콜대기` 하단 CTA 기반 정확 감지 전면 개선
+- **변경 파일**: `app/build.gradle.kts`, `out/{delivery-ledger-local.apk,version.json}`, `app/src/main/{res/xml/accessibility_service_config.xml,java/cloud/yhlee/ledger/{LocalAccessibilityService,RideStateBus,FloatingHudService}.kt}`
+- **내용**:
+  - 기존 `v2.0.1`에서 주문 카드에 공존하는 `전달지`·`문 앞에`·`고객 요청사항` 때문에 `매장 도착` 후 4초 만에 `배달중`으로 강제 전환되거나, `수락` 시 조리대기가 조기 시작되거나, 상단 `운행 중` 문구로 `콜대기` 오탐이 나던 문제를 근본 해결.
+  - 정적 주소 문구 매칭을 제거하고, **실제 버튼 클릭(`event.source` 자식 노드 재귀 추출 포함)** 과 **화면 최하단 활성 CTA 버튼(`isEnabled` 상속 확인 + Y좌표 하단 우선 + 슬라이드 버튼 포함, `450ms` 빠른 감지)** 으로만 전환(`매장 도착` 표시 중엔 조리대기 미시작 → `매장 도착` 클릭/하단 `픽업 완료` 노출 시 `조리대기` → `픽업 완료` 클릭/하단 `전달·배달 완료` 노출 시 `배달중` → `전달·배달 완료` 클릭/순수 대기 화면 복귀 시 `콜대기` + 완료 1건).
+  - 버튼 클릭 직후 10초 역전환 방지(`lastButtonClickFromPhase`), 묶음배달 완료 중복 간격 25초 조정, 접근성 `notificationTimeout="300"`, 플로팅 HUD 1초 실시간 갱신(DB 조회 5초 캐시) 적용.
+- **검증**: 기존 `release.keystore` 동일 키 서명 빌드(`v2.0.2`, `2,022,576 bytes`), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 동시 반영, 빌드 캐시 정리(내장 SSD 여유 `14GiB`) 확인.
+
+### [2026-12-13 #9] `v2.0.1` (`versionCode 9`) 콜대기·조리대기·배달중 자동감지 버그 전면 수정 및 휴식 모드·단계별 스톱워치 추가
+- **변경 파일**: `app/build.gradle.kts`, `out/version.json`, `app/src/main/{res/{xml/accessibility_service_config.xml,layout/activity_main.xml},java/cloud/yhlee/ledger/{LocalAccessibilityService,RideStateBus,FloatingHudService,MainActivity}.kt}`
+- **내용**:
+  - `accessibility_service_config.xml`: `typeViewClicked` 추가 및 응답 간격 `800ms`로 단축(읽기 전용 `canPerformGestures="false"` 유지).
+  - `LocalAccessibilityService`: 앞 25줄만 읽던 버그를 전체 화면 스캔으로 수정하고, 배민·쿠팡 실제 버튼 클릭(`수락`→조리대기, `픽업 완료`→배달중, `전달/배달 완료`→콜대기+완료 1건) 즉시 감지 및 화면 맥락(픽업지/매장 vs 전달지/고객 요청사항) 기반 판별·이력화면(`배달내역`·`정산내역`·`마이페이지`·`미션`) 제외 적용.
+  - `RideStateBus` / `MainActivity` / `FloatingHudService`: `PAUSED(휴식)` 일시정지 모드(대기/운행시간 미적산), 현재 단계 경과 스톱워치(`00:00`), 수동/자동감지 출처 표시, 활성 버튼 하이라이트(`●`) 및 자동 전환 로그(`운행상태`) 추가.
+- **검증**: 기존 `release.keystore` 동일 키 서명 빌드(`v2.0.1`, `2,019,256 bytes`, `734` 엔트리), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 동시 반영 및 빌드 캐시 정리(내장 SSD 여유 `15GiB`) 확인.
+
+### [2026-12-12 #8] `v2.0.0` (`versionCode 8`) 드림라이더 스타일 Pro 5대 기능 통합 (운행타이머·세금·미니HUD·후면단속 TTS·GPS 타임라인)
+- **생성·변경 파일**: `app/build.gradle.kts`, `out/version.json`, `app/src/main/{AndroidManifest.xml,res/layout/activity_main.xml,java/cloud/yhlee/ledger/{SecureAuthStore,LocalLedgerDb,LocalAccessibilityService,RideStateBus,CameraSyncClient,RideTrackerService,FloatingHudService,RideTimelineView,MainActivity}.kt}`
+- **내용**:
+  - **DB v4 (`LocalLedgerDb`)**: `ride_sessions`·`rear_cameras` 테이블 비파괴 마이그레이션, 기간별 운행시간·시급·`원/km`·대기시간 집계 및 최근 정비 누적 km 기준 GPS 주행거리 합산(`추정 현재 km` 및 정비 교체 잔여 km/임박 경고 자동 연동).
+  - **실시간 운행 추적 & 후면단속 TTS (`RideTrackerService` + `RideStateBus` + `LocalAccessibilityService`)**: 운행 시작~종료 동안만 동작하는 위치 Foreground Service로 1초 단위 운행·콜대기·조리대기·배달중 타이머(배민·쿠팡 화면 상태 자동 감지 + 수동 전환), GPS 주행거리·경로 폴리라인·픽업/전달 마커 기록, 후면단속카메라 전방 300m/120m 접근 시 비프음+한국어 TTS 음성 경고 및 원터치 현재 위치 제보.
+  - **미니 플로팅 오버레이 HUD (`FloatingHudService`)**: `SYSTEM_ALERT_WINDOW` 기반 드래그·접기/펼치기 지원 반투명 미니 HUD(오늘 수익·실시간 시급·주행거리·후면단속 경고·원터치 상태/제보).
+  - **세금·보험 자동 차감 & 주행 타임라인 (`MainActivity` + `RideTimelineView` + `CameraSyncClient`)**: 원천징수(`3.3%`)·고용/산재보험 ON/OFF 설정 및 실수령액 반영, 외부 지도 SDK 없이 GPS 경로·마커·대기 비율을 시각화하는 `RideTimelineView`, `delivery.yhlee.cloud/api/cameras` 지인 공유 동기화 및 공공데이터 CSV(UTF-8/EUC-KR 자동 감지) 가져오기 지원.
+- **검증**: 기존 `release.keystore` 동일 키 서명 빌드(`v2.0.0`, `2,015,728 bytes`, `734` 엔트리), ZIP 무결성·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 반영 및 빌드 캐시 정리(내장 SSD 여유 `14GiB`) 확인.
+
+### [2026-12-11 #7] `v1.3.2` (`versionCode 7`) 배민 `정산내역` 화면 미션 오인식 원천 차단
+- **변경 파일**: `app/build.gradle.kts`, `out/version.json`, `app/src/main/java/cloud/yhlee/ledger/{LocalAccessibilityService,LocalNotificationService}.kt`
+- **내용**:
+  - `looksLikeMissionScreen()`에서 `"정산내역"`·`"프로모션 정산"`을 제거하고 `isSettlementScreen()` 명시 차단 목록(`정산내역`·`정산 상세`·`원천징수`·`고용보험`·`산재보험`·`공제합계`·`실지급액`·`지급계좌` 등)을 추가해 배민 정산 화면이 미션 파서에 절대 진입하지 않도록 수정.
+  - 미션보상금 금액을 `100원 단위(amount % 100 == 0)`로 검증(화면·알림 양쪽)해 세후 정산 지급액 오탐을 이중 차단, 카드 내 정산 키워드 제외 및 `extractDateFromWindow()`에서 미래 지급예정일(`> today`) 배제.
+- **검증**: 기존 `release.keystore` 동일 키 서명 빌드(`v1.3.2`, `1,978,332 bytes`), ZIP 무결성·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 동시 반영 확인.
+
+### [2026-12-11 #6] `v1.3.1` (`versionCode 6`) 총 순수익·달력 계산에 정비비(`maintenance_logs`) 자동 차감 반영
+- **변경 파일**: `app/build.gradle.kts`, `out/version.json`, `app/src/main/{res/layout/activity_main.xml,java/cloud/yhlee/ledger/{LocalLedgerDb,MainActivity}.kt}`
+- **내용**:
+  - `LocalLedgerDb`: `LedgerSummary`에 `totalMaintenance`·`maintenanceCount`·`totalExpense` 추가 및 `netAfterFuel = totalNet - totalFuel - totalMaintenance` 계산, `DailyStat`에 `maintenanceAmount` 및 `netReal = totalNet - fuelAmount - maintenanceAmount` 추가.
+  - `MainActivity` / `activity_main.xml`: 히어로 순수익 카드(`주유·정비 차감`)에 주유+정비 차감 실수령액 및 `배달 X원 (주유 -Y · 정비 -Z)` 표시, 3열 KPI를 `주유·정비 지출` 합산으로 변경, 월간 달력 일별/월별 실순수익 차감·음수 축약 표기(`-X.X만`)·`🔧` 배지 표시.
+- **검증**: 기존 `release.keystore` 동일 키 서명 빌드(`v1.3.1`, `1,977,992 bytes`), ZIP 무결성(`734` 엔트리)·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 반영 및 빌드 캐시 정리 확인.
+
+### [2026-12-11 #5] `v1.3.0` (`versionCode 5`) `🔧 정비` 관리 탭 추가 및 백업/복원(JSON v2 · CSV) 통합
+- **변경 파일**: `app/build.gradle.kts`, `out/version.json`, `app/src/main/{res/layout/activity_main.xml,java/cloud/yhlee/ledger/{LocalLedgerDb,BackupManager,MainActivity}.kt}`
+- **내용**:
+  - `LocalLedgerDb` (`DB_VERSION = 3`): `maintenance_logs` 테이블 및 등록/수정/삭제/조회/복원 트랜잭션 추가(기존 `v1`/`v2` DB 자동 마이그레이션).
+  - `BackupManager` (`version = 2`, 기존 `v1` 백업 하위 호환): SHA-256 무결성 JSON 백업·복원 및 엑셀(CSV) 내보내기에 정비 이력 포함.
+  - `MainActivity`: `🔧정비` 탭 및 `+ 주유·정비` 선택 버튼, 분류별 다음 교체 km 자동 추천 모달, 정비 카드 수정/삭제 구현.
+- **검증**: `v1.3.0` (`1,976,848 bytes`) ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 반영 확인.
+
+### [2026-12-10 #4] `v1.2.1` (`versionCode 4`) 미션보상금 이중 적립 버그 수정 및 `오늘미션`·`MM.DD` 인식 보강
+- **변경 파일**: `app/build.gradle.kts`, `out/version.json`, `app/src/main/java/cloud/yhlee/ledger/LocalAccessibilityService.kt`
+- **내용**:
+  - 기존 키워드 줄 순회 파서를 **금액(`원`) 줄 기준·카드 경계 분리 파서(`parseMissionsByAmountAnchors`)**로 전면 교체해 같은 미션 카드의 금액이 절대 2번 중복 카운트되지 않도록 수정.
+  - 안내문(`조회할 수 있습니다` 등) 제목 오탐 제외, 중복 키를 제목 의존에서 `mission|platform|date|amount|#ordinal` 고정 키로 개선.
+  - 날짜 없는 `오늘미션`/`오늘 미션` 카드 → 오늘 날짜 자동 매핑, `MM.DD` 점 표기 날짜 및 단어형 달성(`달성`/`성공`/`지급`) 인식 추가.
+- **검증**: `v1.2.1` (`1,969,588 bytes`) ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 반영 확인.
+
+### [2026-12-10 #3] `v1.2.0` (`versionCode 3`) 배민·쿠팡 미션보상금(`promo_pay`) 자동 파밍 및 중복 방지 DB 추가
+- **변경 파일**: `app/build.gradle.kts`, `out/version.json`, `app/src/main/java/cloud/yhlee/ledger/{LocalLedgerDb,LocalNotificationService,LocalAccessibilityService,MainActivity}.kt`
+- **내용**:
+  - `LocalLedgerDb` (`DB_VERSION = 2`): `mission_claims` 중복 방지 테이블(`claim_key UNIQUE`) 및 원자적 `addMissionBonus()` 추가. 미션보상금(`promo_pay`)이 먼저 적립되어도 당일 기본 배달료(`base_pay`) 화면 자동수집이 계속 갱신되도록 `upsertScreenSync` 보호 조건 정교화(정산 명세서/공제액만 잠금).
+  - `LocalNotificationService`: 배민(`com.woowahan.bros`)·쿠팡(`com.coupang.mobile.eats.courier`) 미션 달성·프로모션 지급 푸시 알림 파밍 추가(광고/미달성 키워드 엄격 제외).
+  - `LocalAccessibilityService`: 배민 `배달미션`/`정산내역` 및 쿠팡 `프로모션`/`미션` 화면 달성 보상금 파서 추가 + 미인식 미션 화면 자동 진단 덤프(60초 스로틀) 캡처.
+  - `MainActivity`: `+ 수익` 버튼에 `🏆 미션보상금만 빠르게 추가` 선택지 추가.
+- **검증**: 기존 `release.keystore` 동일 키 서명 빌드(`1,969,216 bytes`, ZIP/v2·v3 서명 블록 통과), `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 동시 반영 확인.
+
+### [2026-12-09 #2] `v1.1.0` (`versionCode 2`) UI·대시보드 고도화 (버튼형 설정·달력 보기·하루 탐색·목표/차트)
+- **생성·변경 파일**: `app/build.gradle.kts`, `out/version.json`, `app/src/main/{res/layout/activity_main.xml,java/cloud/yhlee/ledger/{SecureAuthStore,LocalLedgerDb,DailyBarChartView,MainActivity}.kt}`
+- **내용**:
+  - **버튼형 설정·백업 모달**: `로컬 자동수집 설정` 및 `로컬 데이터 백업 / 복원`의 텍스트 목록을 고대비 컬러 `MaterialButton` 기반 커스텀 다크 다이얼로그로 전면 교체.
+  - **하루씩 확인 & `어제` 프리셋**: `오늘`·`어제`·`7일`·`이번 달`·`전체` 프리셋과 `[◀ 전날 | 📅 날짜 선택(DatePicker) | 다음날 ▶]` 바 추가.
+  - **웹 대시보드급 `📅 달력` 보기 & 시각화**: 7열 월간 달력(일자별 순수익·건수·주유 표시, 날짜 탭 시 해당 하루 상세 이동), 월 목표 수익 달성률 바(탭하여 목표 변경), 배민/쿠팡 듀얼 비중 바, 일별 누적 막대 차트(`DailyBarChartView`) 추가.
+- **검증**: 기존 `release.keystore` 동일 키 서명 빌드(`1,961,464 bytes`, ZIP/v2·v3 서명 블록 통과), `/Volumes/m2 ssd/delivery-ledger-apk/` 및 `delivery-earnings` `/app/apk-local` 즉시 반영 확인.
+
+### [2026-12-09 #1] 지인 배포용 완전 로컬 DB + 승인 계정 로그인 APK (`cloud.yhlee.ledger` `v1.0.0`) 최초 구축
+- **생성 파일**: `Dockerfile`, `build.gradle.kts`, `settings.gradle.kts`, `gradle.properties`, `app/{build.gradle.kts,proguard-rules.pro,src/main/{AndroidManifest.xml,res/{layout/activity_main.xml,values/strings.xml,xml/accessibility_service_config.xml},java/cloud/yhlee/ledger/{SecureAuthStore,AuthClient,LocalLedgerDb,BackupManager,LocalAccessibilityService,LocalNotificationService,MainActivity}.kt}}`
+- **내용**: 기존 개인용 앱(`cloud.yhlee.rider`)과 분리된 지인 배포용 완전 로컬 배달 장부 APK 구현(승인 계정 로그인·가입신청·7일 오프라인 유예, 로컬 SQLite 대시보드·수익/주유 CRUD, 배민/쿠팡 화면·주유 알림 로컬 자동수집, SHA-256 검증 JSON/CSV 백업·복원 및 7일 자동 스냅샷).

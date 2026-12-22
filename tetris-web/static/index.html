@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>TETRIS — yhlee.cloud</title>
+  <link rel="stylesheet" href="/styles.css?v=20261209">
+</head>
+<body>
+  <div class="quick-bar-wrap">
+    <nav class="quick-bar" aria-label="yhlee.cloud 서비스 바로가기">
+      <div class="quick-bar-scroll">
+        <a class="qb-item qb-primary" href="https://mail.yhlee.cloud">
+          <span class="qb-ico qb-ico-mail" aria-hidden="true">
+            <svg class="qb-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2.5" y="4.5" width="15" height="11" rx="2"/>
+              <path d="M3.5 6l6.5 4.8L16.5 6"/>
+            </svg>
+          </span>
+          <span class="qb-label">메일</span>
+        </a>
+        <a class="qb-item qb-primary" href="https://delivery.yhlee.cloud">
+          <span class="qb-ico qb-ico-delivery" aria-hidden="true">
+            <svg class="qb-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3.5 14.5h13"/>
+              <path d="M5 11.5l3.5-3.5 3 2.5 4-4.5"/>
+              <path d="M13 6h2.5v2.5"/>
+            </svg>
+          </span>
+          <span class="qb-label">배달</span>
+        </a>
+        <a class="qb-item qb-primary" href="https://blog.naver.com/PostList.naver?blogId=bulldak02&amp;from=postList&amp;categoryNo=50" target="_blank" rel="noopener noreferrer">
+          <span class="qb-ico qb-ico-blog" aria-hidden="true">
+            <svg class="qb-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4.5 3.5h8l3 3v10a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1v-12a1 1 0 0 1 1-1z"/>
+              <path d="M7 9.5h6M7 13h4"/>
+            </svg>
+          </span>
+          <span class="qb-label">블로그</span>
+        </a>
+        <span class="qb-sep" aria-hidden="true"></span>
+        <a class="qb-item qb-text" href="https://yhlee.cloud">홈</a>
+        <a class="qb-item qb-text" href="https://auth.yhlee.cloud">로그인</a>
+        <a class="qb-item qb-text" href="https://omok.yhlee.cloud">오목</a>
+        <a class="qb-item qb-text qb-active" href="https://tetris.yhlee.cloud" aria-current="page">테트리스</a>
+        <a class="qb-item qb-text" href="https://arcade.yhlee.cloud">오락실</a>
+        <a class="qb-item qb-text" href="https://github.com/bulldak02" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </div>
+    </nav>
+  </div>
+
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-logo" aria-hidden="true">▣</span>
+        <div>
+          <h1>TETRIS</h1>
+          <p class="subtitle">yhlee.cloud · 서버 리플레이 검증 아케이드</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span class="player-pill hidden" id="player-badge">👤 -</span>
+        <span class="security-pill" id="session-badge" title="서버 시드 및 리플레이 검증 활성화">🔒 서버 검증 대기</span>
+        <button type="button" class="btn btn-ghost" id="btn-sound" aria-pressed="true">🔊 효과음</button>
+        <button type="button" class="btn btn-ghost" id="btn-pause" disabled>⏸ 일시정지</button>
+        <button type="button" class="btn btn-primary" id="btn-start">▶ 새 게임</button>
+      </div>
+    </header>
+
+    <main class="arena">
+      <!-- 좌측 패널: HOLD + 스탯 + 단축키 -->
+      <section class="side-col left-col">
+        <div class="panel">
+          <div class="panel-title">HOLD <span class="kbd">C</span></div>
+          <canvas id="hold-canvas" width="120" height="90" aria-label="홀드 블록"></canvas>
+        </div>
+
+        <div class="panel stats-panel">
+          <div class="stat-item">
+            <span class="stat-label">점수</span>
+            <strong class="stat-value accent" id="stat-score">0</strong>
+          </div>
+          <div class="stat-grid">
+            <div class="stat-item">
+              <span class="stat-label">레벨</span>
+              <strong class="stat-value" id="stat-level">1</strong>
+            </div>
+            <div class="stat-item">
+              <span class="stat-label">라인</span>
+              <strong class="stat-value" id="stat-lines">0</strong>
+            </div>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">내 최고 기록</span>
+            <strong class="stat-value gold" id="stat-best">0</strong>
+          </div>
+        </div>
+
+        <div class="panel keys-panel">
+          <div class="panel-title">조작 키</div>
+          <ul class="key-list">
+            <li><span>이동</span><span><kbd>←</kbd> <kbd>→</kbd></span></li>
+            <li><span>소프트 드롭</span><span><kbd>↓</kbd></span></li>
+            <li><span>하드 드롭</span><span><kbd>Space</kbd></span></li>
+            <li><span>시계 회전</span><span><kbd>↑</kbd> / <kbd>X</kbd></span></li>
+            <li><span>반시계 회전</span><span><kbd>Z</kbd></span></li>
+            <li><span>홀드</span><span><kbd>C</kbd> / <kbd>Shift</kbd></span></li>
+            <li><span>일시정지 / 재시작</span><span><kbd>P</kbd> / <kbd>R</kbd></span></li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- 중앙: 게임 보드 -->
+      <section class="board-col">
+        <div class="board-frame">
+          <canvas id="board-canvas" width="300" height="600" aria-label="테트리스 보드"></canvas>
+          <div class="callout hidden" id="callout"></div>
+
+          <!-- 시작 / 일시정지 / 게임오버 오버레이 -->
+          <div class="overlay" id="board-overlay">
+            <div class="overlay-card">
+              <h2 id="overlay-title">NEON TETRIS</h2>
+              <p id="overlay-desc">플레이어 이름을 입력하고 시작하면<br>종료 시 자동으로 서버 검증 랭킹에 등록됩니다.</p>
+
+              <div class="gameover-summary hidden" id="gameover-summary">
+                <div class="summary-row">
+                  <span>플레이어</span>
+                  <strong id="final-player">-</strong>
+                </div>
+                <div class="summary-row">
+                  <span>최종 점수</span>
+                  <strong id="final-score">0</strong>
+                </div>
+                <div class="summary-row">
+                  <span>제거 라인 / 레벨</span>
+                  <strong id="final-meta">0줄 · Lv.1</strong>
+                </div>
+                <p class="submit-status" id="submit-status"></p>
+                <button type="button" class="btn btn-accent hidden" id="btn-retry-submit">↻ 기록 등록 재시도</button>
+              </div>
+
+              <div class="player-setup" id="player-setup">
+                <label for="player-name-input">플레이어 이름 (2~16자 · 한글/영문/숫자)</label>
+                <input type="text" id="player-name-input" maxlength="16" autocomplete="nickname" placeholder="이름 또는 닉네임 입력">
+                <p class="setup-error" id="player-name-error"></p>
+              </div>
+
+              <div class="overlay-actions">
+                <button type="button" class="btn btn-primary btn-lg" id="btn-overlay-start">▶ 게임 시작</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 모바일 터치 컨트롤 -->
+        <div class="touch-controls" id="touch-controls" aria-label="모바일 터치 컨트롤">
+          <div class="touch-row">
+            <button type="button" class="tbtn" data-act="hold">HOLD</button>
+            <button type="button" class="tbtn" data-act="ccw">↺</button>
+            <button type="button" class="tbtn" data-act="cw">↻</button>
+            <button type="button" class="tbtn tbtn-accent" data-act="hard">⤓ 드롭</button>
+          </div>
+          <div class="touch-row">
+            <button type="button" class="tbtn tbtn-wide" data-act="left">◀</button>
+            <button type="button" class="tbtn tbtn-wide" data-act="down">▼</button>
+            <button type="button" class="tbtn tbtn-wide" data-act="right">▶</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 우측 패널: NEXT + 공유 리더보드 -->
+      <section class="side-col right-col">
+        <div class="panel">
+          <div class="panel-title">NEXT</div>
+          <canvas id="next-canvas" width="120" height="288" aria-label="다음 블록"></canvas>
+        </div>
+
+        <div class="panel leaderboard-panel">
+          <div class="panel-header">
+            <span class="panel-title">🏆 실시간 랭킹</span>
+            <button type="button" class="btn-icon" id="btn-refresh-rank" title="새로고침">↻</button>
+          </div>
+          <ol class="rank-list" id="rank-list">
+            <li class="rank-empty">랭킹을 불러오는 중...</li>
+          </ol>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>🛡️ Anti-Cheat: 서버 7-Bag 시드 + BFS 리플레이 검증 · Strict CSP</span>
+    </footer>
+  </div>
+
+  <script src="/game.js"></script>
+</body>
+</html>

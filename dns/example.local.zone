@@ -1,0 +1,13 @@
+$TTL 300
+@       IN  SOA ns1.example.local. admin.example.local. (
+                2026112001 ; serial
+                3600       ; refresh
+                900        ; retry
+                604800     ; expire
+                300 )      ; minimum
+
+        IN  NS      ns1.example.local.
+
+ns1     IN  A       192.168.0.10
+www     IN  A       192.168.0.20
+dns     IN  CNAME   ns1.example.local.

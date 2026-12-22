@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}로그인 — yhlee.cloud 메일{% endblock %}
+
+{% block body %}
+<div class="auth-page">
+  <div class="auth-card">
+    <nav style="display:flex;justify-content:center;gap:8px;margin-bottom:14px;flex-wrap:wrap" aria-label="서비스 이동">
+      <a href="https://mail.yhlee.cloud" style="padding:5px 12px;border-radius:999px;font-size:13px;font-weight:600;text-decoration:none;background:#2563eb;color:#fff">메일</a>
+      <a href="https://www.yhlee.cloud" style="padding:5px 12px;border-radius:999px;font-size:13px;font-weight:600;text-decoration:none;background:rgba(148,163,184,0.16);color:inherit">웹</a>
+      <a href="https://delivery.yhlee.cloud" style="padding:5px 12px;border-radius:999px;font-size:13px;font-weight:600;text-decoration:none;background:rgba(148,163,184,0.16);color:inherit">배달</a>
+    </nav>
+    <div class="auth-logo">
+      <h1><a href="/" style="color:inherit;text-decoration:none" title="새로고침">📬 yhlee.cloud</a></h1>
+      <p>메일 서비스</p>
+    </div>
+
+    <form class="auth-form" method="post" action="{{ url_for('login') }}" id="loginForm">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
+      <div class="form-group">
+        <label for="username">아이디</label>
+        <div class="input-with-domain">
+          <input type="text" id="username" name="username" placeholder="아이디 입력"
+                 value="{{ username_value }}"
+                 required {% if not username_value %}autofocus{% endif %}
+                 autocomplete="username" autocapitalize="none" spellcheck="false">
+          <span class="input-domain">@{{ domain }}</span>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label for="password">비밀번호</label>
+        <div class="password-wrap">
+          <input type="password" id="password" name="password" placeholder="비밀번호 입력"
+                 required {% if username_value %}autofocus{% endif %}
+                 autocomplete="current-password">
+          <button type="button" class="btn-toggle-password" id="togglePassword"
+                  aria-label="비밀번호 표시" aria-pressed="false">보기</button>
+        </div>
+        <div class="caps-warning" id="capsWarning" hidden role="status">
+          ⚠️ Caps Lock이 켜져 있습니다.
+        </div>
+      </div>
+
+      <div class="auth-options">
+        <label class="remember">
+          <input type="checkbox" name="remember" value="1"
+                 {% if remember_checked %}checked{% endif %}>
+          <span>아이디 저장</span>
+        </label>
+      </div>
+
+      <button type="submit" class="btn-auth">로그인</button>
+    </form>
+
+    <div class="auth-link">
+      아직 계정이 없으신가요? <a href="{{ url_for('signup') }}">회원가입</a>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var password = document.getElementById('password');
+  var toggle = document.getElementById('togglePassword');
+  var caps = document.getElementById('capsWarning');
+
+  toggle.addEventListener('click', function () {
+    var show = password.type === 'password';
+    password.type = show ? 'text' : 'password';
+    toggle.textContent = show ? '숨기기' : '보기';
+    toggle.setAttribute('aria-label', show ? '비밀번호 숨기기' : '비밀번호 표시');
+    toggle.setAttribute('aria-pressed', String(show));
+    password.focus();
+  });
+
+  function checkCaps(e) {
+    if (typeof e.getModifierState === 'function') {
+      caps.hidden = !e.getModifierState('CapsLock');
+    }
+  }
+  password.addEventListener('keydown', checkCaps);
+  password.addEventListener('keyup', checkCaps);
+  password.addEventListener('blur', function () { caps.hidden = true; });
+})();
+</script>
+{% endblock %}

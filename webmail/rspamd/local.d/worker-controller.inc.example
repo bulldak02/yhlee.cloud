@@ -1,0 +1,7 @@
+# Copy to worker-controller.inc and generate real PBKDF2 hashes with:
+#   docker run --rm alpine:3.20 sh -c "apk add -q rspamd && rspamadm pw -p 'YOUR_STRONG_PASSWORD'"
+bind_socket = "*:11334";
+secure_ip = "127.0.0.1";
+secure_ip = "::1";
+password = "CHANGE_ME_RSPAMD_PBKDF2_HASH";
+enable_password = "CHANGE_ME_RSPAMD_PBKDF2_HASH";

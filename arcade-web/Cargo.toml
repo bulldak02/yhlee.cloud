@@ -1,0 +1,16 @@
+[package]
+name = "arcade-web"
+version = "1.0.0"
+edition = "2021"
+description = "Private security-hardened Korean Arcade Web Launcher with self-hosted EmulatorJS"
+
+[dependencies]
+axum = "0.7"
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["io"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+argon2 = "0.5"
+getrandom = "0.2"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

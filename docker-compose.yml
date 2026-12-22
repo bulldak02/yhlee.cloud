@@ -1,0 +1,368 @@
+# yhlee.cloud 전체 서비스 통합 Compose (macOS Apple Silicon ARM64 네이티브)
+#
+# - 모든 컨테이너가 linux/arm64 네이티브로 빌드·실행됩니다 (Rosetta 에뮬레이션 미사용).
+# - webmail/README.md 및 docker_http/README.md의 보안 하드닝 구성을 반영합니다.
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    container_name: caddy
+    ports:
+      - "80:80"
+      - "443:443/tcp"
+      - "443:443/udp"
+    volumes:
+      - ./webmail/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    mem_limit: 256m
+    pids_limit: 128
+    networks:
+      - webnet
+    restart: unless-stopped
+
+  http:
+    image: httpd:2.4
+    container_name: http
+    read_only: true
+    tmpfs:
+      - /usr/local/apache2/logs:rw,noexec,nosuid,size=16m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+      - SETGID
+      - SETUID
+    mem_limit: 256m
+    pids_limit: 128
+    volumes:
+      - ./docker_http/htdocs:/usr/local/apache2/htdocs:ro
+      - ./docker_http/conf/httpd.conf:/usr/local/apache2/conf/httpd.conf:ro
+    networks:
+      - webnet
+    restart: unless-stopped
+
+  delivery-earnings:
+    build: ./delivery-earnings
+    image: delivery-earnings:arm64
+    container_name: delivery-earnings
+    ports:
+      - "127.0.0.1:8080:8080"
+    env_file:
+      - ./auth-sso/.env
+      - ./delivery-earnings/.env
+    environment:
+      - PORT=8080
+      - DATABASE_PATH=/app/data/earnings.db
+      - SSO_AUTHORIZE_URL=https://auth.yhlee.cloud/sso/authorize
+      - SSO_EXCHANGE_URL=http://auth-sso:8088/internal/sso/exchange
+      - SSO_REDIRECT_URI=https://delivery.yhlee.cloud/api/auth/sso/callback
+      - SSO_CLIENT_ID=delivery
+      - TZ=Asia/Seoul
+      - SESSION_TTL_SECONDS=86400
+    volumes:
+      - ./delivery-earnings/data:/app/data
+      - ./delivery-rider-android/out:/app/apk:ro
+      - ./delivery-ledger-android/out:/app/apk-local:ro
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    mem_limit: 512m
+    pids_limit: 128
+    networks:
+      - webnet
+      - ssonet
+      - mailnet
+    restart: unless-stopped
+
+  tetris-web:
+    build: ./tetris-web
+    image: tetris-web:arm64
+    container_name: tetris-web
+    ports:
+      - "127.0.0.1:8085:8085"
+    environment:
+      - PORT=8085
+      - DATABASE_PATH=/app/data/tetris.db
+      - TZ=Asia/Seoul
+    volumes:
+      - ./tetris-web/data:/app/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    mem_limit: 128m
+    pids_limit: 64
+    networks:
+      - webnet
+    restart: unless-stopped
+
+  arcade-web:
+    build: ./arcade-web
+    image: arcade-web:arm64
+    container_name: arcade-web
+    ports:
+      - "127.0.0.1:8086:8086"
+    env_file:
+      - ./auth-sso/.env
+    environment:
+      - PORT=8086
+      - DATABASE_PATH=/app/data/arcade.db
+      - ROMS_DIR=/app/roms
+      - MEDIA_DIR=/app/media
+      - EMULATORJS_DIR=/app/emulatorjs
+      - SSO_AUTHORIZE_URL=https://auth.yhlee.cloud/sso/authorize
+      - SSO_EXCHANGE_URL=http://auth-sso:8088/internal/sso/exchange
+      - SSO_REDIRECT_URI=https://arcade.yhlee.cloud/api/auth/sso/callback
+      - SSO_CLIENT_ID=arcade
+      - TZ=Asia/Seoul
+    volumes:
+      - ./arcade-web/data:/app/data
+      - ./arcade-web/roms:/app/roms:ro
+      - "/Volumes/m2 ssd/mac/mame-server/mame/roms:/app/roms/fbneo_m2:ro"
+      - ./arcade-web/media:/app/media:ro
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    mem_limit: 512m
+    pids_limit: 96
+    networks:
+      - webnet
+      - ssonet
+      - mailnet
+    restart: unless-stopped
+
+  auth-sso:
+    build: ./auth-sso
+    image: auth-sso:arm64
+    container_name: auth-sso
+    ports:
+      - "127.0.0.1:8088:8088"
+    env_file:
+      - ./auth-sso/.env
+    environment:
+      - PORT=8088
+      - DATABASE_PATH=/app/data/auth.db
+      - DOVECOT_USERS_PATH=/var/mail/dovecot-users
+      - MAIL_DOMAIN=yhlee.cloud
+      - ADMIN_USERS=yhlee,root
+      - TZ=Asia/Seoul
+    volumes:
+      - ./auth-sso/data:/app/data
+      - mailspool:/var/mail:ro
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    mem_limit: 96m
+    pids_limit: 64
+    networks:
+      - webnet
+      - ssonet
+    restart: unless-stopped
+
+  omok-web:
+    build: ./omok-web
+    image: omok-web:arm64
+    container_name: omok-web
+    ports:
+      - "127.0.0.1:8087:8087"
+    env_file:
+      - ./auth-sso/.env
+    environment:
+      - PORT=8087
+      - DATABASE_PATH=/app/data/omok.db
+      - SSO_AUTHORIZE_URL=https://auth.yhlee.cloud/sso/authorize
+      - SSO_EXCHANGE_URL=http://auth-sso:8088/internal/sso/exchange
+      - SSO_REDIRECT_URI=https://omok.yhlee.cloud/api/auth/sso/callback
+      - SSO_CLIENT_ID=omok
+      - TZ=Asia/Seoul
+    volumes:
+      - ./omok-web/data:/app/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    mem_limit: 192m
+    pids_limit: 96
+    networks:
+      - webnet
+      - ssonet
+    restart: unless-stopped
+
+  rspamd:
+    build: ./webmail/rspamd
+    image: rspamd:3.8-arm64
+    container_name: rspamd
+    command: ["rspamd", "-f", "-u", "rspamd", "-g", "rspamd"]
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+      - CHOWN
+      - DAC_OVERRIDE
+    mem_limit: 512m
+    pids_limit: 128
+    volumes:
+      - rspamd_data:/var/lib/rspamd
+    networks:
+      - mailnet
+    restart: unless-stopped
+
+  dovecot:
+    build: ./webmail/dovecot
+    image: rocky-dovecot:arm64
+    container_name: dovecot
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+      - SETUID
+      - SETGID
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SYS_CHROOT
+      - KILL
+    mem_limit: 256m
+    pids_limit: 128
+    volumes:
+      - mailspool:/var/mail
+      - lmtpsock:/var/spool/lmtp
+    networks:
+      - mailnet
+    restart: unless-stopped
+
+  sendmail:
+    build: ./webmail/sendmail
+    image: rocky-sendmail:arm64
+    container_name: sendmail
+    hostname: mail.yhlee.cloud
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+      - SETUID
+      - SETGID
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - KILL
+      - AUDIT_WRITE
+    mem_limit: 256m
+    pids_limit: 128
+    ports:
+      - "25:25"
+    volumes:
+      - mailspool:/var/mail
+      - dkimkeys:/etc/opendkim/keys
+      - lmtpsock:/var/spool/lmtp
+    networks:
+      - mailnet
+    restart: unless-stopped
+
+  webmail:
+    build: ./webmail
+    image: webmail:arm64
+    container_name: webmail
+    env_file:
+      - ./webmail/.env
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    mem_limit: 512m
+    pids_limit: 128
+    volumes:
+      - mailspool:/var/mail
+    networks:
+      - webnet
+      - mailnet
+    restart: unless-stopped
+
+  rocky-dns:
+    build: ./dns
+    image: rocky-dns:arm64
+    container_name: rocky-dns
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+      - SETUID
+      - SETGID
+      - CHOWN
+      - DAC_OVERRIDE
+    mem_limit: 256m
+    pids_limit: 128
+    ports:
+      - "127.0.0.1:15353:53/tcp"
+      - "127.0.0.1:15353:53/udp"
+    networks:
+      - dnsnet
+    restart: unless-stopped
+
+networks:
+  webnet:
+    name: webnet
+    driver: bridge
+  ssonet:
+    name: ssonet
+    driver: bridge
+    internal: true
+  mailnet:
+    name: mailnet
+    driver: bridge
+  dnsnet:
+    name: dnsnet
+    driver: bridge
+
+volumes:
+  mailspool:
+    external: true
+  dkimkeys:
+    external: true
+  caddy_data:
+    external: true
+  caddy_config:
+    external: true
+  rspamd_data:
+    external: true
+  lmtpsock:
+    external: true

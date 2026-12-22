@@ -1,0 +1,253 @@
+# yhlee.cloud HTTPS 역방향 프록시
+#
+# - Caddy가 80/443에서 TLS를 종료하고, 내부 컨테이너와는 mailnet HTTP로 통신한다.
+# - 인증서는 공인 도메인(yhlee.cloud / mail / www)에 대해 자동 발급·갱신된다.
+# - 80 포트 요청은 자동으로 HTTPS로 리다이렉트된다.
+# - 인증서 발급이 불가능한 환경(폐쇄망/테스트)에서는 각 사이트 블록에
+#   `tls internal`을 추가하면 Caddy 내부 CA로 HTTPS를 제공한다.
+
+{
+	# 인증서 만료 알림을 받을 관리자 메일 (필요할 때만 주석 해제)
+	# email admin@yhlee.cloud
+
+	# 인증서·계정 키를 /data 볼륨에 보관한다 (docker run의 caddy_data).
+	storage file_system /data
+}
+
+# 웹메일 (Flask, 메인 도메인 mail.yhlee.cloud)
+mail.yhlee.cloud {
+	# 모바일 실시간 메일 알림 SSE 스트림: 압축 버퍼링 없이 즉시 플러시
+	handle /api/push/stream {
+		reverse_proxy webmail:8082 {
+			flush_interval -1
+		}
+	}
+
+	handle {
+		encode zstd gzip
+		reverse_proxy webmail:8082
+	}
+
+	# 로그인 후 메일 내용이 브라우저/중간 캐시에 남지 않도록 한다.
+	@webmail_dynamic not path /static/*
+	header @webmail_dynamic Cache-Control "no-store"
+
+	# 첨부파일 다운로드/미리보기는 엄격한 sandbox CSP 유지 (Caddy 전역 CSP 덮어쓰기 방지)
+	@webmail_attachment path /attachment/*
+	header @webmail_attachment Content-Security-Policy "default-src 'none'; sandbox"
+
+	@webmail_app not path /attachment/*
+	header @webmail_app Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; frame-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; font-src 'self' data:; media-src 'self' data:; worker-src 'none'; manifest-src 'self'"
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		X-Robots-Tag "noindex, nofollow"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		X-Permitted-Cross-Domain-Policies "none"
+		-Server
+	}
+}
+
+# www 정규화 리다이렉트 (검색엔진 중복 색인 방지)
+www.yhlee.cloud {
+	route {
+		header {
+			Strict-Transport-Security "max-age=31536000; includeSubDomains"
+			-Server
+		}
+		redir https://yhlee.cloud{uri} permanent
+	}
+}
+
+# 정적 홈페이지 / 포트폴리오 웹서비스 (Apache httpd, yhlee.cloud)
+yhlee.cloud {
+	# 정적 사이트: GET/HEAD 외 모든 HTTP 메서드 차단
+	@disallowed_method not method GET HEAD
+	respond @disallowed_method "Method Not Allowed" 405
+
+	# 숨김 파일, 백업 파일, 디렉터리 목록 경로 차단
+	@blocked_paths {
+		path /.* */.* *.bak *.old *.orig *.swp *.tmp *.log *.md *.conf
+		path /files /files/ /img /img/
+	}
+	respond @blocked_paths "Not Found" 404
+
+	# /files/ 하위는 PDF만 허용
+	@non_pdf_files {
+		path /files/*
+		not path /files/*.pdf
+	}
+	respond @non_pdf_files "Not Found" 404
+
+	encode zstd gzip
+	reverse_proxy http://http:80
+
+	# 일반 정적 페이지 CSP (인라인 스크립트/스타일 모두 차단)
+	@not_pdf not path /files/*.pdf
+	header @not_pdf Content-Security-Policy "default-src 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'; img-src 'self'; style-src 'self'; script-src 'none'; font-src 'self'; connect-src 'none'"
+
+	# 포트폴리오 PDF 직접 다운로드 보안 헤더 (샌드박스 + 검색엔진 색인 차단)
+	@pdf_files path /files/*.pdf
+	header @pdf_files {
+		Content-Security-Policy "default-src 'none'; sandbox"
+		X-Robots-Tag "noindex, nofollow"
+		Cache-Control "public, max-age=3600"
+	}
+
+	# 프로젝트별 RFC 5987 한글 파일명 강제 다운로드
+	header /files/01-system-pentest-report.pdf Content-Disposition `attachment; filename="01-system-pentest-report.pdf"; filename*=UTF-8''%EC%8B%9C%EC%8A%A4%ED%85%9C%EB%AA%A8%EC%9D%98%ED%95%B4%ED%82%B9_%EC%9D%B4%EC%98%81%ED%9D%AC.pdf`
+	header /files/02-azure-infra-m365-defender.pdf Content-Disposition `attachment; filename="02-azure-infra-m365-defender.pdf"; filename*=UTF-8''2%ED%8C%80_Azure_%ED%81%B4%EB%9D%BC%EC%9A%B0%EB%93%9C_%EC%9D%B8%ED%94%84%EB%9D%BC_%EB%B0%8F_M365_Defender_%EB%B3%B4%EC%95%88_%EA%B5%AC%EC%B6%95.pdf`
+	header /files/03-hybrid-cloud-security.pdf Content-Disposition `attachment; filename="03-hybrid-cloud-security.pdf"; filename*=UTF-8''2%ED%8C%80_%ED%95%98%EC%9D%B4%EB%B8%8C%EB%A6%AC%EB%93%9C_%ED%81%B4%EB%9D%BC%EC%9A%B0%EB%93%9C_%EB%B3%B4%EC%95%88%EA%B5%AC%EC%B6%95.pdf`
+	header /files/04-azure-data-app-security.pdf Content-Disposition `attachment; filename="04-azure-data-app-security.pdf"; filename*=UTF-8''2%ED%8C%80_Azure_%ED%81%B4%EB%9D%BC%EC%9A%B0%EB%93%9C_%EB%8D%B0%EC%9D%B4%ED%84%B0_%EB%B0%8F_App%EB%B3%B4%EC%95%88.pdf`
+	header /files/05-azure-behavior-detection-response.pdf Content-Disposition `attachment; filename="05-azure-behavior-detection-response.pdf"; filename*=UTF-8''2%ED%8C%80_Azure_%ED%81%B4%EB%9D%BC%EC%9A%B0%EB%93%9C_%ED%96%89%EC%9C%84%EA%B8%B0%EB%B0%98_%EB%B3%B4%EC%95%88%ED%83%90%EC%A7%80_%EB%B0%8F_%EB%8C%80%EC%9D%91.pdf`
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		X-Permitted-Cross-Domain-Policies "none"
+		Cross-Origin-Opener-Policy "same-origin"
+		Cross-Origin-Resource-Policy "same-origin"
+		-Server
+		-X-Powered-By
+	}
+}
+
+# 배달 수익 통합 대시보드 (Rust Axum, delivery-earnings:8080)
+delivery.yhlee.cloud {
+	encode zstd gzip
+	reverse_proxy delivery-earnings:8080
+
+	@api_dynamic path /api/*
+	header @api_dynamic Cache-Control "no-store"
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		X-Robots-Tag "noindex, nofollow"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(self), microphone=(), geolocation=()"
+		X-Permitted-Cross-Domain-Policies "none"
+		Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self' data:; media-src 'self' blob:; worker-src 'none'"
+		-Server
+	}
+}
+
+# 보안 중심 웹 테트리스 아케이드 (Rust Axum, tetris-web:8085)
+tetris.yhlee.cloud {
+	encode zstd gzip
+	reverse_proxy tetris-web:8085
+
+	@api_dynamic path /api/*
+	header @api_dynamic Cache-Control "no-store"
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		X-Robots-Tag "noindex, nofollow"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		X-Permitted-Cross-Domain-Policies "none"
+		Cross-Origin-Opener-Policy "same-origin"
+		Cross-Origin-Resource-Policy "same-origin"
+		Content-Security-Policy "default-src 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'; worker-src 'none'"
+		-Server
+	}
+}
+
+# 개인 로그인 전용 한글 오락실 웹 런처 (Rust Axum + 자체 호스팅 EmulatorJS, arcade-web:8086)
+arcade.yhlee.cloud {
+	@compressible not path /api/roms/* /api/bios/*
+	encode @compressible zstd gzip
+	reverse_proxy arcade-web:8086
+
+	@api_dynamic path /api/*
+	header @api_dynamic Cache-Control "no-store"
+
+	@player path /player
+	header @player Content-Security-Policy "default-src 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'self'; frame-src 'self'; form-action 'self'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob: data:; font-src 'self' data:; media-src 'self' blob:; worker-src 'self' blob:"
+
+	@non_player not path /player
+	header @non_player Content-Security-Policy "default-src 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'self'; frame-src 'self'; form-action 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; media-src 'none'; worker-src 'none'"
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		X-Robots-Tag "noindex, nofollow"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		X-Permitted-Cross-Domain-Policies "none"
+		Cross-Origin-Opener-Policy "same-origin"
+		Cross-Origin-Embedder-Policy "require-corp"
+		Cross-Origin-Resource-Policy "same-origin"
+		-Server
+	}
+}
+
+# 중앙 메일 계정 SSO IdP (Rust Axum + SQLite, auth-sso:8088) + 관리자 전용 맥·도커 모니터 (/monitor)
+auth.yhlee.cloud {
+	encode zstd gzip
+
+	# 내부 백채널 교환 API는 외부에서 원천 차단
+	respond /internal/* 404
+
+	# 관리자 전용 맥·도커 실시간 모니터 (맥 호스트 127.0.0.1:8089, SSO admin 필수)
+	redir /monitor /monitor/ 308
+	handle_path /monitor/* {
+		reverse_proxy host.docker.internal:8089 {
+			header_up X-Via-Caddy "1"
+		}
+	}
+
+	handle {
+		reverse_proxy auth-sso:8088
+	}
+
+	@api_dynamic path /api/* /sso/* /monitor/api/*
+	header @api_dynamic Cache-Control "no-store"
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		X-Robots-Tag "noindex, nofollow"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		X-Permitted-Cross-Domain-Policies "none"
+		Cross-Origin-Opener-Policy "same-origin"
+		Cross-Origin-Resource-Policy "same-origin"
+		Content-Security-Policy "default-src 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'; worker-src 'none'"
+		-Server
+	}
+}
+
+# 메일 SSO 연동 실시간 한글 오목 · 장기 · 체스 (Rust Axum + WebSocket + AI, omok-web:8087)
+omok.yhlee.cloud {
+	encode zstd gzip
+	reverse_proxy omok-web:8087
+
+	@api_dynamic path /api/*
+	header @api_dynamic Cache-Control "no-store"
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		X-Robots-Tag "noindex, nofollow"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		X-Permitted-Cross-Domain-Policies "none"
+		Cross-Origin-Opener-Policy "same-origin"
+		Cross-Origin-Resource-Policy "same-origin"
+		Content-Security-Policy "default-src 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self' wss://omok.yhlee.cloud; font-src 'self'; worker-src 'none'"
+		-Server
+	}
+}

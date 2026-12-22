@@ -1,0 +1,404 @@
+package cloud.yhlee.ledger
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+enum class RidePhase(val label: String, val colorHex: String) {
+    IDLE("운행 대기", "#64748B"),
+    WAIT_CALL("콜대기", "#38BDF8"),
+    WAIT_COOK("조리대기", "#F59E0B"),
+    DELIVERING("배달중", "#34D399"),
+    PAUSED("휴식", "#94A3B8")
+}
+
+data class RideMarker(
+    val type: String, // "pickup", "deliver", "camera"
+    val lat: Double,
+    val lng: Double,
+    val label: String,
+    val tsMs: Long,
+    val platform: String = "",
+    val seq: Int = 0,
+    val cookSec: Long = 0L,
+    val trackIdx: Int = -1
+)
+
+data class LiveRideSnapshot(
+    val isRunning: Boolean,
+    val phase: RidePhase,
+    val phaseElapsedSec: Long,
+    val lastSwitchSource: String,
+    val startedAtText: String,
+    val durationSec: Long,
+    val waitCallSec: Long,
+    val waitCookSec: Long,
+    val deliveringSec: Long,
+    val distanceKm: Double,
+    val completedOrders: Int,
+    val currentSpeedKmh: Int,
+    val lastLat: Double?,
+    val lastLng: Double?,
+    val nearestCameraLabel: String,
+    val nearestCameraDistM: Int,
+    val nearestCameraSpeed: Int
+)
+
+/**
+ * 운행 타이머·GPS·접근성 상태감지·플로팅 HUD·메인 화면 간 실시간 공유 상태 버스.
+ */
+object RideStateBus {
+    private const val MAX_IN_MEMORY_TRACK_POINTS = 10_000
+    private const val MAX_EXPORT_TRACK_POINTS = 2_400
+    private const val MAX_MARKERS = 800
+
+    private val lock = Any()
+
+    @Volatile
+    var isRunning: Boolean = false
+        private set
+
+    private var phase: RidePhase = RidePhase.IDLE
+    private var phaseElapsedSec: Long = 0L
+    private var lastSwitchSource: String = "시작"
+    private var startedAtText: String = ""
+    private var durationSec: Long = 0L
+    private var waitCallSec: Long = 0L
+    private var waitCookSec: Long = 0L
+    private var deliveringSec: Long = 0L
+    private var distanceKm: Double = 0.0
+    private var completedOrders: Int = 0
+    private var currentSpeedKmh: Int = 0
+    private var lastLat: Double? = null
+    private var lastLng: Double? = null
+    private var nearestCameraLabel: String = ""
+    private var nearestCameraDistM: Int = -1
+    private var nearestCameraSpeed: Int = 50
+    private var lastOrderIncrementMs: Long = 0L
+    private var lastPhaseSwitchMs: Long = 0L
+    private var lastManualSwitchMs: Long = 0L
+    private var lastButtonClickMs: Long = 0L
+    private var lastButtonClickFromPhase: RidePhase? = null
+    private var pickedUpCurrentOrder: Boolean = false
+    private var activeOrderPlatform: String = ""
+    private var pickupSeq: Int = 0
+    private var deliverSeq: Int = 0
+    private val recordedCompletionKeys = LinkedHashSet<String>()
+
+    private val trackPoints = ArrayList<DoubleArray>() // [lat, lng]
+    private val markers = ArrayList<RideMarker>()
+
+    fun startSession(startedAt: String) = synchronized(lock) {
+        isRunning = true
+        phase = RidePhase.WAIT_CALL
+        phaseElapsedSec = 0L
+        lastSwitchSource = "운행시작"
+        startedAtText = startedAt
+        durationSec = 0L
+        waitCallSec = 0L
+        waitCookSec = 0L
+        deliveringSec = 0L
+        distanceKm = 0.0
+        completedOrders = 0
+        currentSpeedKmh = 0
+        nearestCameraLabel = ""
+        nearestCameraDistM = -1
+        trackPoints.clear()
+        markers.clear()
+        lastOrderIncrementMs = 0L
+        lastPhaseSwitchMs = System.currentTimeMillis()
+        lastManualSwitchMs = 0L
+        lastButtonClickMs = 0L
+        lastButtonClickFromPhase = null
+        pickedUpCurrentOrder = false
+        activeOrderPlatform = ""
+        pickupSeq = 0
+        deliverSeq = 0
+        recordedCompletionKeys.clear()
+    }
+
+    fun tickOneSecond() = synchronized(lock) {
+        if (!isRunning) return
+        if (phase == RidePhase.PAUSED || phase == RidePhase.IDLE) {
+            phaseElapsedSec += 1L
+            return
+        }
+        durationSec += 1L
+        phaseElapsedSec += 1L
+        when (phase) {
+            RidePhase.WAIT_CALL -> waitCallSec += 1L
+            RidePhase.WAIT_COOK -> waitCookSec += 1L
+            RidePhase.DELIVERING -> deliveringSec += 1L
+            else -> Unit
+        }
+    }
+
+    fun setPhase(newPhase: RidePhase, recordMarkerType: String? = null, label: String = "") = synchronized(lock) {
+        if (!isRunning) return
+        val prevPhase = phase
+        val waitedCook = if (prevPhase == RidePhase.WAIT_COOK && newPhase == RidePhase.DELIVERING) phaseElapsedSec else 0L
+        if (phase != newPhase) {
+            phase = newPhase
+            phaseElapsedSec = 0L
+        }
+        lastSwitchSource = "수동"
+        val now = System.currentTimeMillis()
+        lastPhaseSwitchMs = now
+        lastManualSwitchMs = now
+        lastButtonClickMs = 0L
+        lastButtonClickFromPhase = null
+        if (newPhase == RidePhase.DELIVERING) pickedUpCurrentOrder = true
+        if (newPhase == RidePhase.WAIT_CALL || newPhase == RidePhase.WAIT_COOK) pickedUpCurrentOrder = false
+        if (newPhase == RidePhase.WAIT_CALL || newPhase == RidePhase.IDLE) activeOrderPlatform = ""
+        if (recordMarkerType != null && lastLat != null && lastLng != null) {
+            if (markers.size < MAX_MARKERS) {
+                val seq = when (recordMarkerType) {
+                    "pickup" -> { pickupSeq += 1; pickupSeq }
+                    "deliver" -> { deliverSeq += 1; deliverSeq }
+                    else -> 0
+                }
+                val idx = (trackPoints.size - 1).coerceAtLeast(0)
+                markers.add(RideMarker(recordMarkerType, lastLat!!, lastLng!!, label, now, "", seq, waitedCook, idx))
+            }
+        }
+    }
+
+    /**
+     * LocalAccessibilityService가 배민·쿠팡 버튼 클릭/하단 활성 CTA 버튼에서 상태를 감지했을 때 호출.
+     * - 수동 전환 직후 25초간은 화면 자동감지가 수동 선택을 덮어쓰지 않음(실제 버튼 클릭은 즉시 반영).
+     * - 버튼 클릭 직후 10초간은 닫히는 직전 화면이 이전 단계로 되돌리지 못하도록 역전환 방지.
+     * - 휴식(PAUSED) 상태에서는 화면 자동감지를 무시하고 실제 버튼 클릭 시에만 자동 재개.
+     */
+    fun hasPickedUpCurrentOrder(): Boolean = synchronized(lock) { pickedUpCurrentOrder }
+
+    fun getActiveOrderPlatform(): String = synchronized(lock) { activeOrderPlatform }
+
+    fun onAccessibilityPhaseHint(
+        hintPhase: RidePhase,
+        orderCompleted: Boolean,
+        platformLabel: String,
+        fromButtonClick: Boolean = false,
+        markPickedUp: Boolean = (hintPhase == RidePhase.DELIVERING),
+        completionKey: String = "",
+        bypassClickHold: Boolean = false
+    ): Boolean = synchronized(lock) {
+        if (!isRunning) return false
+        val now = System.currentTimeMillis()
+        if (phase == RidePhase.PAUSED && !fromButtonClick) return false
+        if (!fromButtonClick && now - lastManualSwitchMs < 25_000L) return false
+        if (!fromButtonClick && !bypassClickHold && now - lastButtonClickMs < 10_000L && hintPhase == lastButtonClickFromPhase) {
+            return false
+        }
+
+        var changed = false
+        if (orderCompleted) {
+            val canCount = if (completionKey.isNotBlank()) {
+                completionKey !in recordedCompletionKeys
+            } else {
+                now - lastOrderIncrementMs >= 25_000L
+            }
+            if (canCount) {
+                if (completionKey.isNotBlank()) {
+                    if (recordedCompletionKeys.size >= 100) {
+                        val it = recordedCompletionKeys.iterator()
+                        if (it.hasNext()) { it.next(); it.remove() }
+                    }
+                    recordedCompletionKeys.add(completionKey)
+                }
+                completedOrders += 1
+                lastOrderIncrementMs = now
+                if (hintPhase == RidePhase.WAIT_CALL) {
+                    pickedUpCurrentOrder = false
+                }
+                changed = true
+                if (lastLat != null && lastLng != null && markers.size < MAX_MARKERS) {
+                    deliverSeq += 1
+                    val idx = (trackPoints.size - 1).coerceAtLeast(0)
+                    markers.add(RideMarker("deliver", lastLat!!, lastLng!!, "$platformLabel 전달완료", now, platformLabel, deliverSeq, 0L, idx))
+                }
+            }
+        }
+        val minInterval = if (fromButtonClick || bypassClickHold) 1_000L else 2_000L
+        if (hintPhase != phase && now - lastPhaseSwitchMs >= minInterval) {
+            val prevPhase = phase
+            val waitedCook = if (prevPhase == RidePhase.WAIT_COOK && hintPhase == RidePhase.DELIVERING) phaseElapsedSec else 0L
+            phase = hintPhase
+            phaseElapsedSec = 0L
+            lastSwitchSource = if (fromButtonClick) "$platformLabel 버튼감지" else "$platformLabel 자동감지"
+            lastPhaseSwitchMs = now
+            if (hintPhase == RidePhase.DELIVERING) {
+                pickedUpCurrentOrder = markPickedUp
+                activeOrderPlatform = platformLabel
+            } else if (hintPhase == RidePhase.WAIT_COOK) {
+                pickedUpCurrentOrder = false
+                activeOrderPlatform = platformLabel
+            } else if (hintPhase == RidePhase.WAIT_CALL) {
+                pickedUpCurrentOrder = false
+                activeOrderPlatform = ""
+            }
+            if (fromButtonClick) {
+                lastButtonClickMs = now
+                lastButtonClickFromPhase = prevPhase
+            }
+            changed = true
+            if (hintPhase == RidePhase.DELIVERING && markPickedUp && lastLat != null && lastLng != null && markers.size < MAX_MARKERS) {
+                pickupSeq += 1
+                val idx = (trackPoints.size - 1).coerceAtLeast(0)
+                markers.add(RideMarker("pickup", lastLat!!, lastLng!!, "$platformLabel 픽업완료", now, platformLabel, pickupSeq, waitedCook, idx))
+            }
+        } else if (hintPhase == RidePhase.DELIVERING && markPickedUp && !pickedUpCurrentOrder) {
+            pickedUpCurrentOrder = true
+            activeOrderPlatform = platformLabel
+            if (lastLat != null && lastLng != null && markers.size < MAX_MARKERS) {
+                pickupSeq += 1
+                val idx = (trackPoints.size - 1).coerceAtLeast(0)
+                markers.add(RideMarker("pickup", lastLat!!, lastLng!!, "$platformLabel 픽업완료", now, platformLabel, pickupSeq, 0L, idx))
+            }
+        } else if (hintPhase == RidePhase.WAIT_COOK || hintPhase == RidePhase.DELIVERING) {
+            if (activeOrderPlatform.isEmpty()) activeOrderPlatform = platformLabel
+            if (fromButtonClick) lastButtonClickMs = now
+        } else if (fromButtonClick && hintPhase == phase) {
+            lastButtonClickMs = now
+        }
+        return changed
+    }
+
+    fun updateLocation(lat: Double, lng: Double, addedKm: Double, speedKmh: Int, recordTrackPoint: Boolean) = synchronized(lock) {
+        lastLat = lat
+        lastLng = lng
+        currentSpeedKmh = speedKmh.coerceIn(0, 180)
+        if (isRunning && addedKm > 0.0) {
+            distanceKm += addedKm
+        }
+        if (isRunning && recordTrackPoint) {
+            if (trackPoints.size >= MAX_IN_MEMORY_TRACK_POINTS) {
+                decimateTrackInPlace()
+            }
+            trackPoints.add(doubleArrayOf(lat, lng))
+        }
+    }
+
+    private fun decimateTrackInPlace() {
+        val n = trackPoints.size
+        if (n < 4) return
+        val kept = ArrayList<DoubleArray>((n / 2) + 2)
+        val oldToNew = IntArray(n)
+        for (i in 0 until n) {
+            if (i == 0 || i == n - 1 || i % 2 == 0) {
+                oldToNew[i] = kept.size
+                kept.add(trackPoints[i])
+            } else {
+                oldToNew[i] = (kept.size - 1).coerceAtLeast(0)
+            }
+        }
+        trackPoints.clear()
+        trackPoints.addAll(kept)
+        for (i in markers.indices) {
+            val m = markers[i]
+            if (m.trackIdx in 0 until n) {
+                markers[i] = m.copy(trackIdx = oldToNew[m.trackIdx])
+            }
+        }
+    }
+
+    fun updateNearestCamera(label: String, distM: Int, speedLimit: Int) = synchronized(lock) {
+        nearestCameraLabel = label
+        nearestCameraDistM = distM
+        nearestCameraSpeed = speedLimit
+    }
+
+    fun addCameraMarker(lat: Double, lng: Double, label: String) = synchronized(lock) {
+        if (markers.size < MAX_MARKERS) {
+            val idx = (trackPoints.size - 1).coerceAtLeast(0)
+            markers.add(RideMarker("camera", lat, lng, label, System.currentTimeMillis(), trackIdx = idx))
+        }
+    }
+
+    fun snapshot(): LiveRideSnapshot = synchronized(lock) {
+        LiveRideSnapshot(
+            isRunning = isRunning,
+            phase = phase,
+            phaseElapsedSec = phaseElapsedSec,
+            lastSwitchSource = lastSwitchSource,
+            startedAtText = startedAtText,
+            durationSec = durationSec,
+            waitCallSec = waitCallSec,
+            waitCookSec = waitCookSec,
+            deliveringSec = deliveringSec,
+            distanceKm = distanceKm,
+            completedOrders = completedOrders,
+            currentSpeedKmh = currentSpeedKmh,
+            lastLat = lastLat,
+            lastLng = lastLng,
+            nearestCameraLabel = nearestCameraLabel,
+            nearestCameraDistM = nearestCameraDistM,
+            nearestCameraSpeed = nearestCameraSpeed
+        )
+    }
+
+    fun finishAndExport(): Pair<LiveRideSnapshot, Pair<String, String>>? = synchronized(lock) {
+        if (!isRunning) return null
+        val snap = snapshot()
+
+        val rawN = trackPoints.size
+        val exportPts = ArrayList<DoubleArray>()
+        val oldToNew = IntArray(rawN)
+        if (rawN <= MAX_EXPORT_TRACK_POINTS) {
+            for (i in 0 until rawN) {
+                oldToNew[i] = i
+                exportPts.add(trackPoints[i])
+            }
+        } else {
+            val pinned = BooleanArray(rawN)
+            pinned[0] = true
+            pinned[rawN - 1] = true
+            for (m in markers) {
+                if (m.trackIdx in 0 until rawN) pinned[m.trackIdx] = true
+            }
+            val budget = (MAX_EXPORT_TRACK_POINTS - pinned.count { it }).coerceAtLeast(100)
+            val stride = (rawN.toDouble() / budget.toDouble()).coerceAtLeast(1.0)
+            var nextPick = 0.0
+            for (i in 0 until rawN) {
+                val take = pinned[i] || i >= nextPick.toInt()
+                if (take) {
+                    oldToNew[i] = exportPts.size
+                    exportPts.add(trackPoints[i])
+                    if (i >= nextPick.toInt()) nextPick += stride
+                } else {
+                    oldToNew[i] = (exportPts.size - 1).coerceAtLeast(0)
+                }
+            }
+        }
+
+        val trackArr = JSONArray()
+        for (pt in exportPts) {
+            trackArr.put(JSONArray().put(Math.round(pt[0] * 1_000_000.0) / 1_000_000.0).put(Math.round(pt[1] * 1_000_000.0) / 1_000_000.0))
+        }
+        val tmFmt = SimpleDateFormat("HH:mm", Locale.KOREA)
+        val evArr = JSONArray()
+        for (m in markers) {
+            val mappedIdx = if (m.trackIdx in 0 until rawN) oldToNew[m.trackIdx] else m.trackIdx
+            evArr.put(
+                JSONObject().apply {
+                    put("t", m.type)
+                    put("lat", Math.round(m.lat * 1_000_000.0) / 1_000_000.0)
+                    put("lng", Math.round(m.lng * 1_000_000.0) / 1_000_000.0)
+                    put("l", m.label)
+                    if (m.platform.isNotBlank()) put("plat", m.platform)
+                    if (m.seq > 0) put("seq", m.seq)
+                    if (m.cookSec > 0L) put("cook", m.cookSec)
+                    if (mappedIdx >= 0) put("idx", mappedIdx)
+                    put("tm", tmFmt.format(Date(m.tsMs)))
+                }
+            )
+        }
+        isRunning = false
+        phase = RidePhase.IDLE
+        activeOrderPlatform = ""
+        nearestCameraLabel = ""
+        nearestCameraDistM = -1
+        snap to (trackArr.toString() to evArr.toString())
+    }
+}
