@@ -1113,7 +1113,7 @@ class MainActivity : AppCompatActivity() {
         val dp = resources.displayMetrics.density
         val pad = (14 * dp).toInt()
         val durStr = formatDurHM(d.durationSec)
-        val dispOrders = maxOf(d.completedOrders, d.dayDeliveries)
+        val dispOrders = if (d.dayDeliveries > 0) d.dayDeliveries else d.completedOrders
 
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL

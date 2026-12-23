@@ -1,7 +1,10 @@
 package cloud.yhlee.rider
 
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -10,7 +13,9 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -36,7 +41,9 @@ class RiderFloatingHudService : Service() {
 
     private var rootView: LinearLayout? = null
     private var expanded = true
-    private var tickCounter = 0
+    private var lastServerFetchMs = 0L
+    private var screenInteractive = true
+    private var screenReceiverRegistered = false
 
     @Volatile
     private var cachedToday = ApiClient.TodayHudStats(0L, 0, 0L, 0.0)
@@ -51,18 +58,38 @@ class RiderFloatingHudService : Service() {
     private lateinit var chipDeliver: TextView
     private lateinit var chipPause: TextView
 
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    screenInteractive = false
+                    handler.removeCallbacks(refresher)
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    screenInteractive = true
+                    handler.removeCallbacks(refresher)
+                    handler.post(refresher)
+                }
+            }
+        }
+    }
+
     private val refresher = object : Runnable {
         override fun run() {
-            if (tickCounter % 20 == 0 && store.isLoggedIn()) {
+            if (!screenInteractive) return
+            val running = RiderRideStateBus.isRunning
+            val now = System.currentTimeMillis()
+            val fetchIntervalMs = if (running) 45_000L else 120_000L
+            if (store.isLoggedIn() && now - lastServerFetchMs >= fetchIntervalMs) {
+                lastServerFetchMs = now
                 bgExecutor.execute {
                     ApiClient.fetchTodaySummary(store.getServerUrl(), store.getWebhookToken())?.let {
                         cachedToday = it
                     }
                 }
             }
-            tickCounter++
             refreshHudContent()
-            handler.postDelayed(this, 1000L)
+            handler.postDelayed(this, if (running) 1_000L else 5_000L)
         }
     }
 
@@ -74,9 +101,19 @@ class RiderFloatingHudService : Service() {
         }
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         store = SecureStore(applicationContext)
+        val pm = getSystemService(POWER_SERVICE) as? PowerManager
+        screenInteractive = pm?.isInteractive ?: true
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
+        runCatching {
+            ContextCompat.registerReceiver(this, screenReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            screenReceiverRegistered = true
+        }
         isShowing = true
         createOverlayView()
-        handler.post(refresher)
+        if (screenInteractive) handler.post(refresher)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -351,6 +388,10 @@ class RiderFloatingHudService : Service() {
     override fun onDestroy() {
         isShowing = false
         handler.removeCallbacks(refresher)
+        if (screenReceiverRegistered) {
+            runCatching { unregisterReceiver(screenReceiver) }
+            screenReceiverRegistered = false
+        }
         bgExecutor.shutdownNow()
         rootView?.let { runCatching { wm.removeView(it) } }
         rootView = null

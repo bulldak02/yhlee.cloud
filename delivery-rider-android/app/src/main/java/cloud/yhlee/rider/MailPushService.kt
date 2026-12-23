@@ -80,9 +80,9 @@ class MailPushService : Service() {
 
             when (code) {
                 0 -> {
-                    // Clean 55s server cycle -> reconnect seamlessly
+                    // Clean 240s server cycle -> reconnect seamlessly
                     backoffMs = 3_000L
-                    sleepQuietly(1_000L)
+                    sleepQuietly(2_000L)
                 }
                 401 -> {
                     // Token revoked on server -> stop retrying

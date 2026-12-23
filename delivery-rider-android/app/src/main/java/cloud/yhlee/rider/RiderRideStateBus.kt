@@ -180,6 +180,12 @@ object RiderRideStateBus {
         if (!fromButtonClick && !bypassClickHold && now - lastButtonClickMs < 10_000L && hintPhase == lastButtonClickFromPhase) {
             return false
         }
+        // 배달 완료 직후 25초간은 닫히는 배달 화면 잔상으로 WAIT_CALL -> DELIVERING(유령 픽업·중복 완료) 역전환 차단
+        if (!fromButtonClick && !orderCompleted && phase == RiderPhase.WAIT_CALL &&
+            hintPhase == RiderPhase.DELIVERING && now - lastOrderIncrementMs < 25_000L
+        ) {
+            return false
+        }
 
         var changed = false
         if (orderCompleted) {

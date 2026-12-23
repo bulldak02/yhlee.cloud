@@ -2063,7 +2063,7 @@ class MainActivity : AppCompatActivity() {
         val dp = resources.displayMetrics.density
         val pad = (14 * dp).toInt()
         val daySum = db.getSummary(session.workDate, session.workDate)
-        val dispOrders = maxOf(session.completedOrders, daySum.totalDeliveries)
+        val dispOrders = if (daySum.totalDeliveries > 0) daySum.totalDeliveries else session.completedOrders
 
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL

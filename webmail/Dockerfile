@@ -17,4 +17,4 @@ ENV PYTHONDONTWRITEBYTECODE=1
 USER vmail
 EXPOSE 8082
 
-CMD ["gunicorn", "--no-control-socket", "--workers", "1", "--threads", "24", "--timeout", "120", "--bind", "0.0.0.0:8082", "--access-logfile", "-", "--error-logfile", "-", "app:app"]
+CMD ["gunicorn", "--no-control-socket", "--workers", "1", "--threads", "24", "--timeout", "300", "--bind", "0.0.0.0:8082", "--access-logfile", "-", "--error-logfile", "-", "app:app"]

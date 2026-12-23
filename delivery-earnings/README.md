@@ -34,6 +34,11 @@ cargo run --release
 
 > 전체 서버 스택(`caddy`, `webmail`, `sendmail`, `dovecot`, `rspamd`, `http`, `rocky-dns`)의 통합 인수인계 기록은 `../webmail/README.md`를 함께 참고한다. 민감 정보(비밀번호, API 키, 토큰)는 이 문서에 절대 기록하지 않는다.
 
+### [2026-12-23 #27] 웹 동선 지도·PNG·동영상 완료건수 공식 수입 기준 우선 일치 (`?v=20261223b`)
+- **변경 파일**: `static/{app.js,index.html}`
+- **내용**: `openRideMapModal`, `exportRideMapPng`, `exportRideMapVideo`에서 기존 `Math.max(dayCount, completed_orders, deliverMarkers)` 대신 당일 공식 수집 건수(`dayRow.delivery_count > 0`)를 최우선으로 사용하도록 변경(`?v=20261223b`). 과거 운행에 접근성 추정 유령 완료(예: 34건 vs 공식 32건)가 섞여 있어도 웹 지도·PNG·동영상 전체에서 공식 건수(`32/32건`)로 정확히 일치해 표시됨.
+- **검증**: `node --check`, `delivery-earnings:arm64` 재빌드·배포(`GET /api/health` `200`, 미인증 `/api/rides` `401`, 라이브 HTML `app.js?v=20261223b`), `/app/apk-local`(`v2.1.11`)·`/app/apk`(`v1.7.11`) 반영 확인.
+
 ### [2026-12-23 #26] 웹 대시보드 운행·대기 시간 시·분 단위 통일 및 동영상 하단 4열 운행 요약표 아웃트로 추가
 - **변경 파일**: `static/{app.js,index.html}`
 - **내용**:

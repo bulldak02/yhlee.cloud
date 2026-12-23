@@ -34,6 +34,17 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-23 #25] `v2.1.11` (`versionCode 25`) 공식 완료건수 우선 일치 · 유령 중복 카운트 차단 · 배터리 절전 최적화
+- **변경 파일**: `app/build.gradle.kts`, `out/{delivery-ledger-local.apk,version.json}`, `app/src/main/{res/xml/accessibility_service_config.xml,java/cloud/yhlee/ledger/{RideStateBus,RouteVideoExporter,MainActivity,RideTrackerService,FloatingHudService,LocalAccessibilityService}.kt}`
+- **원인 및 수정**:
+  - **동영상·지도 공식 완료건수 우선 일치 (`RouteVideoExporter.kt`, `MainActivity.kt`)**: 당일 공식 수집 건수(`dayDeliveries > 0`)가 있을 때 기존 `maxOf(...)` 대신 공식 건수를 우선 표시해, 과거 운행 기록의 유령 완료 추정치(예: 34건 vs 공식 32건)가 영상/PNG/지도에 덮어씌워지지 않도록 수정.
+  - **배달 완료 직후 유령 중복 카운트 차단 (`RideStateBus.kt`)**: 배달 완료 후 닫히는 화면 잔상으로 `WAIT_CALL → DELIVERING` 역전환(조리 0초 유령 픽업 및 +1 중복 완료)이 발생하던 문제를 `lastOrderIncrementMs` 25초 가드(`!fromButtonClick && !orderCompleted`)로 차단.
+  - **배터리 절전 최적화**:
+    - `RideTrackerService.kt`: `GPS_PROVIDER` 등록 가능 시 `NETWORK_PROVIDER` 동시 요청을 제거(GPS 불가 시만 `12s/25m` 폴백)해 `Google Play 서비스` NLP/Wi-Fi·셀 스캔 배터리 소모를 대폭 절감. GPS 주기 `4s / 12m`, 알림바 갱신 `15초` 주기 적용.
+    - `FloatingHudService.kt`: `ACTION_SCREEN_OFF`/`ACTION_SCREEN_ON` 리시버(`PowerManager.isInteractive`)로 화면 꺼짐 시 HUD 갱신을 완전 정지, 화면 켜짐 시 운행 중 `1s`(DB 15s) / 대기 중 `5s`(DB 30s) 적응형 주기 적용.
+    - `LocalAccessibilityService.kt` + `accessibility_service_config.xml`: 화면 꺼짐 시 즉시 반환, `rootInActiveWindow` IPC 호출 전 스로틀 체크(클릭 `0ms` · 창 전환 `500ms` · 콘텐츠 변경 `1.1s` · 수익 스캔 `3.5s`), `notificationTimeout="500"`으로 완화.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v2.1.11`, `2,066,593 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 동시 반영(키스토어 미복사), `docker builder prune -af`(`4.561 GB` 회수, 내장 SSD 여유 `35 GiB`) 확인.
+
 ### [2026-12-23 #24] `v2.1.10` (`versionCode 24`) 동영상 하단 운행 요약표 아웃트로 및 전 화면 시·분 단위 통일
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-ledger-local.apk,version.json}`, `app/src/main/java/cloud/yhlee/ledger/{MainActivity,RouteVideoExporter}.kt`
 - **내용**:

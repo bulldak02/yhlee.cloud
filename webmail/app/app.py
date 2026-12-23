@@ -2635,9 +2635,9 @@ def api_push_stream():
 
             started = time.monotonic()
             last_ping = started
-            # Run 55s cycle cleanly so Gunicorn worker timeouts never fire; client reconnects seamlessly with latest cursor
-            while time.monotonic() - started < 55.0:
-                time.sleep(1.5)
+            # Run 240s cycle with 45s keepalive to minimize mobile LTE radio wakeups while keeping 1-3s alerts
+            while time.monotonic() - started < 240.0:
+                time.sleep(3.0)
                 new_cursor, msgs = _scan_new_mbox_messages(username, cursor)
                 if msgs:
                     cursor = new_cursor
@@ -2645,7 +2645,7 @@ def api_push_stream():
                 elif new_cursor != cursor:
                     cursor = new_cursor
                     yield f"event: cursor\ndata: {json.dumps({'cursor': cursor}, ensure_ascii=False)}\n\n"
-                elif time.monotonic() - last_ping >= 15.0:
+                elif time.monotonic() - last_ping >= 45.0:
                     last_ping = time.monotonic()
                     yield ": keepalive\n\n"
 

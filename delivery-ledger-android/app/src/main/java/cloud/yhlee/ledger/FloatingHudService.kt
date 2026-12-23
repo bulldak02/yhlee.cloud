@@ -1,7 +1,10 @@
 package cloud.yhlee.ledger
 
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -10,7 +13,9 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -49,12 +54,34 @@ class FloatingHudService : Service() {
 
     private var cachedTodaySummary: LedgerSummary? = null
     private var hudTickCount = 0
+    private var screenInteractive = true
+    private var screenReceiverRegistered = false
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    screenInteractive = false
+                    handler.removeCallbacks(refresher)
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    screenInteractive = true
+                    hudTickCount = 0
+                    handler.removeCallbacks(refresher)
+                    handler.post(refresher)
+                }
+            }
+        }
+    }
 
     private val refresher = object : Runnable {
         override fun run() {
-            refreshHudContent(forceDbReload = (hudTickCount % 5 == 0))
+            if (!screenInteractive) return
+            val running = RideStateBus.isRunning
+            val reloadEvery = if (running) 15 else 6
+            refreshHudContent(forceDbReload = (hudTickCount % reloadEvery == 0))
             hudTickCount++
-            handler.postDelayed(this, 1000L)
+            handler.postDelayed(this, if (running) 1_000L else 5_000L)
         }
     }
 
@@ -67,9 +94,19 @@ class FloatingHudService : Service() {
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         store = SecureAuthStore(applicationContext)
         db = LocalLedgerDb(applicationContext)
+        val pm = getSystemService(POWER_SERVICE) as? PowerManager
+        screenInteractive = pm?.isInteractive ?: true
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
+        runCatching {
+            ContextCompat.registerReceiver(this, screenReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            screenReceiverRegistered = true
+        }
         isShowing = true
         createOverlayView()
-        handler.post(refresher)
+        if (screenInteractive) handler.post(refresher)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -364,6 +401,10 @@ class FloatingHudService : Service() {
     override fun onDestroy() {
         isShowing = false
         handler.removeCallbacks(refresher)
+        if (screenReceiverRegistered) {
+            runCatching { unregisterReceiver(screenReceiver) }
+            screenReceiverRegistered = false
+        }
         rootView?.let { runCatching { wm.removeView(it) } }
         rootView = null
         super.onDestroy()

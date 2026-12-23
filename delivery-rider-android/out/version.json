@@ -1,6 +1,6 @@
 {
-  "version": "1.7.10",
-  "version_code": 29,
+  "version": "1.7.11",
+  "version_code": 30,
   "filename": "delivery-rider-notifier.apk",
-  "notes": "동영상 하단 엔딩 카드에 운행시간·콜대기·조리대기·배달중(시·분 변환)·3색 비율 바·주행거리/완료건수·yhlee.cloud 통합 표시, 앱 내 모든 대기/운행 시간 표기를 시·분 단위로 통일"
+  "notes": "동영상·지도 완료건수 공식 수입 기준 우선 일치 및 배달 완료 직후 유령 중복 카운트 차단, 배터리 절전 최적화(NETWORK 위치 중복 제거로 Google Play 서비스 부하 감소·HUD 화면꺼짐 완전 정지·접근성 스캔 완화·메일 실시간 SSE 45s/240s 절전)"
 }

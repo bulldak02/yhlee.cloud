@@ -36,6 +36,13 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-23 #28] `v1.7.11` (`versionCode 30`) 공식 완료건수 우선 일치 · 유령 중복 카운트 차단 · 배터리 절전 최적화 (GPS·HUD·접근성·메일 SSE)
+- **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/{res/xml/accessibility_service_config.xml,java/cloud/yhlee/rider/{RiderRideStateBus,RiderRouteVideoExporter,MainActivity,RiderRideService,RiderFloatingHudService,RiderAccessibilityService,MailPushClient,MailPushService}.kt}`
+- **내용**:
+  - 로컬 `v2.1.11`과 동일하게 ① 동영상·PNG·동선 지도 모달에서 당일 공식 건수(`detail.dayDeliveries > 0`) 우선 적용 ② `RiderRideStateBus` 배달 완료 후 25초 `WAIT_CALL → DELIVERING` 유령 역전환 차단 ③ `RiderRideService` `GPS_PROVIDER`(`4s / 12m`) 단독 사용(`NETWORK_PROVIDER` 폴백 전용화)으로 `Google Play 서비스` 백그라운드 부하 제거 및 알림바 `15초` 주기화 ④ `RiderFloatingHudService` 화면 꺼짐(`ACTION_SCREEN_OFF`) 시 갱신·HTTP 폴링 완전 정지 및 화면 켜짐 시 적응형 주기(운행 `1s`/HTTP `45s`, 대기 `5s`/HTTP `120s`) ⑤ `RiderAccessibilityService` 화면 꺼짐 즉시 반환 + IPC 전 스로틀(`0ms`/`500ms`/`1.1s`/`3.5s`) + `notificationTimeout="500"` 적용.
+  - **메일 실시간 SSE 절전 (`MailPushClient.kt`, `MailPushService.kt`)**: 서버 `webmail` `/api/push/stream` `240s` 사이클 / `45s` keepalive 전환에 맞춰 `readTimeout`을 `90s`, 정상 재연결 대기를 `2s`로 조정해 모바일 LTE 라디오 깨어남 빈도를 약 1/3~1/4로 축소(새 메일 즉시 푸시 유지).
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.11`, `2,213,696 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 동시 반영(키스토어 미복사), `docker builder prune -af`(`4.561 GB` 회수, 내장 SSD 여유 `35 GiB`) 확인.
+
 ### [2026-12-23 #27] `v1.7.10` (`versionCode 29`) 동영상 하단 운행 요약표 아웃트로 및 전 화면 시·분 단위 통일
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/java/cloud/yhlee/rider/{MainActivity,RiderRouteVideoExporter}.kt`
 - **내용**: 로컬 `v2.1.10`과 동일하게 동영상 마지막 4초 하단 아웃트로 카드에 `운행시간 · 콜대기 · 조리대기 · 배달중` 4열 요약표(시·분 변환) + 3색 비율 바 + `yhlee.cloud` + `주행거리 · 완료건수`를 통합 표시하고, 운행 목록·실시간 타이머·동선 지도 모달·PNG 공유 카드의 모든 시간 표기를 `formatDurHM` 시·분 단위로 통일.

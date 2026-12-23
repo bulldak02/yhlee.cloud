@@ -3351,7 +3351,7 @@ function exportRideMapPng() {
   );
 
   ctx.font = "800 38px sans-serif";
-  const countStr = `${mapViewState.dayCount || s.completed_orders || 0}건`;
+  const countStr = `${mapViewState.dayCount > 0 ? mapViewState.dayCount : (s.completed_orders || 0)}건`;
   const payStr = mapViewState.dayNet > 0 ? `${Number(mapViewState.dayNet).toLocaleString("ko-KR")}원` : "";
   if (payStr) {
     const lStr = `${countStr}  ·  `;
@@ -3617,11 +3617,10 @@ async function exportRideMapVideo() {
     }
     const pathKm = Math.max(0.001, cumDist[cumDist.length - 1]);
     const dispTotalKm = Number(s.distance_km || 0) > 0.05 ? Number(s.distance_km) : pathKm;
-    const totalOrders = Math.max(
-      Number(mapViewState.dayCount || 0),
-      Number(s.completed_orders || 0),
-      markers.filter((m) => m.t === "deliver").length
-    );
+    const officialDayCount = Number(mapViewState.dayCount || 0);
+    const totalOrders = officialDayCount > 0
+      ? officialDayCount
+      : Math.max(Number(s.completed_orders || 0), markers.filter((m) => m.t === "deliver").length);
     const totalPay = Number(mapViewState.dayNet || 0);
 
     const isBlue = new Array(pts.length).fill(false);
@@ -4030,15 +4029,16 @@ function openRideMapModal(session) {
   pts = fixed.pts;
   const markers = fixed.markers;
 
-  // 해당 날짜 실제 수익 합산 조회 (현재 로드된 summary daily에서 매칭)
+  // 해당 날짜 실제 공식 수입·건수 조회 (공식 수입 건수가 있으면 운행 추정치보다 우선 표시)
   let dayNet = 0;
-  let dayCount = session.completed_orders || 0;
+  let dayCount = 0;
   const dailyArr = state.summary?.daily || [];
   const dayRow = dailyArr.find((d) => d.work_date === session.work_date);
   if (dayRow) {
     dayNet = Number(dayRow.total_net || 0);
-    if (dayRow.delivery_count > dayCount) dayCount = dayRow.delivery_count;
+    if (Number(dayRow.delivery_count || 0) > 0) dayCount = Number(dayRow.delivery_count);
   }
+  const dispCount = dayCount > 0 ? dayCount : (session.completed_orders || 0);
 
   mapViewState.session = session;
   mapViewState.pts = pts;
@@ -4054,7 +4054,7 @@ function openRideMapModal(session) {
   const heroMain = el("ride-map-hero-main");
   heroMain.textContent = "";
   const spCnt = document.createElement("span");
-  spCnt.textContent = `${dayCount}건`;
+  spCnt.textContent = `${dispCount}건`;
   heroMain.appendChild(spCnt);
   if (dayNet > 0) {
     const spSep = document.createElement("span");

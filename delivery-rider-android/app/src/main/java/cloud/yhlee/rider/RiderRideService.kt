@@ -64,7 +64,7 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
             if (!RiderRideStateBus.isRunning) return
             RiderRideStateBus.tickOneSecond()
             tickCount++
-            if (tickCount % 5 == 0) updateNotification()
+            if (tickCount % 15 == 0) updateNotification()
             handler.postDelayed(this, 1000L)
         }
     }
@@ -140,11 +140,14 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
         val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
         locationManager = lm
         runCatching {
+            var gpsRegistered = false
             if (hasFine && lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2500L, 5f, this, Looper.getMainLooper())
+                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 4_000L, 12f, this, Looper.getMainLooper())
+                gpsRegistered = true
             }
-            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 6000L, 15f, this, Looper.getMainLooper())
+            // GPS 사용 가능 시 NETWORK_PROVIDER 동시 요청을 생략해 Google Play 서비스 Wi-Fi/셀 스캔 배터리 소모 방지
+            if (!gpsRegistered && lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 12_000L, 25f, this, Looper.getMainLooper())
             }
             val seed = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
                 ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)

@@ -98,7 +98,7 @@ object RouteVideoExporter {
         val rawPts = parseTrackPoints(session.trackJson)
         val rawMarkers = parseMarkers(session.eventsJson, rawPts)
         val (pts, markers) = reconstructTruncatedTail(rawPts, rawMarkers)
-        val totalOrders = maxOf(session.completedOrders, dayDeliveries, markers.count { it.type == "deliver" })
+        val totalOrders = if (dayDeliveries > 0) dayDeliveries else maxOf(session.completedOrders, markers.count { it.type == "deliver" })
         val dispTotalKm = if (session.distanceKm > 0.05) session.distanceKm else computePathKm(pts)
         val (ovLat, ovLng, ovZoom) = if (pts.isNotEmpty() || markers.isNotEmpty()) {
             computeFitBounds(pts, markers, imgW, mapH)
@@ -224,7 +224,7 @@ object RouteVideoExporter {
         if (pts.size < 2) {
             return Result.failure(IllegalStateException("GPS 이동 경로가 2개 이상 기록된 운행에서만 동영상을 만들 수 있습니다."))
         }
-        val totalOrders = maxOf(session.completedOrders, dayDeliveries, markers.count { it.type == "deliver" })
+        val totalOrders = if (dayDeliveries > 0) dayDeliveries else maxOf(session.completedOrders, markers.count { it.type == "deliver" })
 
         val cumDist = DoubleArray(pts.size)
         for (i in 1 until pts.size) {

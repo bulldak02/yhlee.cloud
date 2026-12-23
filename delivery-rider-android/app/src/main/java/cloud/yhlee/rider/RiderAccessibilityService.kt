@@ -3,6 +3,7 @@ package cloud.yhlee.rider
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.graphics.Rect
+import android.os.PowerManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import org.json.JSONArray
@@ -66,8 +67,21 @@ class RiderAccessibilityService : AccessibilityService() {
         val eventPkg = event.packageName?.toString()?.trim().orEmpty()
         if (eventPkg != PKG_BAEMIN && eventPkg != PKG_COUPANG) return
 
+        // 화면 꺼짐(대기) 중에는 접근성 IPC 탐색을 즉시 중단해 배터리 보호
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        if (pm != null && !pm.isInteractive) return
+
         val now = System.currentTimeMillis()
         val rideRunning = RiderRideStateBus.isRunning
+
+        val isClickEvent = event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED
+        val isWinState = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        val phaseIntervalMs = if (isWinState) 500L else 1_100L
+        val needEarningsScan = (now - lastCapturedAtMs >= 3_500L)
+        val needFastPhaseScan = rideRunning && (now - lastPhaseScanAtMs >= phaseIntervalMs)
+        if (!isClickEvent && !needEarningsScan && !needFastPhaseScan) {
+            return
+        }
 
         // 활성 창이 실제 배민·쿠팡인지 먼저 검증 (홈 화면·타 앱 위 플로팅 아이콘 이벤트 오인식 원천 차단)
         val root = rootInActiveWindow ?: return
@@ -78,15 +92,13 @@ class RiderAccessibilityService : AccessibilityService() {
         }
         val pkg = rootPkg
 
-        if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED && rideRunning) {
+        if (isClickEvent && rideRunning) {
             if (handleRideButtonClick(pkg, event)) {
                 root.recycle()
                 return
             }
         }
 
-        val needEarningsScan = (now - lastCapturedAtMs >= 2000L)
-        val needFastPhaseScan = rideRunning && (now - lastPhaseScanAtMs >= 450L)
         if (!needEarningsScan && !needFastPhaseScan) {
             root.recycle()
             return
