@@ -443,14 +443,13 @@ function renderSummary() {
   const hourly = totalWorkMins > 0 ? Math.round((s.total_net * 60) / totalWorkMins) : 0;
   el("kpi-hourly-rate").textContent = `${fmtWon(hourly)}/h`;
 
-  const hours = Math.floor(totalWorkMins / 60);
-  const mins = totalWorkMins % 60;
+  const workHm = fmtDurationHM(totalWorkMins * 60);
   const distKm = Number(rideSum.total_distance_km || 0);
   const wonPerKm = distKm > 0.1 ? Math.round(s.total_net / distKm) : 0;
   el("kpi-work-hours").textContent =
     distKm > 0.1
-      ? `운행 ${hours}시간 ${mins}분 · ${distKm.toFixed(1)}km (${fmtWon(wonPerKm)}/km)`
-      : `총 운행 ${hours}시간 ${mins}분`;
+      ? `운행 ${workHm} · ${distKm.toFixed(1)}km (${fmtWon(wonPerKm)}/km)`
+      : `총 운행 ${workHm}`;
 
   const totalNetPositive = Math.max(0, s.baemin.total_net) + Math.max(0, s.coupang.total_net);
   const baeminShare = totalNetPositive > 0 ? Math.round((Math.max(0, s.baemin.total_net) / totalNetPositive) * 100) : 0;
@@ -2494,9 +2493,10 @@ function updateTaxRatePreview() {
 }
 
 function fmtDurationHM(sec) {
-  const m = Math.round((sec || 0) / 60);
+  const m = Math.round(Math.max(0, sec || 0) / 60);
   const h = Math.floor(m / 60);
   const rm = m % 60;
+  if (h > 0 && rm === 0) return `${h}시간`;
   return h > 0 ? `${h}시간 ${rm}분` : `${rm}분`;
 }
 
@@ -2522,7 +2522,7 @@ async function fetchRideAndCameras() {
     const totalNet = (state.summary && state.summary.total_net) || 0;
     const wpk = dist > 0.1 ? Math.round(totalNet / dist) : 0;
     el("ride-kpi-won-km").textContent = dist > 0.1 ? `km당 약 ${fmtWon(wpk)}` : "주행기록 누적 시 산출";
-    el("ride-kpi-wait").textContent = `${Math.round((sum.total_wait_call_sec || 0) / 60)}분 / ${Math.round((sum.total_wait_cook_sec || 0) / 60)}분`;
+    el("ride-kpi-wait").textContent = `${fmtDurationHM(sum.total_wait_call_sec || 0)} / ${fmtDurationHM(sum.total_wait_cook_sec || 0)}`;
     renderRideTable();
   }
 
@@ -2548,8 +2548,8 @@ function renderRideTable() {
         <td>${escapeHtml(r.work_date)}</td>
         <td>${escapeHtml(r.started_at ? `${r.started_at} ~ ${r.ended_at || ""}` : "-")}</td>
         <td class="num"><strong>${fmtDurationHM(r.duration_sec)}</strong></td>
-        <td class="num">${Math.round((r.wait_call_sec || 0) / 60)}분</td>
-        <td class="num">${Math.round((r.wait_cook_sec || 0) / 60)}분</td>
+        <td class="num">${fmtDurationHM(r.wait_call_sec || 0)}</td>
+        <td class="num">${fmtDurationHM(r.wait_cook_sec || 0)}</td>
         <td class="num">${Number(r.distance_km || 0).toFixed(1)} km</td>
         <td class="num">${r.completed_orders || 0}건</td>
         <td>${escapeHtml(r.memo || "")}</td>
@@ -3372,7 +3372,7 @@ function exportRideMapPng() {
   ctx.textAlign = "center";
   ctx.fillStyle = "#94a3b8";
   ctx.fillText(
-    `${Number(s.distance_km || 0).toFixed(1)}km · 콜대기 ${Math.round((s.wait_call_sec || 0) / 60)}분 · 조리대기 ${Math.round((s.wait_cook_sec || 0) / 60)}분 · 배달 ${Math.round((s.delivering_sec || 0) / 60)}분`,
+    `${Number(s.distance_km || 0).toFixed(1)}km · 콜대기 ${fmtDurationHM(s.wait_call_sec || 0)} · 조리대기 ${fmtDurationHM(s.wait_cook_sec || 0)} · 배달 ${fmtDurationHM(s.delivering_sec || 0)}`,
     W / 2,
     162
   );
@@ -3855,29 +3855,77 @@ async function exportRideMapVideo() {
       ctx.textAlign = "center";
       ctx.fillText(brand, W - 20 * uiS - bw / 2, H - 41 * uiS);
 
-      // 엔딩 아웃트로 yhlee.cloud 시그니처 카드 (마지막 3초 페이드인)
+      // 엔딩 아웃트로 운행 요약표(시·분) + yhlee.cloud 시그니처 카드 (마지막 4초 페이드인)
       if (outroAlpha > 0.01) {
         ctx.save();
         ctx.globalAlpha = Math.max(0, Math.min(1, outroAlpha));
-        const slideY = (1 - outroAlpha) * 24 * uiS;
-        const cardW = 470 * uiS;
-        const cardH = 128 * uiS;
-        const cardX = (W - cardW) / 2;
-        const cardY = H - 218 * uiS + slideY;
-        drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 22 * uiS);
-        ctx.fillStyle = "rgba(11,17,32,0.92)";
+        const slideY = (1 - outroAlpha) * 26 * uiS;
+        const cardW = W - 48 * uiS;
+        const cardH = 204 * uiS;
+        const cardX = 24 * uiS;
+        const cardY = H - 280 * uiS + slideY;
+        drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 20 * uiS);
+        ctx.fillStyle = "rgba(11,17,32,0.94)";
         ctx.fill();
-        ctx.lineWidth = 2.4 * uiS;
-        ctx.strokeStyle = "rgba(250,204,21,0.75)";
+        ctx.lineWidth = 2.2 * uiS;
+        ctx.strokeStyle = "rgba(250,204,21,0.72)";
         ctx.stroke();
+
+        // 상단 4열 요약표 헤더 (운행시간 · 콜대기 · 조리대기 · 배달중)
+        const innerPad = 14 * uiS;
+        const tableW = cardW - innerPad * 2;
+        const colW = tableW / 4;
+        drawRoundedRect(ctx, cardX + innerPad, cardY + 12 * uiS, tableW, 34 * uiS, 9 * uiS);
+        ctx.fillStyle = "rgba(30,41,59,0.78)";
+        ctx.fill();
+
+        const cols = [
+          { label: "운행시간", val: fmtDurationHM(s.duration_sec || 0), color: "#f8fafc" },
+          { label: "콜대기", val: fmtDurationHM(s.wait_call_sec || 0), color: "#38bdf8" },
+          { label: "조리대기", val: fmtDurationHM(s.wait_cook_sec || 0), color: "#f59e0b" },
+          { label: "배달중", val: fmtDurationHM(s.delivering_sec || 0), color: "#34d399" },
+        ];
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
+        cols.forEach((col, i) => {
+          const colCx = cardX + innerPad + colW * (i + 0.5);
+          ctx.fillStyle = "#94a3b8";
+          ctx.font = `700 ${Math.round(15.5 * uiS)}px sans-serif`;
+          ctx.fillText(col.label, colCx, cardY + 29 * uiS);
+          ctx.fillStyle = col.color;
+          ctx.font = `800 ${Math.round(21 * uiS)}px sans-serif`;
+          ctx.fillText(col.val, colCx, cardY + 72 * uiS);
+        });
+
+        // 3색 단계 비율 바 (콜대기 / 조리대기 / 배달중)
+        const barX = cardX + 20 * uiS;
+        const barY = cardY + 97 * uiS;
+        const barW = cardW - 40 * uiS;
+        const barH = 7 * uiS;
+        const cS = Math.max(0, Number(s.wait_call_sec || 0));
+        const kS = Math.max(0, Number(s.wait_cook_sec || 0));
+        const dS = Math.max(0, Number(s.delivering_sec || 0));
+        const totS = Math.max(1, cS + kS + dS);
+        const wCall = (cS / totS) * barW;
+        const wCook = (kS / totS) * barW;
+        ctx.save();
+        drawRoundedRect(ctx, barX, barY, barW, barH, 4 * uiS);
+        ctx.clip();
+        ctx.fillStyle = "#38bdf8";
+        ctx.fillRect(barX, barY, wCall, barH);
+        ctx.fillStyle = "#f59e0b";
+        ctx.fillRect(barX + wCall, barY, wCook, barH);
+        ctx.fillStyle = "#34d399";
+        ctx.fillRect(barX + wCall + wCook, barY, barW - wCall - wCook, barH);
+        ctx.restore();
+
+        // 하단 yhlee.cloud 브랜드 & 주행·완료 요약
         ctx.fillStyle = "#facc15";
-        ctx.font = `800 ${Math.round(36 * uiS)}px sans-serif`;
-        ctx.fillText("yhlee.cloud", W / 2, cardY + 48 * uiS);
-        ctx.fillStyle = "#e2e8f0";
-        ctx.font = `700 ${Math.round(19 * uiS)}px sans-serif`;
-        ctx.fillText("배달장부 · 오늘도 안전운행 수고하셨습니다", W / 2, cardY + 94 * uiS);
+        ctx.font = `800 ${Math.round(31 * uiS)}px sans-serif`;
+        ctx.fillText("yhlee.cloud", W / 2, cardY + 138 * uiS);
+        ctx.fillStyle = "#cbd5e1";
+        ctx.font = `700 ${Math.round(16 * uiS)}px sans-serif`;
+        ctx.fillText(`주행 ${dispTotalKm.toFixed(1)}km  ·  완료 ${totalOrders}건  ·  오늘도 안전운행 수고하셨습니다`, W / 2, cardY + 178 * uiS);
         ctx.restore();
       }
     };
@@ -3899,7 +3947,7 @@ async function exportRideMapVideo() {
     const introMs = 1000;
     const rideMs = Math.min(24000, Math.max(14000, (12 + Math.floor(totalOrders / 4)) * 1000));
     const zoomOutMs = 1000;
-    const outroMs = 3000;
+    const outroMs = 4000;
     const totalMs = introMs + rideMs + zoomOutMs + outroMs;
     const startTime = performance.now();
     let smLat = pts[0][0];
@@ -4019,7 +4067,7 @@ function openRideMapModal(session) {
   }
 
   el("ride-map-meta").textContent =
-    `${Number(session.distance_km || 0).toFixed(1)}km · 콜대기 ${Math.round((session.wait_call_sec || 0) / 60)}분 · 조리대기 ${Math.round((session.wait_cook_sec || 0) / 60)}분 · 배달 ${Math.round((session.delivering_sec || 0) / 60)}분`;
+    `${Number(session.distance_km || 0).toFixed(1)}km · 콜대기 ${fmtDurationHM(session.wait_call_sec || 0)} · 조리대기 ${fmtDurationHM(session.wait_cook_sec || 0)} · 배달 ${fmtDurationHM(session.delivering_sec || 0)}`;
 
   const bar = el("ride-map-phase-bar");
   bar.textContent = "";
@@ -4081,7 +4129,7 @@ function renderWebRideUi() {
   const pad2 = (n) => String(Math.floor(n)).padStart(2, "0");
   const totClock = `${pad2(webRide.durationSec / 3600)}:${pad2((webRide.durationSec % 3600) / 60)}:${pad2(webRide.durationSec % 60)}`;
   const pClock = `${pad2(webRide.phaseSec / 60)}:${pad2(webRide.phaseSec % 60)}`;
-  st.textContent = `현재 [${labels[webRide.phase] || "대기"} ${pClock}] · 총 ${totClock} · 콜 ${Math.floor(webRide.callSec / 60)}분 / 조리 ${Math.floor(webRide.cookSec / 60)}분 / 배달 ${Math.floor(webRide.delivSec / 60)}분 · 완료 ${webRide.orders}건`;
+  st.textContent = `현재 [${labels[webRide.phase] || "대기"} ${pClock}] · 총 ${totClock} · 콜 ${fmtDurationHM(webRide.callSec)} / 조리 ${fmtDurationHM(webRide.cookSec)} / 배달 ${fmtDurationHM(webRide.delivSec)} · 완료 ${webRide.orders}건`;
 
   row.querySelectorAll("button[data-web-phase]").forEach((b) => {
     const p = b.dataset.webPhase;

@@ -34,6 +34,13 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-23 #24] `v2.1.10` (`versionCode 24`) 동영상 하단 운행 요약표 아웃트로 및 전 화면 시·분 단위 통일
+- **변경 파일**: `app/build.gradle.kts`, `out/{delivery-ledger-local.apk,version.json}`, `app/src/main/java/cloud/yhlee/ledger/{MainActivity,RouteVideoExporter}.kt`
+- **내용**:
+  - **동영상 하단 4열 운행 요약표 아웃트로 (`RouteVideoExporter.kt`)**: 마지막 4초 아웃트로 카드에 `운행시간 · 콜대기 · 조리대기 · 배달중` 4열 요약표(색상 구분 + 시·분 변환) + 3색 단계 비율 바 + `yhlee.cloud` + `주행 Xkm · 완료 N건` 문구를 통합 표시.
+  - **앱 전 화면 시·분 단위 통일 (`MainActivity.kt`, `RouteVideoExporter.kt`)**: 운행 목록 헤더·운행 카드·실시간 타이머 누적·동선 지도 모달·PNG 공유 카드의 `콜대기`/`조리대기`/`배달중`/`운행시간`을 모두 반올림 시·분 형식(`formatDurHM`, 예: `140분` → `2시간 20분`, `60분` → `1시간`, `22분` → `22분`)으로 통일.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v2.1.10`, `2,065,917 bytes`), `unzip -tq`·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 동시 반영(키스토어 미복사), `docker builder prune -af`(`4.516 GB` 회수, 내장 SSD 여유 `35 GiB`) 확인.
+
 ### [2026-12-22 #23] `v2.1.9` (`versionCode 23`) 동선 동영상·지도 8건 끊김(600점 GPS 상한) 근본 해결 · 기존 기록 자동 복원 · `yhlee.cloud` 엔딩 아웃트로 추가
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-ledger-local.apk,version.json}`, `app/src/main/java/cloud/yhlee/ledger/{RideStateBus,RideTrackerService,RouteVideoExporter,RideTimelineView}.kt`
 - **원인 및 수정**:

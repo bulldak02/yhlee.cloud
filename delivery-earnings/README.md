@@ -34,6 +34,13 @@ cargo run --release
 
 > 전체 서버 스택(`caddy`, `webmail`, `sendmail`, `dovecot`, `rspamd`, `http`, `rocky-dns`)의 통합 인수인계 기록은 `../webmail/README.md`를 함께 참고한다. 민감 정보(비밀번호, API 키, 토큰)는 이 문서에 절대 기록하지 않는다.
 
+### [2026-12-23 #26] 웹 대시보드 운행·대기 시간 시·분 단위 통일 및 동영상 하단 4열 운행 요약표 아웃트로 추가
+- **변경 파일**: `static/{app.js,index.html}`
+- **내용**:
+  - `fmtDurationHM`을 정각 생략 지원(`1시간`, `2시간 20분`, `22분`)으로 정리하고, 운행 기록 표(`콜대기`/`조리대기`)·상단 KPI(`콜대기 / 조리대기`)·대시보드 시급 카드·동선 지도 모달·PNG 공유 카드·실시간 웹 운행 타이머의 모든 분 단위 표시를 시·분 형식으로 통일(`?v=20261223`).
+  - `exportRideMapVideo` 마지막 4초 하단 아웃트로 카드를 `운행시간 · 콜대기 · 조리대기 · 배달중` 4열 요약표 + 3색 단계 비율 바 + `yhlee.cloud` + `주행 Xkm · 완료 N건` 통합 카드로 업그레이드.
+- **검증**: `node --check`, `cargo test --release`·`delivery-earnings:arm64` 재배포(`health=200`, 미인증 `/api/rides` `401`, `app.js?v=20261223` 라이브 반영), `/app/apk-local`(`v2.1.10`)·`/app/apk`(`v1.7.10`) 반영 확인.
+
 ### [2026-12-22 #25] 동선 동영상·지도 8건 끊김 근본 해결 (장거리 경로 한도 확장 · 기존 끊긴 기록 자동 복원 · `yhlee.cloud` 아웃트로)
 - **변경 파일**: `src/{main.rs,db.rs}`, `static/{app.js,index.html}`
 - **내용**:

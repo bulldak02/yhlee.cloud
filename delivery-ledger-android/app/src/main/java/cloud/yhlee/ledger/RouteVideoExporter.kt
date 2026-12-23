@@ -127,7 +127,7 @@ object RouteVideoExporter {
                 val c = Canvas(bmp)
                 val paints = VideoPaints(1.5f)
                 val headerTop = "${session.workDate} · ${session.startedAt} ~ ${session.endedAt} · ${formatDurHM(session.durationSec)}"
-                val metaLine = "${String.format(Locale.US, "%.1f", dispTotalKm)}km · 콜대기 ${session.waitCallSec / 60}분 · 조리대기 ${session.waitCookSec / 60}분 · 배달 ${session.deliveringSec / 60}분"
+                val metaLine = "${String.format(Locale.US, "%.1f", dispTotalKm)}km · 콜대기 ${formatDurHM(session.waitCallSec)} · 조리대기 ${formatDurHM(session.waitCookSec)} · 배달 ${formatDurHM(session.deliveringSec)}"
                 val attrib = if (sawVworld) "출처: 국토교통부 브이월드" else "© OpenStreetMap 기여자"
 
                 // 상단 다크 헤더
@@ -270,7 +270,7 @@ object RouteVideoExporter {
             val introFrames = FPS * 1
             val rideFrames = FPS * rideSec
             val zoomOutFrames = FPS * 1
-            val outroFrames = FPS * 3
+            val outroFrames = FPS * 4
             val totalFrames = introFrames + rideFrames + zoomOutFrames + outroFrames
 
             val (encoder, videoW, videoH) = configureAvcEncoder()
@@ -412,7 +412,8 @@ object RouteVideoExporter {
                                     canvas, paints, tileCache, videoW.toFloat(), videoH.toFloat(), uiScale,
                                     ovLat, ovLng, ovZoom, pts, isBlueSeg, (pts.size - 1).toFloat(), markers,
                                     headerTop, totalOrders, totalOrders, dayNetWon, dayNetWon > 0L,
-                                    dispTotalKm, session.durationSec, false, attribText, outroAlpha
+                                    dispTotalKm, session.durationSec, false, attribText, outroAlpha,
+                                    session.waitCallSec, session.waitCookSec, session.deliveringSec
                                 )
                             }
                         }
@@ -498,7 +499,10 @@ object RouteVideoExporter {
         curDurSec: Long,
         showRiderDot: Boolean,
         attribText: String,
-        outroAlpha: Float = 0f
+        outroAlpha: Float = 0f,
+        waitCallSec: Long = 0L,
+        waitCookSec: Long = 0L,
+        deliveringSec: Long = 0L
     ) {
         val maxIdx = floor(progressFloat).toInt().coerceIn(0, pts.lastIndex)
         val passedMarkers = markers.filter { it.trackIdx <= maxIdx }
@@ -555,24 +559,88 @@ object RouteVideoExporter {
         canvas.drawRoundRect(RectF(w - 20f * s - bw, h - 62f * s, w - 20f * s, h - 22f * s), 10f * s, 10f * s, paints.attribBg)
         canvas.drawText(brandText, w - 20f * s - bw / 2f, h - 36f * s, paints.brandPillText)
 
-        // 엔딩 아웃트로 yhlee.cloud 시그니처 카드 (마지막 3초 페이드인)
+        // 엔딩 아웃트로 운행 요약표(시·분) + yhlee.cloud 시그니처 카드 (마지막 4초 페이드인)
         if (outroAlpha > 0.01f) {
-            val slideY = (1f - outroAlpha) * 24f * s
-            val cardW = 470f * s
-            val cardH = 128f * s
-            val cx = w / 2f
-            val cardTop = h - 218f * s + slideY
-            val cardRect = RectF(cx - cardW / 2f, cardTop, cx + cardW / 2f, cardTop + cardH)
+            val slideY = (1f - outroAlpha) * 26f * s
+            val cardW = w - 48f * s
+            val cardH = 204f * s
+            val cardX = 24f * s
+            val cardTop = h - 280f * s + slideY
+            val cardRect = RectF(cardX, cardTop, cardX + cardW, cardTop + cardH)
+            val aMain = (255 * outroAlpha).toInt().coerceIn(0, 255)
 
-            paints.outroBg.alpha = (234 * outroAlpha).toInt().coerceIn(0, 255)
+            paints.outroBg.alpha = (240 * outroAlpha).toInt().coerceIn(0, 255)
             paints.outroStroke.alpha = (185 * outroAlpha).toInt().coerceIn(0, 255)
-            paints.outroTitle.alpha = (255 * outroAlpha).toInt().coerceIn(0, 255)
+            paints.outroTableHeadBg.alpha = (200 * outroAlpha).toInt().coerceIn(0, 255)
+            paints.outroColLabel.alpha = (230 * outroAlpha).toInt().coerceIn(0, 255)
+            paints.outroColVal.alpha = aMain
+            paints.outroTitle.alpha = aMain
             paints.outroSub.alpha = (235 * outroAlpha).toInt().coerceIn(0, 255)
 
-            canvas.drawRoundRect(cardRect, 22f * s, 22f * s, paints.outroBg)
-            canvas.drawRoundRect(cardRect, 22f * s, 22f * s, paints.outroStroke)
-            canvas.drawText("yhlee.cloud", cx, cardTop + 62f * s, paints.outroTitle)
-            canvas.drawText("배달장부 · 오늘도 안전운행 수고하셨습니다", cx, cardTop + 102f * s, paints.outroSub)
+            canvas.drawRoundRect(cardRect, 20f * s, 20f * s, paints.outroBg)
+            canvas.drawRoundRect(cardRect, 20f * s, 20f * s, paints.outroStroke)
+
+            // 상단 4열 요약표 (운행시간 · 콜대기 · 조리대기 · 배달중)
+            val innerPad = 14f * s
+            val tableW = cardW - innerPad * 2f
+            val colW = tableW / 4f
+            canvas.drawRoundRect(
+                RectF(cardX + innerPad, cardTop + 12f * s, cardX + innerPad + tableW, cardTop + 46f * s),
+                9f * s, 9f * s, paints.outroTableHeadBg
+            )
+            val labels = arrayOf("운행시간", "콜대기", "조리대기", "배달중")
+            val values = arrayOf(
+                formatDurHM(curDurSec),
+                formatDurHM(waitCallSec),
+                formatDurHM(waitCookSec),
+                formatDurHM(deliveringSec)
+            )
+            val colors = intArrayOf(
+                Color.parseColor("#F8FAFC"),
+                Color.parseColor("#38BDF8"),
+                Color.parseColor("#F59E0B"),
+                Color.parseColor("#34D399")
+            )
+            for (i in 0 until 4) {
+                val colCx = cardX + innerPad + colW * (i + 0.5f)
+                canvas.drawText(labels[i], colCx, cardTop + 34f * s, paints.outroColLabel)
+                paints.outroColVal.color = colors[i]
+                paints.outroColVal.alpha = aMain
+                canvas.drawText(values[i], colCx, cardTop + 79f * s, paints.outroColVal)
+            }
+
+            // 3색 단계 비율 바 (콜대기 / 조리대기 / 배달중)
+            val barLeft = cardX + 20f * s
+            val barTop = cardTop + 97f * s
+            val barW = cardW - 40f * s
+            val barH = 7f * s
+            val totPhase = (waitCallSec.coerceAtLeast(0L) + waitCookSec.coerceAtLeast(0L) + deliveringSec.coerceAtLeast(0L)).coerceAtLeast(1L).toFloat()
+            val wCall = (waitCallSec.coerceAtLeast(0L) / totPhase) * barW
+            val wCook = (waitCookSec.coerceAtLeast(0L) / totPhase) * barW
+            canvas.save()
+            val barClip = Path().apply {
+                addRoundRect(RectF(barLeft, barTop, barLeft + barW, barTop + barH), 4f * s, 4f * s, Path.Direction.CW)
+            }
+            canvas.clipPath(barClip)
+            paints.barCall.alpha = aMain
+            paints.barCook.alpha = aMain
+            paints.barDeliv.alpha = aMain
+            canvas.drawRect(barLeft, barTop, barLeft + wCall, barTop + barH, paints.barCall)
+            canvas.drawRect(barLeft + wCall, barTop, barLeft + wCall + wCook, barTop + barH, paints.barCook)
+            canvas.drawRect(barLeft + wCall + wCook, barTop, barLeft + barW, barTop + barH, paints.barDeliv)
+            paints.barCall.alpha = 255
+            paints.barCook.alpha = 255
+            paints.barDeliv.alpha = 255
+            canvas.restore()
+
+            // 하단 yhlee.cloud 브랜드 & 주행·완료 요약
+            canvas.drawText("yhlee.cloud", w / 2f, cardTop + 148f * s, paints.outroTitle)
+            canvas.drawText(
+                "주행 ${String.format(Locale.US, "%.1f", curDistKm)}km  ·  완료 ${totalOrders}건  ·  오늘도 안전운행 수고하셨습니다",
+                w / 2f,
+                cardTop + 184f * s,
+                paints.outroSub
+            )
         }
     }
 
@@ -1164,10 +1232,14 @@ object RouteVideoExporter {
     }
 
     private fun formatDurHM(sec: Long): String {
-        val m = sec / 60
-        val h = m / 60
-        val rm = m % 60
-        return if (h > 0) "${h}시간 ${rm}분" else "${rm}분"
+        val m = (sec.coerceAtLeast(0L) + 30L) / 60L
+        val h = m / 60L
+        val rm = m % 60L
+        return when {
+            h > 0L && rm == 0L -> "${h}시간"
+            h > 0L -> "${h}시간 ${rm}분"
+            else -> "${rm}분"
+        }
     }
 
     private class VideoPaints(val scale: Float) {
@@ -1280,17 +1352,30 @@ object RouteVideoExporter {
         val outroStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#FACC15")
             style = Paint.Style.STROKE
-            strokeWidth = 2.4f * scale
+            strokeWidth = 2.2f * scale
+        }
+        val outroTableHeadBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1E293B") }
+        val outroColLabel = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            color = Color.parseColor("#94A3B8")
+            textSize = 15.5f * scale
+            typeface = Typeface.DEFAULT_BOLD
+            textAlign = Paint.Align.CENTER
+        }
+        val outroColVal = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            color = Color.parseColor("#F8FAFC")
+            textSize = 21f * scale
+            typeface = Typeface.DEFAULT_BOLD
+            textAlign = Paint.Align.CENTER
         }
         val outroTitle = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
             color = Color.parseColor("#FACC15")
-            textSize = 36f * scale
+            textSize = 31f * scale
             typeface = Typeface.DEFAULT_BOLD
             textAlign = Paint.Align.CENTER
         }
         val outroSub = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-            color = Color.parseColor("#E2E8F0")
-            textSize = 19f * scale
+            color = Color.parseColor("#CBD5E1")
+            textSize = 16f * scale
             typeface = Typeface.DEFAULT_BOLD
             textAlign = Paint.Align.CENTER
         }

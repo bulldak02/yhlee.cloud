@@ -36,6 +36,11 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-23 #27] `v1.7.10` (`versionCode 29`) 동영상 하단 운행 요약표 아웃트로 및 전 화면 시·분 단위 통일
+- **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/java/cloud/yhlee/rider/{MainActivity,RiderRouteVideoExporter}.kt`
+- **내용**: 로컬 `v2.1.10`과 동일하게 동영상 마지막 4초 하단 아웃트로 카드에 `운행시간 · 콜대기 · 조리대기 · 배달중` 4열 요약표(시·분 변환) + 3색 비율 바 + `yhlee.cloud` + `주행거리 · 완료건수`를 통합 표시하고, 운행 목록·실시간 타이머·동선 지도 모달·PNG 공유 카드의 모든 시간 표기를 `formatDurHM` 시·분 단위로 통일.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.10`, `2,213,168 bytes`), `unzip -tq`·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 동시 반영(키스토어 미복사), `docker builder prune -af`(`4.516 GB` 회수, 내장 SSD 여유 `35 GiB`) 확인.
+
 ### [2026-12-22 #26] `v1.7.9` (`versionCode 28`) 동선 동영상·지도 8건 끊김(600점 GPS 상한) 근본 해결 · 기존 기록 자동 복원 · `yhlee.cloud` 엔딩 아웃트로 추가
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/java/cloud/yhlee/rider/{RiderRideStateBus,RiderRideService,RiderRouteVideoExporter,RiderRouteMapView}.kt`
 - **내용**: 로컬 `v2.1.9`와 동일하게 ① `trackPoints < 600` 컷오프 제거(`10,000점` 자동 데시메이션 + 저장 시 마커 정점 보존 `2,400점` 균등 리샘플링, 마커 상한 `800개`) ② 이미 잘려 저장된 과거 운행(38건 등) 자동 꼬리 복원(`reconstructTruncatedTail`) ③ 누적 거리(`cumDist`) 등속 재생·동적 길이(`14~24초`)·타일 예열 확장(마커 포함 최대 280장·`RGB_565`·`followZoom 14~16`)·`MediaCodec` `drain()` 안정화 ④ 영상 우하단 상시 `yhlee.cloud` 배지 + 마지막 3초 **`yhlee.cloud`** 아웃트로 시그니처 카드(PNG 푸터도 `yhlee.cloud` 통일) 및 `finishAndExport()` 중복 전송 차단 적용.

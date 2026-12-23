@@ -181,6 +181,11 @@ HTTPS로 제공한다. `C:\Users\PC\docker_http\conf\httpd.conf`로 디렉터리
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소 등 민감 정보는 이 문서에 절대 기록하지 않는다.
 
+### [2026-12-23 #89] 배달 동선 동영상 하단 4열 운행 요약표 아웃트로 + 웹·양쪽 APK 전체 시간 시·분 단위 통일 (`v2.1.10` · `v1.7.10` · `?v=20261223`)
+- **변경 파일**: `delivery-earnings/{static/{app.js,index.html},README.md}`, `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{MainActivity,RouteVideoExporter}.kt},out/{delivery-ledger-local.apk,version.json},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{MainActivity,RiderRouteVideoExporter}.kt},out/{delivery-rider-notifier.apk,version.json},README.md}`
+- **내용**: 웹·로컬 APK·웹 연동 APK 3곳의 동영상 마지막 4초 하단 아웃트로 카드에 `운행시간 · 콜대기 · 조리대기 · 배달중` 4열 시·분 요약표 + 3색 단계 비율 바 + `yhlee.cloud` + `주행거리 · 완료건수`를 통합 표시하고, 웹 표/KPI/모달/PNG/타이머와 양쪽 앱의 모든 `N분` 표기를 `X시간 Y분`(`140분 → 2시간 20분`)으로 통일.
+- **검증**: `node --check`, `delivery-earnings:arm64` `cargo test --release`·배포(`health=200`, 미인증 `401`, `app.js?v=20261223`), `local v2.1.10` (`2,065,917 bytes`)·`web v1.7.10` (`2,213,168 bytes`) ZIP·v2/v3 서명 블록 통과, `/app/apk-local`·`/app/apk`·외장 SSD 동시 반영(키스토어 미복사), `docker builder prune -af`(`4.516 GB` 회수, 내장 SSD 여유 `35 GiB`) 및 `github.com/bulldak02/yhlee.cloud` 푸시 확인.
+
 ### [2026-12-23 #88] 전체 홈서버 스택·Android 앱 소스 공개 GitHub 저장소(`https://github.com/bulldak02/yhlee.cloud`) 보안 감사 및 초기 푸시
 - **생성·변경 파일**: `.gitignore`, `README.md`, `{auth-sso,delivery-earnings,webmail}/.env.example`, `webmail/rspamd/local.d/worker-controller.inc.example`
 - **내용**:

@@ -840,22 +840,18 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             DashTab.RIDES -> {
-                val totMin = d.rideDurationSec / 60L
-                val callMin = d.rideWaitCallSec / 60L
-                val cookMin = d.rideWaitCookSec / 60L
-                tvListHint.text = "🛵 운행 ${d.rides.size}회 · 총 ${totMin / 60}시간 ${totMin % 60}분 · ${String.format(Locale.US, "%.1f", d.rideDistanceKm)}km (콜대기 ${callMin}분·조리 ${cookMin}분)"
+                tvListHint.text = "🛵 운행 ${d.rides.size}회 · 총 ${formatDurHM(d.rideDurationSec)} · ${String.format(Locale.US, "%.1f", d.rideDistanceKm)}km (콜대기 ${formatDurHM(d.rideWaitCallSec)} · 조리 ${formatDurHM(d.rideWaitCookSec)})"
                 if (d.rides.isEmpty()) {
                     addEmptyCard("선택한 기간에 저장된 운행 기록이 없습니다. 상단 '▶ 운행 시작'으로 자동 기록해 보세요.")
                     return
                 }
                 for (r in d.rides) {
-                    val durMin = r.durationSec / 60L
                     val timeSpan = if (r.startedAt.isNotBlank()) "${r.startedAt}~${r.endedAt}" else ""
                     addListCard(
-                        title = "${r.workDate} $timeSpan · ${durMin / 60}시간 ${durMin % 60}분",
+                        title = "${r.workDate} $timeSpan · ${formatDurHM(r.durationSec)}",
                         rightText = "${String.format(Locale.US, "%.1f", r.distanceKm)}km · 🗺️",
                         rightColor = "#34D399",
-                        subtitle = "완료 ${r.completedOrders}건 · 콜대기 ${r.waitCallSec / 60}분 · 조리대기 ${r.waitCookSec / 60}분 · 배달중 ${r.deliveringSec / 60}분 (탭→동선 지도)",
+                        subtitle = "완료 ${r.completedOrders}건 · 콜대기 ${formatDurHM(r.waitCallSec)} · 조리대기 ${formatDurHM(r.waitCookSec)} · 배달중 ${formatDurHM(r.deliveringSec)} (탭→동선 지도)",
                         onClick = { openWebRideMapDialog(r.id) }
                     )
                 }
@@ -1116,9 +1112,7 @@ class MainActivity : AppCompatActivity() {
     private fun showWebRideMapDialog(d: ApiClient.WebRideDetail) {
         val dp = resources.displayMetrics.density
         val pad = (14 * dp).toInt()
-        val durH = d.durationSec / 3600L
-        val durM = (d.durationSec % 3600L) / 60L
-        val durStr = if (durH > 0) "${durH}시간 ${durM}분" else "${durM}분"
+        val durStr = formatDurHM(d.durationSec)
         val dispOrders = maxOf(d.completedOrders, d.dayDeliveries)
 
         val box = LinearLayout(this).apply {
@@ -1150,7 +1144,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, (3 * dp).toInt(), 0, (2 * dp).toInt())
         })
         heroCard.addView(TextView(this).apply {
-            text = "${String.format(Locale.US, "%.1f", d.distanceKm)}km · 콜대기 ${d.waitCallSec / 60}분 · 조리대기 ${d.waitCookSec / 60}분 · 배달 ${d.deliveringSec / 60}분"
+            text = "${String.format(Locale.US, "%.1f", d.distanceKm)}km · 콜대기 ${formatDurHM(d.waitCallSec)} · 조리대기 ${formatDurHM(d.waitCookSec)} · 배달 ${formatDurHM(d.deliveringSec)}"
             setTextColor(Color.parseColor("#94A3B8"))
             textSize = 11f
             gravity = Gravity.CENTER
@@ -1189,7 +1183,7 @@ class MainActivity : AppCompatActivity() {
         val headerTop = "${d.workDate} · ${d.startedAt} ~ ${d.endedAt} · $durStr"
         val countText = "${dispOrders}건"
         val payOnlyText = if (d.dayNet > 0L) "${fmtWon(d.dayNet)}원" else ""
-        val metaLine = "${String.format(Locale.US, "%.1f", d.distanceKm)}km · 콜대기 ${d.waitCallSec / 60}분 · 조리대기 ${d.waitCookSec / 60}분 · 배달 ${d.deliveringSec / 60}분"
+        val metaLine = "${String.format(Locale.US, "%.1f", d.distanceKm)}km · 콜대기 ${formatDurHM(d.waitCallSec)} · 조리대기 ${formatDurHM(d.waitCookSec)} · 배달 ${formatDurHM(d.deliveringSec)}"
 
         ctrlRow.addView(makeCtrl("＋ 확대") { mapView.zoomIn() })
         ctrlRow.addView(makeCtrl("－ 축소") { mapView.zoomOut() })
@@ -2067,8 +2061,19 @@ class MainActivity : AppCompatActivity() {
         } else ""
         txtHomeRideStatus.text =
             "$dot 현재 [${snap.phase.label} $pClock] (${snap.lastSwitchSource}) · 총 $clock · ${String.format(Locale.US, "%.1f", snap.distanceKm)}km\n" +
-                "누적: 콜대기 ${snap.waitCallSec / 60}분 · 조리대기 ${snap.waitCookSec / 60}분 · 배달중 ${snap.deliveringSec / 60}분 · 완료 ${snap.completedOrders}건$camWarn"
+                "누적: 콜대기 ${formatDurHM(snap.waitCallSec)} · 조리대기 ${formatDurHM(snap.waitCookSec)} · 배달중 ${formatDurHM(snap.deliveringSec)} · 완료 ${snap.completedOrders}건$camWarn"
         txtHomeRideStatus.setTextColor(Color.parseColor(if (camWarn.isNotEmpty()) "#FCA5A5" else "#E2E8F0"))
+    }
+
+    private fun formatDurHM(sec: Long): String {
+        val m = (sec.coerceAtLeast(0L) + 30L) / 60L
+        val h = m / 60L
+        val rm = m % 60L
+        return when {
+            h > 0L && rm == 0L -> "${h}시간"
+            h > 0L -> "${h}시간 ${rm}분"
+            else -> "${rm}분"
+        }
     }
 
     private fun fmtWon(v: Long): String = String.format(Locale.KOREA, "%,d", v)
