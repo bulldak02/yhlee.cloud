@@ -34,6 +34,13 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-24 #30] `v2.1.16` (`versionCode 30`) 후면단속카메라 내비게이션형 전방 예측 경고 + 제보 시 주행 방위각 자동 기록
+- **변경 파일**: `app/build.gradle.kts`, `out/{delivery-ledger-local.apk,version.json}`, `app/src/main/java/cloud/yhlee/ledger/RideTrackerService.kt`
+- **내용**:
+  - **단순 원형 반경 → 내비게이션 전방 예측 엔진 전면 교체 (`checkRearCameras`)**: ① 평활화된 주행 방위각(`smoothedHeadingDeg`) 기준 전방 코리더(`aheadM ≥ 15m`, 각도 `≤ 38°`, 측면 도로폭 `≤ 50~70m`)만 통과시켜 옆 아파트 단지·골목·지나친 카메라 차단 ② 단속 방향 방위각(`(NNN°)`)이 있으면 진행 방향과 `≤ 55°` 일치 시에만 알림(반대 차선 무음) ③ 실제 접근(거리 감소)·주행 속도 `≥ 10km/h`·통과 후 60초 잠금으로 정차/신호대기/이탈 중 반복 알림 차단 ④ 이동 중 GPS 갱신 `2s/8m` + 속도 비례 동적 예고거리(`200~400m`) + 1차 부드러운 예고음·안내(120초 쿨다운) + 2차는 제한속도 근접/초과 시(`speed >= limit - 3`)에만 감속 경고.
+  - **제보 시 주행 방위각 자동 기록 (`reportCurrentCamera`)**: 운행 중 원터치 제보 시 현재 진행 방향(`북동향 (65°)`)을 `direction`에 자동 저장.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v2.1.16`, `2,082,137 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 동시 반영(키스토어 미복사), `docker builder prune -af`(내장 SSD 여유 `35 GiB`) 확인.
+
 ### [2026-12-24 #29] `v2.1.15` (`versionCode 29`) 운행 종료 저장 스레드 조기 취소 버그 수정 + 15초 자동 임시저장·중단 자동복구
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-ledger-local.apk,version.json}`, `app/src/main/java/cloud/yhlee/ledger/{RideStateBus,RideTrackerService,MainActivity}.kt`
 - **내용**:

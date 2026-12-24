@@ -36,6 +36,11 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-24 #33] `v1.7.16` (`versionCode 35`) 후면단속카메라 내비게이션형 전방 예측 경고 + 제보 시 주행 방위각 자동 기록
+- **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/java/cloud/yhlee/rider/RiderRideService.kt`
+- **내용**: 로컬 `v2.1.16`과 동일하게 `RiderRideService.checkRearCameras`를 내비게이션형 전방 예측 엔진(전방 코리더 `≤ 38°`/측면 `≤ 50~70m` + 단속 방위각 `≤ 55°` 일치 + 실제 접근·속도 `≥ 10km/h` + 통과 후 60초 잠금 + 이동 GPS `2s/8m` + 1차 예고·2차 과속 시만 감속 경고)으로 전면 교체하고, `reportCurrentCamera()` 원터치 제보 시 현재 진행 방위각을 자동 저장하도록 개선.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.16`, `2,230,884 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 동시 반영(키스토어 미복사), `docker builder prune -af`(내장 SSD 여유 `35 GiB`) 확인.
+
 ### [2026-12-24 #32] `v1.7.15` (`versionCode 34`) 운행 종료 서버 전송 스레드 조기 취소 버그 수정 + 15초 자동 임시저장·중단 자동복구
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/java/cloud/yhlee/rider/{RiderRideStateBus,RiderRideService,MainActivity}.kt`
 - **내용**:

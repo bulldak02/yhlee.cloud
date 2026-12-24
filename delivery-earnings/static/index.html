@@ -687,6 +687,7 @@
             <p id="cam-sync-status" class="muted">매주 1회 경찰청 공공데이터포털에서 후면·양방향 단속카메라를 자동 등록하며, 모바일 앱 운행 시작 시 자동 동기화됩니다.</p>
           </div>
           <div class="filter-group">
+            <button id="btn-cam-map" class="btn btn-primary btn-sm" type="button">🗺️ 지도에서 보기</button>
             <button id="btn-cam-geo" class="btn btn-ghost btn-sm" type="button">📍 현재 위치</button>
             <button id="btn-cam-add" class="btn btn-cta btn-sm" type="button">📷 + 지점 등록</button>
             <label class="btn btn-ghost btn-sm" for="cam-csv-input">📂 CSV 업로드</label>
@@ -1456,7 +1457,41 @@
     </div>
   </div>
 
+  <!-- 후면단속카메라 지도 보기 모달 -->
+  <div id="cam-map-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content card modal-wide ride-map-modal-card">
+      <div class="modal-header">
+        <h3 id="cam-map-title">🗺️ 후면단속카메라 지도 (파주 운정 · 전국)</h3>
+        <button class="icon-btn" data-close-modal="cam-map-modal">&times;</button>
+      </div>
+      <div class="ride-map-body">
+        <div class="filter-group" style="margin-bottom:8px;flex-wrap:wrap;gap:6px;">
+          <button type="button" id="btn-cam-map-unjeong" class="btn btn-primary btn-sm">📍 파주 운정</button>
+          <button type="button" id="btn-cam-map-paju" class="btn btn-ghost btn-sm">📍 파주 전체</button>
+          <button type="button" id="btn-cam-map-mygeo" class="btn btn-ghost btn-sm">🧭 내 위치</button>
+          <span id="cam-map-summary" class="muted" style="margin-left:auto;font-size:12px;">핀을 클릭하면 단속 방향·속도가 표시됩니다.</span>
+        </div>
+        <div id="cam-map-canvas-wrap" class="ride-map-canvas-wrap">
+          <canvas id="cam-map-canvas" class="ride-map-canvas"></canvas>
+          <div class="ride-map-controls">
+            <button type="button" id="btn-cam-map-zoom-in" class="btn-map-ctrl" title="확대">+</button>
+            <button type="button" id="btn-cam-map-zoom-out" class="btn-map-ctrl" title="축소">−</button>
+          </div>
+          <div id="cam-map-attrib" class="ride-map-attrib">출처: 국토교통부 브이월드</div>
+        </div>
+        <div id="cam-map-selected" style="margin-top:8px;padding:10px 12px;border-radius:10px;background:#131c31;border:1px solid #273552;font-size:13px;display:flex;align-items:center;justify-content:space-between;gap:10px;">
+          <span id="cam-map-selected-text" class="muted">초록 부채꼴: 단속 방향(접근 구간) · 빨간 핀을 탭해 상세 확인</span>
+          <button type="button" id="btn-cam-map-delete" class="btn btn-sm btn-ghost text-negative hidden">🗑️ 이 지점 삭제</button>
+        </div>
+        <div class="modal-footer">
+          <button type="button" data-close-modal="cam-map-modal" class="btn btn-ghost">닫기</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast hidden"></div>
-  <script src="/app.js?v=20261224c"></script>
+  <script src="/app.js?v=20261224d"></script>
 </body>
 </html>

@@ -29,7 +29,9 @@ import java.time.LocalDate
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
+import kotlin.math.abs
 import kotlin.math.asin
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
@@ -52,12 +54,17 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
     private var locationManager: LocationManager? = null
     private var lastValidLocation: Location? = null
     private var lastTrackPointLoc: Location? = null
+    private var headingAnchorLoc: Location? = null
+    private var smoothedHeadingDeg: Double? = null
+    private var lastHeadingUpdateMs: Long = 0L
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var cachedCameras: List<RearCameraRecord> = emptyList()
     private val lastAlertMsByCam = HashMap<Long, Long>()
     private val lastCloseAlertMsByCam = HashMap<Long, Long>()
+    private val prevDistByCam = HashMap<Long, Double>()
+    private val passedUntilMsByCam = HashMap<Long, Long>()
     private var tickCount = 0
 
     private val ticker = object : Runnable {
@@ -127,8 +134,13 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
                     RideStateBus.startSession(startText, LocalDate.now().toString())
                     lastValidLocation = null
                     lastTrackPointLoc = null
+                    headingAnchorLoc = null
+                    smoothedHeadingDeg = null
+                    lastHeadingUpdateMs = 0L
                     lastAlertMsByCam.clear()
                     lastCloseAlertMsByCam.clear()
+                    prevDistByCam.clear()
+                    passedUntilMsByCam.clear()
                     tickCount = 0
                     startForeground(NOTIF_ID, buildNotification())
                     startLocationUpdates()
@@ -154,7 +166,7 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
         runCatching {
             var gpsRegistered = false
             if (hasFine && lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 4_000L, 12f, this, Looper.getMainLooper())
+                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2_000L, 8f, this, Looper.getMainLooper())
                 gpsRegistered = true
             }
             // GPS 사용 가능 시 NETWORK_PROVIDER 동시 요청을 생략해 Google Play 서비스 Wi-Fi/셀 스캔 배터리 소모 방지
@@ -176,18 +188,24 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
         if (location.hasAccuracy() && location.accuracy > 45f) return
 
         var addedKm = 0.0
+        var impliedKmh = 0.0
         val prev = lastValidLocation
         if (prev != null) {
             val stepM = prev.distanceTo(location)
             val dtSec = ((location.time - prev.time).coerceAtLeast(1000L)) / 1000.0
-            val impliedKmh = (stepM / dtSec) * 3.6
+            impliedKmh = (stepM / dtSec) * 3.6
             if (stepM in 4.0f..550.0f && impliedKmh <= 150.0) {
                 addedKm = stepM / 1000.0
             }
         }
         lastValidLocation = location
 
-        val speedKmh = if (location.hasSpeed()) (location.speed * 3.6f).toInt() else 0
+        val speedKmh = when {
+            location.hasSpeed() && location.speed >= 0f -> (location.speed * 3.6f).toInt()
+            impliedKmh in 2.0..150.0 -> impliedKmh.toInt()
+            else -> 0
+        }
+        updateTravelHeading(location, speedKmh)
         val recordTrack = lastTrackPointLoc == null || lastTrackPointLoc!!.distanceTo(location) >= 35f
         if (recordTrack) lastTrackPointLoc = location
 
@@ -195,56 +213,118 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
         checkRearCameras(location.latitude, location.longitude, speedKmh)
     }
 
+    private fun updateTravelHeading(location: Location, speedKmh: Int) {
+        val nowMs = System.currentTimeMillis()
+        val hasGoodBearing = location.hasBearing() && speedKmh >= 12 &&
+            (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+                !location.hasBearingAccuracy() ||
+                location.bearingAccuracyDegrees <= 35f)
+        if (hasGoodBearing) {
+            val b = ((location.bearing.toDouble() % 360.0) + 360.0) % 360.0
+            smoothedHeadingDeg = smoothedHeadingDeg?.let { smoothAngleDeg(it, b, 0.65) } ?: b
+            lastHeadingUpdateMs = nowMs
+            headingAnchorLoc = location
+            return
+        }
+        val anchor = headingAnchorLoc
+        if (anchor == null) {
+            headingAnchorLoc = location
+            return
+        }
+        if (anchor.distanceTo(location) >= 14f) {
+            val b = initialBearingDeg(anchor.latitude, anchor.longitude, location.latitude, location.longitude)
+            smoothedHeadingDeg = smoothedHeadingDeg?.let { smoothAngleDeg(it, b, 0.65) } ?: b
+            lastHeadingUpdateMs = nowMs
+            headingAnchorLoc = location
+        }
+    }
+
     @Deprecated("Deprecated in API 29")
     override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
     override fun onProviderEnabled(provider: String) = Unit
     override fun onProviderDisabled(provider: String) = Unit
 
+    /**
+     * 내비게이션 방식의 전방 예측 후면단속 경고:
+     * 1) 진행 방위각 기준 전방 코리더(각도 ≤38°, 도로 측면 이격 ≤50~70m, 전방거리 ≥15m)만 인정 → 옆 골목·단지·지나친 지점 차단
+     * 2) 카메라 단속 방향 방위각이 있으면 진행 방향과 ≤55° 일치할 때만 알림 → 반대 차선 오작동 차단
+     * 3) 실제 접근(거리 감소) 및 주행 속도 ≥10km/h 확인 → 신호 대기·정차 중 반복 알림 차단
+     * 4) 1단계 전방 예고(1회) + 2단계 근접 과속 시에만 감속 경고
+     */
     private fun checkRearCameras(lat: Double, lng: Double, speedKmh: Int) {
         val cams = cachedCameras
-        if (cams.isEmpty()) {
+        val nowMs = System.currentTimeMillis()
+        val heading = smoothedHeadingDeg?.takeIf { nowMs - lastHeadingUpdateMs <= 30_000L }
+        if (cams.isEmpty() || heading == null) {
             RideStateBus.updateNearestCamera("", -1, 50)
             return
         }
         val alertRadiusM = store.getCameraAlertRadiusM()
-        val nowMs = System.currentTimeMillis()
-        var nearestCam: RearCameraRecord? = null
-        var nearestDistM = Double.MAX_VALUE
+        val effectiveRadiusM = maxOf(alertRadiusM, (speedKmh * 5).coerceIn(200, 400))
+
+        var bestCam: RearCameraRecord? = null
+        var bestAheadM = Double.MAX_VALUE
 
         for (cam in cams) {
-            if (kotlin.math.abs(cam.lat - lat) > 0.006 || kotlin.math.abs(cam.lng - lng) > 0.007) continue
+            if (abs(cam.lat - lat) > 0.006 || abs(cam.lng - lng) > 0.007) {
+                prevDistByCam.remove(cam.id)
+                continue
+            }
             val d = haversineMeters(lat, lng, cam.lat, cam.lng)
-            if (d < nearestDistM) {
-                nearestDistM = d
-                nearestCam = cam
+            val prevD = prevDistByCam[cam.id]
+            prevDistByCam[cam.id] = d
+            if (d > 520.0) continue
+
+            val camBearing = parseCameraBearingDeg(cam.direction, cam.roadName)
+            if (camBearing >= 0.0 && angleDiffDeg(heading, camBearing) > 55.0) continue
+
+            val bearingToCam = initialBearingDeg(lat, lng, cam.lat, cam.lng)
+            val relAngle = angleDiffDeg(heading, bearingToCam)
+            val aheadM = d * cos(Math.toRadians(relAngle))
+            val lateralM = d * sin(Math.toRadians(relAngle))
+
+            if ((prevD != null && prevD < 65.0 && aheadM < 10.0) || d < 30.0) {
+                passedUntilMsByCam[cam.id] = nowMs + 60_000L
+            }
+            if ((passedUntilMsByCam[cam.id] ?: 0L) > nowMs) continue
+
+            if (aheadM < 15.0) continue
+            val maxLateralM = if (d > 180.0) 70.0 else 50.0
+            if (relAngle > 38.0 || lateralM > maxLateralM) continue
+
+            if (prevD != null && d > prevD + 4.0) continue
+
+            if (aheadM < bestAheadM) {
+                bestAheadM = aheadM
+                bestCam = cam
             }
         }
 
-        if (nearestCam == null || nearestDistM > 500.0) {
+        if (bestCam == null || bestAheadM > 450.0) {
             RideStateBus.updateNearestCamera("", -1, 50)
             return
         }
 
-        val distInt = nearestDistM.toInt()
-        RideStateBus.updateNearestCamera(nearestCam.roadName, distInt, nearestCam.speedLimit)
+        val aheadInt = bestAheadM.toInt()
+        RideStateBus.updateNearestCamera(bestCam.roadName, aheadInt, bestCam.speedLimit)
 
-        if (!store.isCameraAlertEnabled()) return
+        if (!store.isCameraAlertEnabled() || speedKmh < 10) return
 
-        if (distInt <= alertRadiusM) {
-            val prevAlert = lastAlertMsByCam[nearestCam.id] ?: 0L
-            if (nowMs - prevAlert >= 90_000L) {
-                lastAlertMsByCam[nearestCam.id] = nowMs
+        if (aheadInt in 90..effectiveRadiusM) {
+            val prevAlert = lastAlertMsByCam[bestCam.id] ?: 0L
+            if (nowMs - prevAlert >= 120_000L) {
+                lastAlertMsByCam[bestCam.id] = nowMs
+                playChime()
+                val rounded = (((aheadInt + 25) / 50) * 50).coerceAtLeast(100)
+                speak("전방 약 ${rounded}미터, 시속 ${bestCam.speedLimit}킬로미터 후면 단속카메라입니다.")
+            }
+        }
+        if (aheadInt in 25..115 && speedKmh >= (bestCam.speedLimit - 3).coerceAtLeast(25)) {
+            val prevClose = lastCloseAlertMsByCam[bestCam.id] ?: 0L
+            if (nowMs - prevClose >= 90_000L) {
+                lastCloseAlertMsByCam[bestCam.id] = nowMs
                 playBeep()
-                val rounded = ((distInt + 25) / 50) * 50
-                val distSpeak = if (rounded >= 50) "전방 ${rounded}미터" else "전방"
-                speak("$distSpeak, 후면 단속카메라 구간입니다. 제한속도 ${nearestCam.speedLimit}킬로미터입니다.")
-            } else if (distInt <= 120 && speedKmh >= 20) {
-                val prevClose = lastCloseAlertMsByCam[nearestCam.id] ?: 0L
-                if (nowMs - prevClose >= 60_000L) {
-                    lastCloseAlertMsByCam[nearestCam.id] = nowMs
-                    playBeep()
-                    speak("후면 단속카메라 근접! 감속하세요.")
-                }
+                speak("후면 단속 구간입니다. 속도를 줄이세요.")
             }
         }
     }
@@ -257,13 +337,14 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
             speak("GPS 위치를 아직 수신하지 못했습니다.")
             return
         }
+        val dirLabel = smoothedHeadingDeg?.let { "${compassKorean(it)} (${it.toInt()}°)" }.orEmpty()
         bgExecutor.execute {
             val label = "라이더 제보 (${SimpleDateFormat("MM/dd HH:mm", Locale.KOREA).format(Date())})"
-            val id = db.insertRearCamera(lat, lng, label, "", 50, "user", "운행 중 원터치 제보")
+            val id = db.insertRearCamera(lat, lng, label, dirLabel, 50, "user", "운행 중 원터치 제보")
             if (id > 0L) {
                 RideStateBus.addCameraMarker(lat, lng, label)
                 cachedCameras = db.listRearCameras()
-                db.addLog("후면단속", "ok", "현재 위치 후면단속 지점 등록 (${String.format(Locale.US, "%.5f, %.5f", lat, lng)})")
+                db.addLog("후면단속", "ok", "현재 위치 후면단속 지점 등록 (${String.format(Locale.US, "%.5f, %.5f", lat, lng)}) $dirLabel")
                 if (store.isLoggedIn()) {
                     CameraSyncClient.pushToServer(
                         store.getServerUrl(),
@@ -271,7 +352,7 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
                         lat,
                         lng,
                         label,
-                        "",
+                        dirLabel,
                         50,
                         "로컬 앱 원터치 제보"
                     )
@@ -359,11 +440,19 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
         stopSelf()
     }
 
+    private fun playChime() {
+        runCatching {
+            val tg = ToneGenerator(AudioManager.STREAM_ALARM, 75)
+            tg.startTone(ToneGenerator.TONE_PROP_BEEP, 180)
+            handler.postDelayed({ runCatching { tg.release() } }, 350L)
+        }
+    }
+
     private fun playBeep() {
         runCatching {
             val tg = ToneGenerator(AudioManager.STREAM_ALARM, 90)
-            tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 350)
-            handler.postDelayed({ runCatching { tg.release() } }, 500L)
+            tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 300)
+            handler.postDelayed({ runCatching { tg.release() } }, 450L)
         }
     }
 
@@ -531,6 +620,42 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
                 BackupManager.writeAutoSnapshot(context.applicationContext, store.getUsername())
                 "이전 미저장 운행($startedAt~$endedAt · $durLabel)을 자동 복구했습니다!"
             }.getOrNull()
+        }
+
+        private val CAM_BEARING_REGEX = Regex("""\((\d{1,3})\s*°\)""")
+
+        fun parseCameraBearingDeg(direction: String, roadName: String): Double {
+            if (direction.contains("↔") || direction.contains("양방향") ||
+                roadName.contains("↔") || roadName.contains("양방향")
+            ) return -1.0
+            val m = CAM_BEARING_REGEX.find(direction) ?: return -1.0
+            val deg = m.groupValues[1].toIntOrNull() ?: return -1.0
+            return if (deg in 0..360) (deg % 360).toDouble() else -1.0
+        }
+
+        fun initialBearingDeg(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+            val phi1 = Math.toRadians(lat1)
+            val phi2 = Math.toRadians(lat2)
+            val dLon = Math.toRadians(lon2 - lon1)
+            val y = sin(dLon) * cos(phi2)
+            val x = cos(phi1) * sin(phi2) - sin(phi1) * cos(phi2) * cos(dLon)
+            return ((Math.toDegrees(atan2(y, x)) % 360.0) + 360.0) % 360.0
+        }
+
+        fun angleDiffDeg(a: Double, b: Double): Double {
+            val diff = abs(((a - b + 540.0) % 360.0) - 180.0)
+            return diff.coerceIn(0.0, 180.0)
+        }
+
+        fun smoothAngleDeg(prev: Double, next: Double, alpha: Double): Double {
+            val delta = ((next - prev + 540.0) % 360.0) - 180.0
+            return (((prev + delta * alpha) % 360.0) + 360.0) % 360.0
+        }
+
+        fun compassKorean(deg: Double): String {
+            val dirs = arrayOf("북향", "북동향", "동향", "남동향", "남향", "남서향", "서향", "북서향")
+            val idx = (((deg + 22.5) % 360.0) / 45.0).toInt().coerceIn(0, 7)
+            return dirs[idx]
         }
 
         fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {

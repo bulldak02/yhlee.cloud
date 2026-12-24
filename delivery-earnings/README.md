@@ -34,6 +34,13 @@ cargo run --release
 
 > 전체 서버 스택(`caddy`, `webmail`, `sendmail`, `dovecot`, `rspamd`, `http`, `rocky-dns`)의 통합 인수인계 기록은 `../webmail/README.md`를 함께 참고한다. 민감 정보(비밀번호, API 키, 토큰)는 이 문서에 절대 기록하지 않는다.
 
+### [2026-12-24 #31] 후면단속카메라 VWorld 지도 보기 모달(`🗺️ 지도에서 보기`) + 파주 운정 단속 방위각 보강 (`?v=20261224d`)
+- **변경 파일**: `src/camera_sync.rs`, `static/{index.html,app.js}`
+- **내용**:
+  - **후면단속카메라 지도 뷰어**: `운행·단속` 탭에 `🗺️ 지도에서 보기` 버튼 및 `#cam-map-modal`을 추가해 VWorld 실도로 타일 위에서 파주 운정·파주 전체·내 위치 기준 단속카메라 핀과 단속 방향 초록 부채꼴을 확대·이동·클릭 상세 확인·즉시 삭제할 수 있도록 구현.
+  - **파주 운정 단속 방위각 기록**: `camera_sync.rs`의 경기북부 보강 지점(한빛지하차도·남북로·다율교차로·와동교차로·적성 등) 및 기존 `earnings.db` 레코드의 `direction`에 도로 진행 방위각(`(183°)`, `(3°)`, `(348°)`, `(168°)`, `(66°)`, `(67°)`)을 기록해 모바일 앱(`v2.1.16` / `v1.7.16`)이 반대 차선 오알림을 차단할 수 있게 연동.
+- **검증**: `node --check static/app.js`·`cargo test --release` 통과, `delivery-earnings:arm64` 배포(`health=200`, `app.js?v=20261224d`), `/app/apk-local`(`v2.1.16`)·`/app/apk`(`v1.7.16`) 반영 확인.
+
 ### [2026-12-24 #30] 당일 다회 운행 1개 통합 지도·동영상 생성 및 `GET /api/webhook/rides-by-date/:work_date` 추가 (`?v=20261224c`)
 - **변경 파일**: `src/{main.rs,handlers.rs}`, `static/{index.html,app.js}`
 - **내용**:

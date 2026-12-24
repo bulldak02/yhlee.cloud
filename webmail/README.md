@@ -181,6 +181,11 @@ HTTPS로 제공한다. `C:\Users\PC\docker_http\conf\httpd.conf`로 디렉터리
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소 등 민감 정보는 이 문서에 절대 기록하지 않는다.
 
+### [2026-12-24 #96] 후면단속카메라 내비게이션형 전방 예측 경고 + 웹 지도 보기 모달 (`delivery-earnings` `?v=20261224d` · `v2.1.16` · `v1.7.16`)
+- **변경 파일**: `delivery-earnings/{src/camera_sync.rs,static/{index.html,app.js},README.md}`, `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/RideTrackerService.kt},out/{delivery-ledger-local.apk,version.json},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/RiderRideService.kt},out/{delivery-rider-notifier.apk,version.json},README.md}`
+- **내용**: ① 양쪽 Android 앱의 후면단속 알림을 단순 원형 반경에서 **내비게이션형 전방 코리더(`≤38°`/측면 `≤50~70m`) + 단속 방위각 일치(`≤55°`) + 실제 접근·속도(`≥10km/h`)·통과 잠금 + 과속 시에만 2차 감속 경고**로 전면 교체하고 제보 시 주행 방위각 자동 기록 추가 ② 파주 운정 6개 단속 지점 방위각 보강 및 웹 대시보드 `🗺️ 지도에서 보기` VWorld 인터랙티브 단속 지도 모달 추가.
+- **검증**: `delivery-earnings:arm64` `cargo test --release`·배포(`health=200`, `app.js?v=20261224d`), `local v2.1.16` (`2,082,137 bytes`)·`web v1.7.16` (`2,230,884 bytes`) ZIP·v2/v3 서명 블록 통과, `/app/apk-local`·`/app/apk`·외장 SSD 동시 반영(키스토어 미복사), `docker builder prune -af`(내장 SSD 여유 `35 GiB`) 및 `github.com/bulldak02/yhlee.cloud` 푸시 확인.
+
 ### [2026-12-24 #95] 운행 종료 저장 조기 취소(유실) 버그 수정 + 15초 자동 임시저장·중단 자동복구 (`v2.1.15` · `v1.7.15`)
 - **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus,RideTrackerService,MainActivity}.kt},out/{delivery-ledger-local.apk,version.json},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus,RiderRideService,MainActivity}.kt},out/{delivery-rider-notifier.apk,version.json},README.md}`
 - **내용**: 운행 종료 직후 `stopSelf()` → `onDestroy()` → `bgExecutor.shutdownNow()`가 실행되며 DB 저장·웹훅 업로드 스레드를 중도 취소하던 치명적 버그를 수정(저장·전송·대기열 적재 완료 후 `stopSelf()` 호출 및 graceful `shutdown()`). 또한 운행 중 15초마다·단계 변경마다 원자적 임시 파일(`active_ride_draft.json` / `active_rider_draft.json`)을 기록해 앱 업데이트·OS 강제종료 시에도 다음 실행에서 미저장 운행을 자동 복구하도록 구현.

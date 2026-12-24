@@ -2788,6 +2788,8 @@ function bindRiderProEvents() {
     }
   });
 
+  el("btn-cam-map")?.addEventListener("click", () => openCameraMapModal());
+
   el("btn-cam-add")?.addEventListener("click", () => {
     el("cam-lat").value = "";
     el("cam-lng").value = "";
@@ -4352,6 +4354,298 @@ function openRideMapModal(session) {
     fitRideMapBounds();
     renderRideMapCanvas();
   });
+}
+
+function parseCameraBearingDeg(cam) {
+  const dir = String(cam?.direction || "");
+  const road = String(cam?.road_name || "");
+  if (dir.includes("↔") || dir.includes("양방향") || road.includes("↔") || road.includes("양방향")) {
+    return -1;
+  }
+  const m = dir.match(/\((\d{1,3})\s*°\)/);
+  if (m) {
+    const deg = parseInt(m[1], 10);
+    if (deg >= 0 && deg <= 360) return deg % 360;
+  }
+  return -1;
+}
+
+const camMapState = {
+  centerLat: 37.723,
+  centerLng: 126.745,
+  zoom: 13,
+  selectedId: null,
+  hitBoxes: [],
+  bound: false,
+  dragging: false,
+  dragMoved: false,
+  dragStartX: 0,
+  dragStartY: 0,
+  dragStartLat: 37.723,
+  dragStartLng: 126.745,
+};
+
+function requestCamMapTile(z, x, y) {
+  const key = `${z}/${x}/${y}`;
+  const cached = MAP_TILE_CACHE.get(key);
+  if (cached) return cached;
+  const entry = { img: null, loading: true, failed: false };
+  MAP_TILE_CACHE.set(key, entry);
+  fetch(`/api/map-tiles/${z}/${x}/${y}.png?v=vw`, { credentials: "same-origin" })
+    .then((resp) => {
+      if (!resp.ok) throw new Error("tile");
+      const attr = resp.headers.get("X-Map-Attribution");
+      const aEl = el("cam-map-attrib");
+      if (aEl && attr === "vworld") aEl.textContent = "출처: 국토교통부 브이월드";
+      return resp.blob();
+    })
+    .then((blob) => {
+      const url = URL.createObjectURL(blob);
+      const img = new Image();
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        entry.img = img;
+        entry.loading = false;
+        renderCameraMapCanvas();
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        entry.loading = false;
+        entry.failed = true;
+      };
+      img.src = url;
+    })
+    .catch(() => {
+      entry.loading = false;
+      entry.failed = true;
+    });
+  return entry;
+}
+
+function updateCamMapSelectedBar() {
+  const txtEl = el("cam-map-selected-text");
+  const delBtn = el("btn-cam-map-delete");
+  if (!txtEl || !delBtn) return;
+  const cam = (state.rearCameras || []).find((c) => c.id === camMapState.selectedId);
+  if (!cam) {
+    txtEl.textContent = "초록 부채꼴: 단속 방향(전방 접근 구간) · 빨간 핀을 탭해 상세 확인";
+    delBtn.classList.add("hidden");
+    return;
+  }
+  const deg = parseCameraBearingDeg(cam);
+  const dirNote = cam.direction ? ` · ${cam.direction}` : (deg >= 0 ? ` · ${deg}°` : " · 양방향/전방감지");
+  txtEl.textContent = `📷 ${cam.road_name || "후면단속 지점"}${dirNote} · 제한 ${cam.speed_limit || 50}km/h (${Number(cam.lat).toFixed(5)}, ${Number(cam.lng).toFixed(5)})`;
+  delBtn.classList.remove("hidden");
+}
+
+function renderCameraMapCanvas() {
+  const canvas = el("cam-map-canvas");
+  if (!canvas) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const W = canvas.clientWidth || 720;
+  const H = canvas.clientHeight || 420;
+  if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = "#e2e8f0";
+  ctx.fillRect(0, 0, W, H);
+
+  const z = camMapState.zoom;
+  const [cx, cy] = latLngToWorldPx(camMapState.centerLat, camMapState.centerLng, z);
+  const tlX = cx - W / 2;
+  const tlY = cy - H / 2;
+  const maxC = Math.pow(2, z);
+
+  for (let tx = Math.floor(tlX / 256); tx <= Math.floor((tlX + W) / 256); tx++) {
+    for (let ty = Math.floor(tlY / 256); ty <= Math.floor((tlY + H) / 256); ty++) {
+      if (tx < 0 || ty < 0 || tx >= maxC || ty >= maxC) continue;
+      const dx = Math.floor(tx * 256 - tlX);
+      const dy = Math.floor(ty * 256 - tlY);
+      const t = requestCamMapTile(z, tx, ty);
+      if (t.img) ctx.drawImage(t.img, dx, dy, 256, 256);
+      else {
+        ctx.fillStyle = "#eef2f6";
+        ctx.fillRect(dx, dy, 256, 256);
+      }
+    }
+  }
+
+  const toScr = (lat, lng) => {
+    const [wx, wy] = latLngToWorldPx(lat, lng, z);
+    return [wx - tlX, wy - tlY];
+  };
+  const mPerPx = (156543.03392 * Math.cos((camMapState.centerLat * Math.PI) / 180)) / Math.pow(2, z);
+  const rCone = Math.min(90, Math.max(24, 300 / mPerPx));
+
+  const cams = state.rearCameras || [];
+  let visibleCount = 0;
+  camMapState.hitBoxes = [];
+
+  for (const c of cams) {
+    const [mx, my] = toScr(Number(c.lat), Number(c.lng));
+    if (mx < -40 || mx > W + 40 || my < -40 || my > H + 40) continue;
+    visibleCount++;
+    const deg = parseCameraBearingDeg(c);
+    if (deg >= 0 && z >= 12) {
+      const upDeg = (deg + 180) % 360;
+      const aCenter = ((upDeg - 90) * Math.PI) / 180;
+      const spread = (28 * Math.PI) / 180;
+      ctx.beginPath();
+      ctx.moveTo(mx, my);
+      ctx.arc(mx, my, rCone, aCenter - spread, aCenter + spread);
+      ctx.closePath();
+      ctx.fillStyle = "rgba(16, 185, 129, 0.28)";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(5, 150, 105, 0.85)";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+  }
+
+  for (const c of cams) {
+    const [mx, my] = toScr(Number(c.lat), Number(c.lng));
+    if (mx < -30 || mx > W + 30 || my < -30 || my > H + 30) continue;
+    const isSel = c.id === camMapState.selectedId;
+    const rad = isSel ? 13 : 10;
+    camMapState.hitBoxes.push({ id: c.id, x: mx - rad - 4, y: my - rad - 4, w: (rad + 4) * 2, h: (rad + 4) * 2 });
+    ctx.beginPath();
+    ctx.arc(mx, my, rad, 0, Math.PI * 2);
+    ctx.fillStyle = isSel ? "#2563eb" : "#dc2626";
+    ctx.fill();
+    ctx.lineWidth = isSel ? 3 : 2;
+    ctx.strokeStyle = "#ffffff";
+    ctx.stroke();
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "800 9.5px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(String(c.speed_limit || 50), mx, my + 0.5);
+  }
+
+  const sumEl = el("cam-map-summary");
+  if (sumEl) sumEl.textContent = `화면 내 ${visibleCount}개 / 전체 ${cams.length}개 표시 중 (줌 ${z})`;
+  updateCamMapSelectedBar();
+}
+
+function bindCameraMapEventsOnce() {
+  if (camMapState.bound) return;
+  camMapState.bound = true;
+  const canvas = el("cam-map-canvas");
+  if (!canvas) return;
+
+  el("btn-cam-map-zoom-in")?.addEventListener("click", () => {
+    camMapState.zoom = Math.min(18, camMapState.zoom + 1);
+    renderCameraMapCanvas();
+  });
+  el("btn-cam-map-zoom-out")?.addEventListener("click", () => {
+    camMapState.zoom = Math.max(9, camMapState.zoom - 1);
+    renderCameraMapCanvas();
+  });
+  el("btn-cam-map-unjeong")?.addEventListener("click", () => {
+    camMapState.centerLat = 37.723;
+    camMapState.centerLng = 126.745;
+    camMapState.zoom = 13;
+    renderCameraMapCanvas();
+  });
+  el("btn-cam-map-paju")?.addEventListener("click", () => {
+    camMapState.centerLat = 37.78;
+    camMapState.centerLng = 126.78;
+    camMapState.zoom = 11;
+    renderCameraMapCanvas();
+  });
+  el("btn-cam-map-mygeo")?.addEventListener("click", () => {
+    if (!navigator.geolocation) {
+      showToast("위치 정보를 지원하지 않는 브라우저입니다.");
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        camMapState.centerLat = pos.coords.latitude;
+        camMapState.centerLng = pos.coords.longitude;
+        camMapState.zoom = 14;
+        renderCameraMapCanvas();
+      },
+      () => showToast("현재 위치를 가져올 수 없습니다.")
+    );
+  });
+  el("btn-cam-map-delete")?.addEventListener("click", async () => {
+    if (!camMapState.selectedId) return;
+    if (!confirm("선택한 단속 지점을 삭제할까요?")) return;
+    const res = await fetch(`/api/cameras/${camMapState.selectedId}`, {
+      method: "DELETE",
+      headers: { "X-Requested-With": "fetch" },
+    });
+    if (res.ok) {
+      camMapState.selectedId = null;
+      showToast("단속 지점을 삭제했습니다.");
+      await fetchRideAndCameras();
+      renderCameraMapCanvas();
+    } else {
+      showToast("삭제 권한이 없거나 삭제에 실패했습니다.");
+    }
+  });
+
+  canvas.addEventListener("pointerdown", (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    camMapState.dragging = true;
+    camMapState.dragMoved = false;
+    camMapState.dragStartX = e.clientX;
+    camMapState.dragStartY = e.clientY;
+    camMapState.dragStartLat = camMapState.centerLat;
+    camMapState.dragStartLng = camMapState.centerLng;
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!camMapState.dragging) return;
+    const dx = e.clientX - camMapState.dragStartX;
+    const dy = e.clientY - camMapState.dragStartY;
+    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) camMapState.dragMoved = true;
+    const [wx, wy] = latLngToWorldPx(camMapState.dragStartLat, camMapState.dragStartLng, camMapState.zoom);
+    const [nLat, nLng] = worldPxToLatLng(wx - dx, wy - dy, camMapState.zoom);
+    camMapState.centerLat = Math.max(32.5, Math.min(39.0, nLat));
+    camMapState.centerLng = Math.max(124.0, Math.min(132.0, nLng));
+    renderCameraMapCanvas();
+  });
+  canvas.addEventListener("pointerup", (e) => {
+    if (!camMapState.dragging) return;
+    camMapState.dragging = false;
+    if (!camMapState.dragMoved) {
+      const rect = canvas.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      let hitId = null;
+      for (let i = camMapState.hitBoxes.length - 1; i >= 0; i--) {
+        const b = camMapState.hitBoxes[i];
+        if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) {
+          hitId = b.id;
+          break;
+        }
+      }
+      camMapState.selectedId = hitId;
+      renderCameraMapCanvas();
+    }
+  });
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const delta = e.deltaY < 0 ? 1 : -1;
+    const nextZ = Math.max(9, Math.min(18, camMapState.zoom + delta));
+    if (nextZ !== camMapState.zoom) {
+      camMapState.zoom = nextZ;
+      renderCameraMapCanvas();
+    }
+  }, { passive: false });
+}
+
+function openCameraMapModal() {
+  bindCameraMapEventsOnce();
+  camMapState.centerLat = 37.723;
+  camMapState.centerLng = 126.745;
+  camMapState.zoom = 13;
+  camMapState.selectedId = null;
+  openModal("cam-map-modal");
+  requestAnimationFrame(() => renderCameraMapCanvas());
 }
 
 const WEB_RIDE_KEY = "yhlee_web_ride_timer_v1";
