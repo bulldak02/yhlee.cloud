@@ -3,10 +3,13 @@ package cloud.yhlee.ledger
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import java.io.File
+import java.lang.ref.WeakReference
 import java.text.SimpleDateFormat
 import java.time.LocalDate
 import java.util.Date
@@ -58,6 +61,58 @@ class LocalAccessibilityService : AccessibilityService() {
     private var lastClickOrderCode: String = ""
     private val lastSyncedMap = ConcurrentHashMap<String, SyncRecord>()
 
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        activeInstance = WeakReference(this)
+    }
+
+    override fun onDestroy() {
+        activeInstance = null
+        super.onDestroy()
+    }
+
+    private fun scanCurrentWindowForPhase() {
+        if (!RideStateBus.isRunning) return
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        if (pm != null && !pm.isInteractive) return
+        val root = rootInActiveWindow ?: return
+        val rootPkg = root.packageName?.toString()?.trim().orEmpty()
+        if (rootPkg != PKG_BAEMIN && rootPkg != PKG_COUPANG) {
+            root.recycle()
+            return
+        }
+        val rootRect = Rect()
+        val rawLines = ArrayList<String>(120)
+        val ctaCandidates = ArrayList<CtaCandidate>(10)
+        val walkStats = IntArray(2)
+        val mainWindowId = root.windowId
+        try {
+            root.getBoundsInScreen(rootRect)
+            val screenH = rootRect.bottom.takeIf { it > 0 } ?: 2400
+            collectVisibleTextAndCtas(root, rawLines, ctaCandidates, 0, screenH, true, false, false, walkStats)
+            runCatching {
+                for (win in windows) {
+                    if (win.id == mainWindowId) continue
+                    val wRoot = win.root ?: continue
+                    try {
+                        if (wRoot.packageName?.toString()?.trim() == rootPkg) {
+                            collectVisibleTextAndCtas(wRoot, rawLines, ctaCandidates, 0, screenH, true, false, false, walkStats)
+                        }
+                    } finally {
+                        wRoot.recycle()
+                    }
+                }
+            }
+        } finally {
+            root.recycle()
+        }
+        if (rawLines.isEmpty()) return
+        val cleanLines = rawLines.map { it.removePrefix("[desc] ").trim() }.filter { it.isNotEmpty() && !it.contains("_") }
+        val screenH = rootRect.bottom.takeIf { it > 0 } ?: 2400
+        lastPhaseScanAtMs = System.currentTimeMillis()
+        detectLiveRidePhase(rootPkg, cleanLines, ctaCandidates, screenH)
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
         val eventPkg = event.packageName?.toString()?.trim().orEmpty()
@@ -72,7 +127,17 @@ class LocalAccessibilityService : AccessibilityService() {
 
         val isClickEvent = event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED
         val isWinState = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-        val phaseIntervalMs = if (isWinState) 500L else 1_100L
+        val isFreshStart = if (rideRunning) {
+            val snap = RideStateBus.snapshot()
+            snap.phase == RidePhase.WAIT_CALL && snap.durationSec <= 15L
+        } else {
+            false
+        }
+        val phaseIntervalMs = when {
+            isWinState && isFreshStart -> 200L
+            isWinState || isFreshStart -> 500L
+            else -> 1_100L
+        }
         val needEarningsScan = (now - lastCapturedAtMs >= 3_500L)
         val needFastPhaseScan = rideRunning && (now - lastPhaseScanAtMs >= phaseIntervalMs)
         if (!isClickEvent && !needEarningsScan && !needFastPhaseScan) {
@@ -414,8 +479,11 @@ class LocalAccessibilityService : AccessibilityService() {
         val label = if (pkg == PKG_COUPANG) "쿠팡" else "배민"
         val cleanJoined = cleanLines.joinToString(" ")
 
-        // 과거 이력/정산/설정/미션/상세수입 화면에서는 운행 상태를 건드리지 않음 (밑줄 내부 버튼 ID 제외)
-        val isNonRideScreen = cleanLines.any { line ->
+        // 과거 이력/정산/설정/미션/상세수입 화면에서는 운행 상태를 건드리지 않음.
+        // 단, 배민·쿠팡 실시간 지도 화면(지도+NAVER)은 하단 시트에 '배달미션'/'프로모션'/'마이페이지' 버튼이
+        // 함께 노출되므로 절대 비운행 화면으로 오인해 조기 반환하지 않는다.
+        val isLiveMapScreen = cleanLines.contains("지도") && cleanLines.contains("NAVER")
+        val isNonRideScreen = !isLiveMapScreen && ctas.isEmpty() && cleanLines.any { line ->
             NON_RIDE_SCREEN_MARKERS.any { marker -> line == marker || line.startsWith("$marker ") || line.contains("일별 배달 수수료") }
         }
         if (isNonRideScreen) return
@@ -467,7 +535,7 @@ class LocalAccessibilityService : AccessibilityService() {
                 fromButtonClick = false,
                 markPickedUp = hasNextDelivery,
                 completionKey = completionKey,
-                bypassClickHold = hasNextDelivery
+                bypassClickHold = true
             )
             if (changed) {
                 logPhaseChange(
@@ -639,7 +707,9 @@ class LocalAccessibilityService : AccessibilityService() {
             return
         }
 
-        if (WAITING_SCREEN_MARKERS.any { cleanJoined.contains(it) }) {
+        val isWaitingScreen = WAITING_SCREEN_MARKERS.any { cleanJoined.contains(it) } ||
+            (isLiveMapScreen && cleanLines.contains("오프라인"))
+        if (isWaitingScreen) {
             // 배민·쿠팡 동시 사용 시 진행 중인 타 앱이 있으면 대기 중인 다른 앱 화면을 잠시 봐도 운행 상태를 리셋하지 않음
             val activePlatform = RideStateBus.getActiveOrderPlatform()
             if (activePlatform.isNotEmpty() && activePlatform != label) {
@@ -982,6 +1052,7 @@ class LocalAccessibilityService : AccessibilityService() {
 
     private fun looksLikeMissionScreen(lines: List<String>): Boolean {
         if (isSettlementScreen(lines)) return false
+        if (lines.contains("지도") && lines.contains("NAVER")) return false
         return lines.any { l ->
             l.contains("배달미션") || l.contains("오늘미션") || l.contains("오늘 미션") ||
                 l.contains("미션 내역") || l.contains("완료된 미션") || l.contains("지난 미션") ||
@@ -1182,8 +1253,8 @@ class LocalAccessibilityService : AccessibilityService() {
         )
         private val WAITING_SCREEN_MARKERS = listOf(
             "배차를 받아보세요", "바쁨 지역으로 이동", "새로운 대기배달", "가까운 배차를 찾고", "배차를 찾고 있",
-            "온라인 상태입니다", "가까운 주문을 찾는 중", "대기 주문 탭", "배달을 시작해보세요",
-            "운행종료됨", "안전모를 착용해주세요",
+            "신규배차를 켜고", "온라인 상태입니다", "가까운 주문을 찾는 중", "대기 주문 탭", "배달을 시작해보세요",
+            "대기 주문은 온라인 상태에서만", "운행종료됨", "안전모를 착용해주세요",
             "배차 대기", "배차대기", "배달 대기", "배달대기", "콜 대기", "콜대기",
             "배차를 기다리", "배달을 기다리", "새로운 배달을 찾", "신규 배차 대기", "배달 수락 대기"
         )
@@ -1213,6 +1284,15 @@ class LocalAccessibilityService : AccessibilityService() {
         private const val MAX_FILE_BYTES = 24 * 1024
         private const val PREF_NAME = "ledger_diag_prefs"
         private const val KEY_DIAG_ENABLED = "diag_dump_enabled"
+
+        @Volatile
+        private var activeInstance: WeakReference<LocalAccessibilityService>? = null
+
+        fun requestImmediatePhaseScan() {
+            Handler(Looper.getMainLooper()).post {
+                runCatching { activeInstance?.get()?.scanCurrentWindowForPhase() }
+            }
+        }
 
         fun isDiagModeEnabled(context: Context): Boolean =
             context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)

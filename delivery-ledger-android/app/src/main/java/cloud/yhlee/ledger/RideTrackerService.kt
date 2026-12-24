@@ -126,6 +126,8 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
                     reloadCamerasAsync()
                     handler.removeCallbacks(ticker)
                     handler.postDelayed(ticker, 1000L)
+                    LocalAccessibilityService.requestImmediatePhaseScan()
+                    handler.postDelayed({ LocalAccessibilityService.requestImmediatePhaseScan() }, 800L)
                     speak("배달 운행을 시작합니다. 안전 운행하세요.")
                 }
                 return START_STICKY

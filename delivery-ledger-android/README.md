@@ -34,6 +34,15 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-24 #26] `v2.1.12` (`versionCode 26`) 배민 대기화면 `배달중` 고정 버그 수정 · 콜 수락 후 운행 시작 즉시 감지 · 수동 전환 자동 복귀 보강
+- **변경 파일**: `app/build.gradle.kts`, `out/{delivery-ledger-local.apk,version.json}`, `app/src/main/java/cloud/yhlee/ledger/{RideStateBus,LocalAccessibilityService,RideTrackerService}.kt`
+- **원인 및 수정**:
+  - **배민 대기 지도 화면 `NON_RIDE_SCREEN_MARKERS` 오탐 제거 (`LocalAccessibilityService.kt`)**: 배민커넥트 실시간 대기 지도(`지도`+`NAVER`) 하단 시트에 `프로모션`·`배달미션`·`마이페이지` 문구가 함께 표시되면서 비운행 화면 필터가 조기 반환되어 `배달중 → 콜대기` 복귀를 원천 차단하던 버그를 수정(`!isLiveMapScreen && ctas.isEmpty()`일 때만 비운행 화면으로 제외, `looksLikeMissionScreen`도 실시간 지도 제외로 불필요한 60초 자동 덤프 제거).
+  - **대기 문구 보강**: 배민 `신규배차를 켜고`, 쿠팡 `대기 주문은 온라인 상태에서만` 및 지도 화면 단독 `오프라인`을 `WAITING_SCREEN_MARKERS`에 추가.
+  - **콜 수락 후 운행 시작 즉시 감지 (`RideStateBus.kt`, `RideTrackerService.kt`, `LocalAccessibilityService.kt`)**: `startSession()`의 `lastPhaseSwitchMs`를 `0L`로 초기화해 시작 직후 2초 블라인드 제거, `requestImmediatePhaseScan()`을 운행 시작 시(`0ms` + `800ms`) 호출해 HUD로 바로 켜도 현재 활성 주문을 즉시 감지, 운행 시작 15초 내 `WAIT_CALL`에서는 스캔 주기를 `200~500ms`로 가속.
+  - **수동 `배달중` 전환 후 완료 자동 복귀 보강 (`RideStateBus.kt`, `LocalAccessibilityService.kt`)**: 수동 전환 시 잔여 `activeOrderPlatform` 초기화, 25초 수동 보호 중이라도 실제 화면이 동일 단계를 확인하면 보호 즉시 해제·플랫폼 바인딩, 명시적 배달 완료 팝업(`bypassClickHold = true`)은 수동 보호 중에도 즉시 완료+콜대기 전환.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v2.1.12`, `2,067,489 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 동시 반영(키스토어 미복사), `docker builder prune -af`(`2.728 GB` 회수, 내장 SSD 여유 `37 GiB`) 확인.
+
 ### [2026-12-23 #25] `v2.1.11` (`versionCode 25`) 공식 완료건수 우선 일치 · 유령 중복 카운트 차단 · 배터리 절전 최적화
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-ledger-local.apk,version.json}`, `app/src/main/{res/xml/accessibility_service_config.xml,java/cloud/yhlee/ledger/{RideStateBus,RouteVideoExporter,MainActivity,RideTrackerService,FloatingHudService,LocalAccessibilityService}.kt}`
 - **원인 및 수정**:

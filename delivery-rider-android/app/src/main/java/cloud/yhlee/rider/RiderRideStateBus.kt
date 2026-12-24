@@ -105,7 +105,7 @@ object RiderRideStateBus {
         trackPoints.clear()
         markers.clear()
         lastOrderIncrementMs = 0L
-        lastPhaseSwitchMs = System.currentTimeMillis()
+        lastPhaseSwitchMs = 0L
         lastManualSwitchMs = 0L
         lastButtonClickMs = 0L
         lastButtonClickFromPhase = null
@@ -148,7 +148,7 @@ object RiderRideStateBus {
         lastButtonClickFromPhase = null
         if (newPhase == RiderPhase.DELIVERING) pickedUpCurrentOrder = true
         if (newPhase == RiderPhase.WAIT_CALL || newPhase == RiderPhase.WAIT_COOK) pickedUpCurrentOrder = false
-        if (newPhase == RiderPhase.WAIT_CALL || newPhase == RiderPhase.IDLE) activeOrderPlatform = ""
+        activeOrderPlatform = ""
         if (recordMarkerType != null && lastLat != null && lastLng != null && markers.size < MAX_MARKERS) {
             val seq = when (recordMarkerType) {
                 "pickup" -> { pickupSeq += 1; pickupSeq }
@@ -176,7 +176,14 @@ object RiderRideStateBus {
         if (!isRunning) return false
         val now = System.currentTimeMillis()
         if (phase == RiderPhase.PAUSED && !fromButtonClick) return false
-        if (!fromButtonClick && now - lastManualSwitchMs < 25_000L) return false
+        if (!fromButtonClick && now - lastManualSwitchMs < 25_000L) {
+            if (hintPhase == phase && phase != RiderPhase.WAIT_CALL) {
+                lastManualSwitchMs = 0L
+                if (activeOrderPlatform.isEmpty()) activeOrderPlatform = platformLabel
+            } else if (!(orderCompleted && bypassClickHold)) {
+                return false
+            }
+        }
         if (!fromButtonClick && !bypassClickHold && now - lastButtonClickMs < 10_000L && hintPhase == lastButtonClickFromPhase) {
             return false
         }

@@ -36,6 +36,11 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-24 #29] `v1.7.12` (`versionCode 31`) 배민 대기화면 `배달중` 고정 버그 수정 · 콜 수락 후 운행 시작 즉시 감지 · 수동 전환 자동 복귀 보강
+- **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/java/cloud/yhlee/rider/{RiderRideStateBus,RiderAccessibilityService,RiderRideService}.kt`
+- **내용**: 로컬 `v2.1.12`와 동일하게 ① 배민 실시간 대기 지도(`지도`+`NAVER`)의 하단 시트 `프로모션`/`배달미션`/`마이페이지`가 `NON_RIDE_SCREEN_MARKERS`에 걸려 `배달중 → 콜대기` 복귀를 막던 버그 수정(`!isLiveMapScreen && ctas.isEmpty()`, `looksLikeMissionScreen` 실시간 지도 제외) ② `신규배차를 켜고`·`대기 주문은 온라인 상태에서만`·지도 단독 `오프라인` 대기 감지 추가 ③ `startSession()` `lastPhaseSwitchMs = 0L` + `requestImmediatePhaseScan()`(`0ms`/`800ms`) + 시작 15초 내 빠른 스캔(`200~500ms`)으로 콜 수락 후 운행 시작 시 즉시 활성 주문 감지 ④ 수동 전환 시 `activeOrderPlatform` 초기화, 동일 단계 확인 시 25초 보호 즉시 해제, 명시적 완료 팝업 `bypassClickHold = true` 적용.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.12`, `2,214,848 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 동시 반영(키스토어 미복사), `docker builder prune -af`(`2.728 GB` 회수, 내장 SSD 여유 `37 GiB`) 확인.
+
 ### [2026-12-23 #28] `v1.7.11` (`versionCode 30`) 공식 완료건수 우선 일치 · 유령 중복 카운트 차단 · 배터리 절전 최적화 (GPS·HUD·접근성·메일 SSE)
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/{res/xml/accessibility_service_config.xml,java/cloud/yhlee/rider/{RiderRideStateBus,RiderRouteVideoExporter,MainActivity,RiderRideService,RiderFloatingHudService,RiderAccessibilityService,MailPushClient,MailPushService}.kt}`
 - **내용**:

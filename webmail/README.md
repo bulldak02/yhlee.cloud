@@ -181,6 +181,11 @@ HTTPS로 제공한다. `C:\Users\PC\docker_http\conf\httpd.conf`로 디렉터리
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소 등 민감 정보는 이 문서에 절대 기록하지 않는다.
 
+### [2026-12-24 #91] 배민 대기화면 `배달중` 고정 버그 수정 · 콜 수락 후 운행 시작 즉시 감지 (`v2.1.12` · `v1.7.12`)
+- **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus,LocalAccessibilityService,RideTrackerService}.kt},out/{delivery-ledger-local.apk,version.json},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus,RiderAccessibilityService,RiderRideService}.kt},out/{delivery-rider-notifier.apk,version.json},README.md}`
+- **내용**: 배민 실시간 대기 지도(`지도`+`NAVER`) 하단 시트의 `프로모션`·`배달미션`·`마이페이지` 문구가 `NON_RIDE_SCREEN_MARKERS`에 걸려 `배달중 → 콜대기` 복귀를 막던 버그를 해결(`!isLiveMapScreen && ctas.isEmpty()`, `신규배차를 켜고`·`오프라인` 대기 마커 보강, 지도 화면 미션 자동덤프 제외). 또한 콜 수락 후 운행 시작 시 `lastPhaseSwitchMs = 0L` + `requestImmediatePhaseScan()`(`0ms`/`800ms`)으로 즉시 활성 주문을 감지하고, 수동 `배달중` 전환 시 `activeOrderPlatform` 초기화·동일 단계 확인 시 25초 보호 즉시 해제·명시적 완료 팝업 `bypassClickHold = true`를 양쪽 APK에 반영.
+- **검증**: `local v2.1.12` (`2,067,489 bytes`)·`web v1.7.12` (`2,214,848 bytes`) ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk-local`·`/app/apk`(`health=200`) 및 외장 SSD 동시 반영(키스토어 미복사), `docker builder prune -af`(`2.728 GB` 회수, 내장 SSD 여유 `37 GiB`) 및 `github.com/bulldak02/yhlee.cloud` 푸시 확인.
+
 ### [2026-12-23 #90] 배달 완료건수 공식 일치 + 유령 중복 카운트 차단 + 모바일 배터리 절전 통합 패치 (`webmail` SSE · `delivery-earnings` `?v=20261223b` · `v2.1.11` · `v1.7.11`)
 - **변경 파일**: `webmail/{Dockerfile,app/app.py}`, `delivery-earnings/{static/{app.js,index.html},README.md}`, `delivery-ledger-android/{app/{build.gradle.kts,src/main/res/xml/accessibility_service_config.xml,src/main/java/cloud/yhlee/ledger/{RideStateBus,RouteVideoExporter,MainActivity,RideTrackerService,FloatingHudService,LocalAccessibilityService}.kt},out/{delivery-ledger-local.apk,version.json},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/res/xml/accessibility_service_config.xml,src/main/java/cloud/yhlee/rider/{RiderRideStateBus,RiderRouteVideoExporter,MainActivity,RiderRideService,RiderFloatingHudService,RiderAccessibilityService,MailPushClient,MailPushService}.kt},out/{delivery-rider-notifier.apk,version.json},README.md}`
 - **내용**:
