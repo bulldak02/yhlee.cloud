@@ -107,6 +107,10 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
                 reportCurrentCamera()
                 return START_STICKY
             }
+            ACTION_UNDO_LAST_CAMERA -> {
+                undoLastCamera()
+                return START_STICKY
+            }
             ACTION_RELOAD_CAMERAS -> {
                 reloadCamerasAsync(syncServer = false)
                 return START_STICKY
@@ -280,6 +284,24 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
         }
     }
 
+    private fun undoLastCamera() {
+        val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.KOREA).format(Date())
+        bgExecutor.execute {
+            val latest = db.getLatestUserRearCamera()
+            if (latest == null) {
+                speak("취소할 최근 제보 기록이 없습니다.")
+                return@execute
+            }
+            db.deleteRearCamera(latest.id)
+            cachedCameras = db.listRearCameras()
+            if (store.isLoggedIn()) {
+                ApiClient.deleteCameraNearOnServer(store.getServerUrl(), store.getWebhookToken(), latest.lat, latest.lng)
+            }
+            db.addLog("후면단속", "ok", "최근 제보 취소 삭제: ${latest.roadName}", ts)
+            speak("방금 제보한 단속 지점을 취소했습니다.")
+        }
+    }
+
     private fun reloadCamerasAsync(syncServer: Boolean) {
         bgExecutor.execute {
             if (syncServer && store.isLoggedIn()) {
@@ -415,6 +437,7 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
         const val ACTION_STOP = "cloud.yhlee.rider.RIDE_STOP"
         const val ACTION_SET_PHASE = "cloud.yhlee.rider.RIDE_SET_PHASE"
         const val ACTION_REPORT_CAMERA = "cloud.yhlee.rider.RIDE_REPORT_CAM"
+        const val ACTION_UNDO_LAST_CAMERA = "cloud.yhlee.rider.RIDE_UNDO_CAM"
         const val ACTION_RELOAD_CAMERAS = "cloud.yhlee.rider.RIDE_RELOAD_CAMS"
         const val EXTRA_PHASE = "phase"
 

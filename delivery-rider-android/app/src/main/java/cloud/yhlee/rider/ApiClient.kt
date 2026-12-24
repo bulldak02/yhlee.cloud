@@ -530,23 +530,43 @@ object ApiClient {
                 if (!resp.isSuccessful) return@runCatching 0 to "서버 오류 (HTTP ${resp.code})"
                 val root = JSONObject(resp.body?.string().orEmpty())
                 val arr = root.optJSONArray("cameras") ?: return@runCatching 0 to "등록된 카메라가 없습니다."
-                var added = 0
+                val list = ArrayList<RearCameraRecord>(arr.length())
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
-                    val id = db.insertRearCamera(
-                        lat = o.optDouble("lat", 0.0),
-                        lng = o.optDouble("lng", 0.0),
-                        roadName = o.optString("road_name", "후면단속 지점"),
-                        direction = o.optString("direction", ""),
-                        speedLimit = o.optInt("speed_limit", 50),
-                        source = "shared",
-                        memo = o.optString("memo", "")
+                    list.add(
+                        RearCameraRecord(
+                            id = 0L,
+                            lat = o.optDouble("lat", 0.0),
+                            lng = o.optDouble("lng", 0.0),
+                            roadName = o.optString("road_name", "후면단속 지점"),
+                            direction = o.optString("direction", ""),
+                            speedLimit = o.optInt("speed_limit", 50),
+                            source = "shared",
+                            memo = o.optString("memo", "")
+                        )
                     )
-                    if (id > 0L) added++
                 }
-                added to "공유 후면단속 동기화 완료 (신규 ${added}개 · 전체 ${db.countRearCameras()}개)"
+                val synced = db.replaceSharedCameras(list)
+                synced to "공유 후면단속 동기화 완료 (공유 ${synced}개 · 전체 ${db.countRearCameras()}개)"
             }
         }.getOrElse { 0 to "연결 실패: ${it.message}" }
+    }
+
+    fun deleteCameraNearOnServer(serverUrl: String, webhookToken: String, lat: Double, lng: Double): Boolean {
+        val base = serverUrl.trim().trimEnd('/')
+        if (!base.startsWith("https://") || webhookToken.isBlank()) return false
+        return runCatching {
+            val payload = JSONObject().apply {
+                put("lat", lat)
+                put("lng", lng)
+            }.toString()
+            val req = Request.Builder()
+                .url("$base/api/webhook/camera/delete-near")
+                .header("Authorization", "Bearer $webhookToken")
+                .post(payload.toRequestBody(JSON_MEDIA))
+                .build()
+            client.newCall(req).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
     }
 
     fun importPublicCameraCsv(rawBytes: ByteArray, db: QueueDbHelper): Pair<Int, Int> {

@@ -67,6 +67,12 @@ class SecureStore(context: Context) {
         prefs.edit().putInt(KEY_HUD_X, x).putInt(KEY_HUD_Y, y).apply()
     }
 
+    fun getHudAlphaPct(): Int = prefs.getInt(KEY_HUD_ALPHA_PCT, 90).coerceIn(25, 100)
+
+    fun setHudAlphaPct(pct: Int) {
+        prefs.edit().putInt(KEY_HUD_ALPHA_PCT, pct.coerceIn(25, 100)).apply()
+    }
+
     fun clearAll() {
         val savedVehicle = getVehicleType()
         val mailServer = getMailServerUrl()
@@ -165,6 +171,7 @@ class SecureStore(context: Context) {
         private const val KEY_CAM_ALERT_RADIUS = "cam_alert_radius_m"
         private const val KEY_HUD_X = "hud_x"
         private const val KEY_HUD_Y = "hud_y"
+        private const val KEY_HUD_ALPHA_PCT = "hud_alpha_pct"
 
         private const val KEY_MAIL_SERVER_URL = "mail_server_url"
         private const val KEY_MAIL_USERNAME = "mail_username"

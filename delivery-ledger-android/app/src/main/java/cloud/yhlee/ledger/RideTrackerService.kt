@@ -108,8 +108,12 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
                 reportCurrentCamera()
                 return START_STICKY
             }
+            ACTION_UNDO_LAST_CAMERA -> {
+                undoLastCamera()
+                return START_STICKY
+            }
             ACTION_RELOAD_CAMERAS -> {
-                reloadCamerasAsync()
+                reloadCamerasAsync(syncServer = false)
                 return START_STICKY
             }
             else -> {
@@ -123,7 +127,7 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
                     tickCount = 0
                     startForeground(NOTIF_ID, buildNotification())
                     startLocationUpdates()
-                    reloadCamerasAsync()
+                    reloadCamerasAsync(syncServer = true)
                     handler.removeCallbacks(ticker)
                     handler.postDelayed(ticker, 1000L)
                     LocalAccessibilityService.requestImmediatePhaseScan()
@@ -274,8 +278,28 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
         }
     }
 
-    private fun reloadCamerasAsync() {
+    private fun undoLastCamera() {
         bgExecutor.execute {
+            val latest = db.getLatestUserRearCamera()
+            if (latest == null) {
+                speak("취소할 최근 제보 기록이 없습니다.")
+                return@execute
+            }
+            db.deleteRearCamera(latest.id)
+            cachedCameras = db.listRearCameras()
+            if (store.isLoggedIn()) {
+                CameraSyncClient.deleteNearOnServer(store.getServerUrl(), store.getSessionCookie(), latest.lat, latest.lng)
+            }
+            db.addLog("후면단속", "ok", "최근 제보 취소 삭제: ${latest.roadName}")
+            speak("방금 제보한 단속 지점을 취소했습니다.")
+        }
+    }
+
+    private fun reloadCamerasAsync(syncServer: Boolean = false) {
+        bgExecutor.execute {
+            if (syncServer && store.isLoggedIn()) {
+                CameraSyncClient.pullFromServer(store.getServerUrl(), store.getSessionCookie(), db)
+            }
             cachedCameras = db.listRearCameras()
         }
     }
@@ -396,6 +420,7 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
         const val ACTION_STOP = "cloud.yhlee.ledger.RIDE_STOP"
         const val ACTION_SET_PHASE = "cloud.yhlee.ledger.RIDE_SET_PHASE"
         const val ACTION_REPORT_CAMERA = "cloud.yhlee.ledger.RIDE_REPORT_CAM"
+        const val ACTION_UNDO_LAST_CAMERA = "cloud.yhlee.ledger.RIDE_UNDO_CAM"
         const val ACTION_RELOAD_CAMERAS = "cloud.yhlee.ledger.RIDE_RELOAD_CAMS"
         const val EXTRA_PHASE = "phase"
 

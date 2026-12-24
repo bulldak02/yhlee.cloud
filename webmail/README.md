@@ -181,6 +181,11 @@ HTTPS로 제공한다. `C:\Users\PC\docker_http\conf\httpd.conf`로 디렉터리
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소 등 민감 정보는 이 문서에 절대 기록하지 않는다.
 
+### [2026-12-24 #93] 미니 HUD 투명도 조절 + 후면단속 오제보 취소·삭제·동기화 정리 (`delivery-earnings` · `v2.1.13` · `v1.7.13`)
+- **변경 파일**: `delivery-earnings/{src/{models.rs,db.rs,handlers.rs,main.rs},README.md}`, `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{SecureAuthStore,FloatingHudService,LocalLedgerDb,CameraSyncClient,RideTrackerService,MainActivity}.kt},out/{delivery-ledger-local.apk,version.json},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{SecureStore,RiderFloatingHudService,QueueDbHelper,ApiClient,RiderRideService,MainActivity}.kt},out/{delivery-rider-notifier.apk,version.json},README.md}`
+- **내용**: 양쪽 Android 앱에 미니 HUD 투명도 조절(HUD 상단 `◐` 원터치 순환 + 앱 내 `25~100%` 실시간 슬라이더)과 잘못 제보한 후면단속 지점 취소/목록 삭제(HUD `📷` 길게 누르기·`↩️ 방금 제보 취소`·`📋 등록 지점 보기 · 삭제` → 서버 `POST /api/cameras/delete-near`·`/api/webhook/camera/delete-near` 동시 삭제) 및 공유 DB 동기화 시 웹 삭제 지점 자동 정리(`replaceSharedCameras`)를 통합 적용.
+- **검증**: `delivery-earnings:arm64` `cargo test --release`·배포(`health=200`, 미인증 신규 API `401`), `local v2.1.13` (`2,072,349 bytes`)·`web v1.7.13` (`2,219,168 bytes`) ZIP·v2/v3 서명 블록 통과, `/app/apk-local`·`/app/apk`·외장 SSD 동시 반영(키스토어 미복사), `docker builder prune -af`(`4.518 GB` 회수, 내장 SSD 여유 `35 GiB`) 및 `github.com/bulldak02/yhlee.cloud` 푸시 확인.
+
 ### [2026-12-24 #92] `delivery.yhlee.cloud` 후면단속카메라 공공데이터포털 주간 자동 등록 및 브이월드 주소 검색 추가 (`?v=20261224`)
 - **생성·변경 파일**: `delivery-earnings/{src/{camera_sync.rs,models.rs,db.rs,handlers.rs,main.rs},static/{index.html,app.js},README.md}`
 - **내용**: `delivery-earnings` 서버가 경찰청 `전국무인교통단속카메라표준데이터`(`data.go.kr`, `pk=15028200`)에서 주정차 CCTV를 제외한 전국 후면·양방향 단속카메라 및 경기북부(파주·고양) 공개 후면지점을 기동 시·매주 자동 등록하도록 구현(`POST /api/cameras/auto-sync` 수동/지역 전체 동기화 및 `GET /api/cameras/geocode` 브이월드 주소→좌표 검색, EUC-KR CSV 자동 감지 포함). 양쪽 Android 앱은 별도 재빌드 없이 운행 시작 시 기존 `/api/cameras`·`/api/webhook/cameras`로 자동 동기화.

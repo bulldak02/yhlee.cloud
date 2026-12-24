@@ -334,7 +334,9 @@ class MainActivity : AppCompatActivity() {
 
         btnRideToggle.setOnClickListener { toggleRideTracking() }
         btnHudToggle.setOnClickListener { toggleFloatingHud() }
+        btnHudToggle.setOnLongClickListener { showHudOpacityDialog(); true }
         btnQuickCamera.setOnClickListener { handleQuickCameraClick() }
+        btnQuickCamera.setOnLongClickListener { showCameraHubDialog(); true }
         btnPhaseCall.setOnClickListener { sendRidePhaseIntent(RidePhase.WAIT_CALL) }
         btnPhaseCook.setOnClickListener { sendRidePhaseIntent(RidePhase.WAIT_COOK) }
         btnPhaseDeliver.setOnClickListener { sendRidePhaseIntent(RidePhase.DELIVERING) }
@@ -1926,11 +1928,33 @@ class MainActivity : AppCompatActivity() {
         val count = db.countRearCameras()
         val alertOn = store.isCameraAlertEnabled()
         val radiusM = store.getCameraAlertRadiusM()
+        val hudAlpha = store.getHudAlphaPct()
+        val latestUserCam = db.getLatestUserRearCamera()
         val box = createDialogContainer(
-            "📷 후면단속카메라 안전알림 관리",
-            "등록 지점 ${count}개 · 음성경고 ${if (alertOn) "켜짐 (${radiusM}m 앞)" else "꺼짐"}"
+            "📷 후면단속 · HUD 설정",
+            "등록 지점 ${count}개 · 음성경고 ${if (alertOn) "켜짐 (${radiusM}m 앞)" else "꺼짐"} · HUD 투명도 ${hudAlpha}%"
         )
         var dlg: AlertDialog? = null
+
+        box.addView(makeDialogButton("🪟 HUD 투명도 조절 (현재 ${hudAlpha}% · 슬라이더)", "#0284C7") {
+            dlg?.dismiss()
+            showHudOpacityDialog()
+        })
+
+        if (latestUserCam != null) {
+            box.addView(makeDialogButton("↩️ 방금 제보 취소 (${latestUserCam.roadName.take(18)})", "#DC2626") {
+                dlg?.dismiss()
+                deleteCameraBothLocalAndServer(latestUserCam) {
+                    toast("방금 제보한 단속 지점을 삭제했습니다.")
+                    refreshDashboard()
+                }
+            })
+        }
+
+        box.addView(makeDialogButton("📋 등록 지점 보기 · 삭제 (${count}개)", "#334155") {
+            dlg?.dismiss()
+            showCameraListDialog()
+        })
 
         box.addView(makeDialogButton("☁️ 지인 공유 서버 DB 동기화 (delivery.yhlee.cloud)", "#2563EB") {
             dlg?.dismiss()
@@ -1984,6 +2008,122 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("닫기", null)
             .create()
         dlg.show()
+    }
+
+    private fun showHudOpacityDialog() {
+        val dp = resources.displayMetrics.density
+        val pad = (18 * dp).toInt()
+        val curPct = store.getHudAlphaPct()
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+        }
+        val tvVal = TextView(this).apply {
+            text = "현재 HUD 불투명도: ${curPct}% (HUD 상단 ◐ 버튼으로도 즉시 순환 가능)"
+            setTextColor(Color.parseColor("#E2E8F0"))
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, 0, 0, (12 * dp).toInt())
+        }
+        fun applyPct(pct: Int) {
+            val clamped = pct.coerceIn(25, 100)
+            store.setHudAlphaPct(clamped)
+            tvVal.text = "현재 HUD 불투명도: ${clamped}% (낮을수록 더 투명)"
+            if (FloatingHudService.isShowing) {
+                startService(Intent(this, FloatingHudService::class.java).apply {
+                    action = FloatingHudService.ACTION_UPDATE_ALPHA
+                })
+            }
+        }
+        val seek = android.widget.SeekBar(this).apply {
+            max = 75
+            progress = (curPct - 25).coerceIn(0, 75)
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (fromUser) applyPct(progress + 25)
+                }
+                override fun onStartTrackingTouch(sb: android.widget.SeekBar?) = Unit
+                override fun onStopTrackingTouch(sb: android.widget.SeekBar?) = Unit
+            })
+        }
+        val presetRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, (14 * dp).toInt(), 0, 0)
+        }
+        for (p in listOf(30, 50, 75, 100)) {
+            val b = android.widget.Button(this).apply {
+                text = "${p}%"
+                textSize = 12f
+                setTextColor(Color.WHITE)
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#334155"))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = (4 * dp).toInt()
+                }
+                setOnClickListener {
+                    seek.progress = (p - 25).coerceIn(0, 75)
+                    applyPct(p)
+                }
+            }
+            presetRow.addView(b)
+        }
+        box.addView(tvVal)
+        box.addView(seek)
+        box.addView(presetRow)
+
+        AlertDialog.Builder(this)
+            .setTitle("🪟 미니 HUD 투명도 조절")
+            .setView(box)
+            .setPositiveButton("완료", null)
+            .show()
+    }
+
+    private fun deleteCameraBothLocalAndServer(cam: RearCameraRecord, onDone: () -> Unit) {
+        bgExecutor.execute {
+            db.deleteRearCamera(cam.id)
+            if (store.isLoggedIn()) {
+                CameraSyncClient.deleteNearOnServer(store.getServerUrl(), store.getSessionCookie(), cam.lat, cam.lng)
+            }
+            if (RideStateBus.isRunning) {
+                startService(Intent(this, RideTrackerService::class.java).apply {
+                    action = RideTrackerService.ACTION_RELOAD_CAMERAS
+                })
+            }
+            runOnUiThread(onDone)
+        }
+    }
+
+    private fun showCameraListDialog() {
+        val all = db.listRearCameras(1500)
+        if (all.isEmpty()) {
+            toast("등록된 후면단속 지점이 없습니다.")
+            return
+        }
+        val sorted = all.sortedWith(compareBy<RearCameraRecord>({ if (it.source == "user") 0 else 1 }, { -it.id }))
+        val shown = sorted.take(80)
+        val labels = shown.map { c ->
+            val tag = if (c.source == "user") "[내 제보]" else "[공유]"
+            "$tag ${c.roadName} (${c.speedLimit}km/h)"
+        }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("📋 등록 지점 (탭하여 삭제 · 총 ${all.size}개)")
+            .setItems(labels) { _, idx ->
+                val target = shown[idx]
+                AlertDialog.Builder(this)
+                    .setTitle("지점 삭제")
+                    .setMessage("${target.roadName}\n(${String.format(Locale.US, "%.5f, %.5f", target.lat, target.lng)})\n\n폰과 공유 서버 DB에서 함께 삭제할까요?")
+                    .setPositiveButton("삭제") { _, _ ->
+                        deleteCameraBothLocalAndServer(target) {
+                            toast("단속 지점을 삭제했습니다.")
+                            refreshDashboard()
+                            showCameraListDialog()
+                        }
+                    }
+                    .setNegativeButton("취소", null)
+                    .show()
+            }
+            .setNegativeButton("닫기", null)
+            .show()
     }
 
     private fun showManualCameraDialog() {

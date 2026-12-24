@@ -140,6 +140,12 @@ class SecureAuthStore(context: Context) {
         prefs.edit().putInt(KEY_HUD_X, x).putInt(KEY_HUD_Y, y).apply()
     }
 
+    fun getHudAlphaPct(): Int = prefs.getInt(KEY_HUD_ALPHA_PCT, 90).coerceIn(25, 100)
+
+    fun setHudAlphaPct(pct: Int) {
+        prefs.edit().putInt(KEY_HUD_ALPHA_PCT, pct.coerceIn(25, 100)).apply()
+    }
+
     companion object {
         private const val PREFS_FILE = "delivery_ledger_auth_v1"
         private const val DEFAULT_SERVER_URL = "https://delivery.yhlee.cloud"
@@ -159,6 +165,7 @@ class SecureAuthStore(context: Context) {
         private const val KEY_CAM_ALERT_RADIUS = "cam_alert_radius_m"
         private const val KEY_HUD_X = "hud_x"
         private const val KEY_HUD_Y = "hud_y"
+        private const val KEY_HUD_ALPHA_PCT = "hud_alpha_pct"
 
         private const val DAY_MS = 24L * 60L * 60L * 1000L
         const val OFFLINE_GRACE_MS = 7L * DAY_MS

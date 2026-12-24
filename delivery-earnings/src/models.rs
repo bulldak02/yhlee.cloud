@@ -526,3 +526,9 @@ pub struct CameraGeocodeQuery {
     #[serde(default)]
     pub q: String,
 }
+
+#[derive(Debug, Deserialize)]
+pub struct DeleteCameraNearRequest {
+    pub lat: f64,
+    pub lng: f64,
+}

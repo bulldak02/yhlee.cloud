@@ -34,6 +34,13 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-24 #27] `v2.1.13` (`versionCode 27`) 미니 HUD 투명도 실시간 조절 + 잘못 제보한 후면단속 지점 취소·목록 삭제·동기화 정리
+- **변경 파일**: `app/build.gradle.kts`, `out/{delivery-ledger-local.apk,version.json}`, `app/src/main/java/cloud/yhlee/ledger/{SecureAuthStore,FloatingHudService,LocalLedgerDb,CameraSyncClient,RideTrackerService,MainActivity}.kt`
+- **내용**:
+  - **미니 HUD 투명도 조절**: `SecureAuthStore`(`getHudAlphaPct`/`setHudAlphaPct`, `25~100%`, 기본 `90%`), HUD 상단 바 `◐` 원터치 순환(`90→70→50→30→100%`) + `ACTION_UPDATE_ALPHA` 실시간 반영, 앱 내 `🪟 미니HUD` 길게 누르기 및 `후면단속 · HUD 설정`의 `SeekBar(25~100%)`·프리셋(`30/50/75/100%`) 추가.
+  - **잘못 제보 취소·삭제 및 서버 동기화 정합성**: HUD `📷` 길게 누르기(`ACTION_UNDO_LAST_CAMERA`) 또는 앱 `↩️ 방금 제보 취소`·`📋 등록 지점 보기 · 삭제`로 폰과 공유 서버(`POST /api/cameras/delete-near`)에서 동시 삭제. `LocalLedgerDb.replaceSharedCameras` 트랜잭션 교체 및 운행 시작 시 `reloadCamerasAsync(syncServer = true)` 자동 동기화로 웹에서 삭제된 지점도 폰에서 자동 정리.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v2.1.13`, `2,072,349 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 동시 반영(키스토어 미복사), `docker builder prune -af`(`4.518 GB` 회수, 내장 SSD 여유 `35 GiB`) 확인.
+
 ### [2026-12-24 #26] `v2.1.12` (`versionCode 26`) 배민 대기화면 `배달중` 고정 버그 수정 · 콜 수락 후 운행 시작 즉시 감지 · 수동 전환 자동 복귀 보강
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-ledger-local.apk,version.json}`, `app/src/main/java/cloud/yhlee/ledger/{RideStateBus,LocalAccessibilityService,RideTrackerService}.kt`
 - **원인 및 수정**:

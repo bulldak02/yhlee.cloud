@@ -19,10 +19,10 @@ use crate::models::{
     ApproveQuery, BatchCameraImportRequest, BatchCreateEarningRequest, CameraAutoSyncRequest,
     CameraGeocodeQuery, CreateCameraRequest, CreateEarningRequest, CreateFuelRequest,
     CreateMaintenanceRequest, CreateRideRequest, CsvImportRequest, CsvImportResponse,
-    FuelSettings, FuelWebhookRequest, FuelWebhookResponse, GoalSettings, ListQuery, LoginRequest,
-    ManualMissionRequest, MissionWebhookRequest, MissionWebhookResponse, OcrScanRequest, Platform,
-    RegisterRequest, ScreenSyncRequest, ScreenSyncResponse, TaxSettings, UserPublic,
-    WebhookNotifyRequest, WebhookNotifyResponse, WebhookTokenResponse,
+    DeleteCameraNearRequest, FuelSettings, FuelWebhookRequest, FuelWebhookResponse, GoalSettings,
+    ListQuery, LoginRequest, ManualMissionRequest, MissionWebhookRequest, MissionWebhookResponse,
+    OcrScanRequest, Platform, RegisterRequest, ScreenSyncRequest, ScreenSyncResponse, TaxSettings,
+    UserPublic, WebhookNotifyRequest, WebhookNotifyResponse, WebhookTokenResponse,
 };
 use crate::webhook::{
     parse_fuel_webhook_payload, parse_webhook_payload, FuelWebhookOutcome, RateLimiter,
@@ -2295,6 +2295,29 @@ pub async fn geocode_rear_camera(
     }
 }
 
+pub async fn delete_rear_camera_near(
+    State(db): State<Database>,
+    headers: HeaderMap,
+    Json(payload): Json<DeleteCameraNearRequest>,
+) -> impl IntoResponse {
+    let user = match require_user(&db, &headers) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    if !is_valid_kr_coord(payload.lat, payload.lng) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "유효한 좌표가 아닙니다." })),
+        )
+            .into_response();
+    }
+    let is_admin = user.role == "admin";
+    match db.delete_rear_camera_near(user.id, is_admin, payload.lat, payload.lng) {
+        Ok(deleted) => (StatusCode::OK, Json(json!({ "deleted": deleted }))).into_response(),
+        Err(err) => internal_error(err),
+    }
+}
+
 pub async fn delete_rear_camera(
     State(db): State<Database>,
     headers: HeaderMap,
@@ -2410,6 +2433,35 @@ pub async fn webhook_create_camera(
             Json(json!({ "status": if duplicate { "duplicate" } else { "created" }, "duplicate": duplicate, "camera": camera })),
         )
             .into_response(),
+        Err(err) => internal_error(err),
+    }
+}
+
+pub async fn webhook_delete_camera_near(
+    State((db, limiter)): State<(Database, RateLimiter)>,
+    headers: HeaderMap,
+    raw_body: String,
+) -> impl IntoResponse {
+    let user_id = match authenticate_webhook_user(&db, &limiter, &headers) {
+        Ok(uid) => uid,
+        Err(resp) => return resp,
+    };
+    let payload: DeleteCameraNearRequest = match parse_webhook_json(&raw_body) {
+        Ok(p) => p,
+        Err(msg) => {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response();
+        }
+    };
+    if !is_valid_kr_coord(payload.lat, payload.lng) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "대한민국 좌표 범위를 벗어났습니다." })),
+        )
+            .into_response();
+    }
+    let is_admin = db.is_user_admin(user_id);
+    match db.delete_rear_camera_near(user_id, is_admin, payload.lat, payload.lng) {
+        Ok(deleted) => (StatusCode::OK, Json(json!({ "status": "ok", "deleted": deleted }))).into_response(),
         Err(err) => internal_error(err),
     }
 }

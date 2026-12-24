@@ -34,6 +34,11 @@ cargo run --release
 
 > 전체 서버 스택(`caddy`, `webmail`, `sendmail`, `dovecot`, `rspamd`, `http`, `rocky-dns`)의 통합 인수인계 기록은 `../webmail/README.md`를 함께 참고한다. 민감 정보(비밀번호, API 키, 토큰)는 이 문서에 절대 기록하지 않는다.
 
+### [2026-12-24 #29] 모바일 앱 후면단속카메라 좌표 근접 삭제 API 추가 (`POST /api/cameras/delete-near` · `/api/webhook/camera/delete-near`)
+- **변경 파일**: `src/{models.rs,db.rs,handlers.rs,main.rs}`
+- **내용**: Android 앱(`v2.1.13` / `v1.7.13`)에서 잘못 제보한 후면단속카메라를 취소하거나 목록에서 삭제할 때 서버 공유 DB에서도 본인 제보 또는 관리자 권한으로 55m 반경 내 일치 지점을 동시 삭제할 수 있도록 세션 쿠키용 `POST /api/cameras/delete-near`와 Bearer 토큰용 `POST /api/webhook/camera/delete-near`를 추가.
+- **검증**: `cargo test --release` 통과, `delivery-earnings:arm64` 배포(`health=200`, 미인증 두 삭제 API 모두 `401` 차단), `/app/apk-local`(`v2.1.13`)·`/app/apk`(`v1.7.13`) 반영 확인.
+
 ### [2026-12-24 #28] 후면단속카메라 공공데이터포털 주간 자동 등록(`camera_sync.rs`) · 브이월드 좌표 검색 · EUC-KR CSV 자동 감지 (`?v=20261224`)
 - **생성·변경 파일**: `src/{camera_sync.rs,models.rs,db.rs,handlers.rs,main.rs}`, `static/{index.html,app.js}`
 - **내용**:

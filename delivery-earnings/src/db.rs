@@ -1939,6 +1939,39 @@ impl Database {
         Ok((created, false))
     }
 
+    pub fn is_user_admin(&self, user_id: i64) -> bool {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        conn.query_row(
+            "SELECT role FROM users WHERE id = ?1",
+            params![user_id],
+            |row| row.get::<_, String>(0),
+        )
+        .map(|r| r == "admin")
+        .unwrap_or(false)
+    }
+
+    pub fn delete_rear_camera_near(
+        &self,
+        user_id: i64,
+        is_admin: bool,
+        lat: f64,
+        lng: f64,
+    ) -> SqlResult<usize> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        let changed = if is_admin {
+            conn.execute(
+                "DELETE FROM rear_cameras WHERE ABS(lat - ?1) < 0.00050 AND ABS(lng - ?2) < 0.00060",
+                params![lat, lng],
+            )?
+        } else {
+            conn.execute(
+                "DELETE FROM rear_cameras WHERE user_id = ?1 AND ABS(lat - ?2) < 0.00050 AND ABS(lng - ?3) < 0.00060",
+                params![user_id, lat, lng],
+            )?
+        };
+        Ok(changed)
+    }
+
     pub fn delete_rear_camera(&self, user_id: i64, is_admin: bool, id: i64) -> SqlResult<bool> {
         let conn = self.conn.lock().expect("db lock poisoned");
         let changed = if is_admin {

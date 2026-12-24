@@ -46,22 +46,26 @@ object CameraSyncClient {
                 val body = resp.body?.string().orEmpty()
                 val root = JSONObject(body)
                 val arr = root.optJSONArray("cameras") ?: return CameraSyncResult(true, 0, db.countRearCameras(), "서버에 등록된 카메라가 없습니다.")
-                var added = 0
+                val list = ArrayList<RearCameraRecord>(arr.length())
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
-                    val id = db.insertRearCamera(
-                        lat = o.optDouble("lat", 0.0),
-                        lng = o.optDouble("lng", 0.0),
-                        roadName = o.optString("road_name", "후면단속 지점"),
-                        direction = o.optString("direction", ""),
-                        speedLimit = o.optInt("speed_limit", 50),
-                        source = "shared",
-                        memo = o.optString("memo", "")
+                    list.add(
+                        RearCameraRecord(
+                            id = 0L,
+                            lat = o.optDouble("lat", 0.0),
+                            lng = o.optDouble("lng", 0.0),
+                            roadName = o.optString("road_name", "후면단속 지점"),
+                            direction = o.optString("direction", ""),
+                            speedLimit = o.optInt("speed_limit", 50),
+                            source = "shared",
+                            memo = o.optString("memo", ""),
+                            createdAt = ""
+                        )
                     )
-                    if (id > 0L) added++
                 }
+                val synced = db.replaceSharedCameras(list)
                 val total = db.countRearCameras()
-                CameraSyncResult(true, added, total, "공유 DB 동기화 완료 (신규 ${added}개 · 전체 ${total}개)")
+                CameraSyncResult(true, synced, total, "공유 DB 동기화 완료 (공유 ${synced}개 · 전체 ${total}개)")
             }
         }.getOrElse {
             CameraSyncResult(false, 0, db.countRearCameras(), "오프라인 또는 연결 오류: ${it.message}")
@@ -91,6 +95,30 @@ object CameraSyncClient {
             }.toString()
             val req = Request.Builder()
                 .url("$base/api/cameras")
+                .header("Cookie", sessionCookie)
+                .header("Origin", base)
+                .header("X-Requested-With", "fetch")
+                .post(payload.toRequestBody(jsonMedia))
+                .build()
+            client.newCall(req).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
+    fun deleteNearOnServer(
+        serverUrl: String,
+        sessionCookie: String,
+        lat: Double,
+        lng: Double
+    ): Boolean {
+        if (sessionCookie.isBlank()) return false
+        return runCatching {
+            val base = serverUrl.trimEnd('/')
+            val payload = JSONObject().apply {
+                put("lat", lat)
+                put("lng", lng)
+            }.toString()
+            val req = Request.Builder()
+                .url("$base/api/cameras/delete-near")
                 .header("Cookie", sessionCookie)
                 .header("Origin", base)
                 .header("X-Requested-With", "fetch")

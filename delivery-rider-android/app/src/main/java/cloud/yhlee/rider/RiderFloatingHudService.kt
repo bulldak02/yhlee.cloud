@@ -117,11 +117,22 @@ class RiderFloatingHudService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_HIDE) {
-            stopSelf()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_HIDE -> {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_UPDATE_ALPHA -> {
+                applySavedAlpha()
+                return START_STICKY
+            }
         }
         return START_STICKY
+    }
+
+    private fun applySavedAlpha() {
+        val pct = store.getHudAlphaPct().coerceIn(25, 100)
+        rootView?.alpha = pct / 100f
     }
 
     private fun createOverlayView() {
@@ -135,6 +146,7 @@ class RiderFloatingHudService : Service() {
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = bg
+            alpha = store.getHudAlphaPct().coerceIn(25, 100) / 100f
             val hp = (10 * dp).toInt()
             val vp = (8 * dp).toInt()
             setPadding(hp, vp, hp, vp)
@@ -174,7 +186,27 @@ class RiderFloatingHudService : Service() {
             setOnClickListener { stopSelf() }
         }
 
+        val btnAlpha = TextView(this).apply {
+            text = "◐"
+            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 11.5f
+            setPadding((6 * dp).toInt(), (2 * dp).toInt(), (4 * dp).toInt(), (2 * dp).toInt())
+            setOnClickListener {
+                val cur = store.getHudAlphaPct()
+                val next = when {
+                    cur > 80 -> 70
+                    cur > 58 -> 50
+                    cur > 38 -> 30
+                    cur < 100 -> 100
+                    else -> 90
+                }
+                store.setHudAlphaPct(next)
+                applySavedAlpha()
+            }
+        }
+
         topRow.addView(tvHeader)
+        topRow.addView(btnAlpha)
         topRow.addView(btnToggle)
         topRow.addView(btnClose)
         container.addView(topRow)
@@ -211,11 +243,18 @@ class RiderFloatingHudService : Service() {
         btnRow.addView(chipCook)
         btnRow.addView(chipDeliver)
         btnRow.addView(chipPause)
-        btnRow.addView(makeChip("📷", "#BE123C") {
+        val camChip = makeChip("📷", "#BE123C") {
             startService(Intent(this, RiderRideService::class.java).apply {
                 action = RiderRideService.ACTION_REPORT_CAMERA
             })
-        })
+        }
+        camChip.setOnLongClickListener {
+            startService(Intent(this, RiderRideService::class.java).apply {
+                action = RiderRideService.ACTION_UNDO_LAST_CAMERA
+            })
+            true
+        }
+        btnRow.addView(camChip)
         expandedBox.addView(btnRow)
         container.addView(expandedBox)
 
@@ -403,6 +442,7 @@ class RiderFloatingHudService : Service() {
     companion object {
         const val ACTION_SHOW = "cloud.yhlee.rider.HUD_SHOW"
         const val ACTION_HIDE = "cloud.yhlee.rider.HUD_HIDE"
+        const val ACTION_UPDATE_ALPHA = "cloud.yhlee.rider.HUD_UPDATE_ALPHA"
 
         @Volatile
         var isShowing: Boolean = false

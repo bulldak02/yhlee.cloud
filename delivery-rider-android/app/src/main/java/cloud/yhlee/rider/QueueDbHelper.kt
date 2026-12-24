@@ -201,6 +201,62 @@ class QueueDbHelper(context: Context) : SQLiteOpenHelper(context, "rider_queue.d
         return out
     }
 
+    fun replaceSharedCameras(items: List<RearCameraRecord>): Int {
+        val wdb = writableDatabase
+        var inserted = 0
+        wdb.beginTransaction()
+        try {
+            wdb.delete("rear_cameras", "source = ?", arrayOf("shared"))
+            for (item in items) {
+                if (item.lat !in 32.5..39.2 || item.lng !in 124.0..132.5) continue
+                var dup = false
+                wdb.rawQuery(
+                    "SELECT id FROM rear_cameras WHERE ABS(lat - ?) < 0.00045 AND ABS(lng - ?) < 0.00055 LIMIT 1",
+                    arrayOf(item.lat.toString(), item.lng.toString())
+                ).use { c ->
+                    dup = c.moveToFirst()
+                }
+                if (dup) continue
+                val cv = ContentValues().apply {
+                    put("lat", item.lat)
+                    put("lng", item.lng)
+                    put("road_name", item.roadName.trim().ifBlank { "후면단속 지점" }.take(80))
+                    put("direction", item.direction.trim().take(40))
+                    put("speed_limit", item.speedLimit.coerceIn(20, 120))
+                    put("source", "shared")
+                    put("memo", item.memo.trim().take(120))
+                }
+                if (wdb.insert("rear_cameras", null, cv) > 0L) inserted++
+            }
+            wdb.setTransactionSuccessful()
+        } finally {
+            wdb.endTransaction()
+        }
+        return inserted
+    }
+
+    fun getLatestUserRearCamera(): RearCameraRecord? {
+        readableDatabase.rawQuery(
+            "SELECT id, lat, lng, road_name, direction, speed_limit, source, memo FROM rear_cameras WHERE source = 'user' ORDER BY id DESC LIMIT 1",
+            null
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            return RearCameraRecord(
+                id = c.getLong(0),
+                lat = c.getDouble(1),
+                lng = c.getDouble(2),
+                roadName = c.getString(3).orEmpty(),
+                direction = c.getString(4).orEmpty(),
+                speedLimit = c.getInt(5),
+                source = c.getString(6).orEmpty(),
+                memo = c.getString(7).orEmpty()
+            )
+        }
+    }
+
+    fun deleteRearCamera(id: Long): Int =
+        writableDatabase.delete("rear_cameras", "id = ?", arrayOf(id.toString()))
+
     fun countRearCameras(): Int {
         readableDatabase.rawQuery("SELECT COUNT(*) FROM rear_cameras", null).use { c ->
             return if (c.moveToFirst()) c.getInt(0) else 0
