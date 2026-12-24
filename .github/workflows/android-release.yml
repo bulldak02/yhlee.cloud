@@ -192,8 +192,8 @@ jobs:
             exit 1
           fi
 
-      - name: Upload GitHub Release backup (rider-latest)
-        if: steps.check_secrets.outputs.ready == 'true'
+      - name: Upload GitHub Release backup (rider-latest, opt-in)
+        if: steps.check_secrets.outputs.ready == 'true' && vars.PUBLISH_GITHUB_RELEASE == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -319,8 +319,8 @@ jobs:
             exit 1
           fi
 
-      - name: Upload GitHub Release backup (ledger-latest)
-        if: steps.check_secrets.outputs.ready == 'true'
+      - name: Upload GitHub Release backup (ledger-latest, opt-in)
+        if: steps.check_secrets.outputs.ready == 'true' && vars.PUBLISH_GITHUB_RELEASE == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

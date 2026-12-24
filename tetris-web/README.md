@@ -20,7 +20,7 @@
 
 ## 실행 및 배포
 ```bash
-cd /Users/killsonic/docker
+cd <project-root>
 docker compose up -d --build tetris-web
 ```
 - 로컬 테스트: `http://127.0.0.1:8085/`
@@ -44,5 +44,5 @@ docker compose up -d --build tetris-web
 - **연동 수정**: `../docker-compose.yml` (`tetris-web` 서비스 추가), `../webmail/caddy/Caddyfile` (`tetris.yhlee.cloud` 블록 추가)
 - **핵심 주의사항**:
   - `src/engine.rs`와 `static/game.js`의 `Mulberry32`, `SevenBag`, `SHAPES`, `KICKS_I`/`KICKS_JLSTZ`, 점수 공식은 1:1 동일하게 유지해야 서버 리플레이 검증이 일치한다.
-  - 외부 `https://tetris.yhlee.cloud/` 접속을 위해서는 도메인 DNS에 `tetris` A 레코드(`220.121.214.76`) 등록이 필요하다(등록 후 Caddy가 자동 TLS 발급).
+  - 외부 `https://tetris.yhlee.cloud/` 접속을 위해서는 도메인 DNS에 `tetris` A 레코드(`<PUBLIC_IP>`) 등록이 필요하다(등록 후 Caddy가 자동 TLS 발급).
 - **검증**: Rust 단위 테스트 6/6 통과, `tetris-web:arm64` 하드닝(`ro=true`, `capDrop=[ALL]`, `no-new-privileges`, `128m`, `pids=64`, `appuser`) 확인, CSRF(`403`)·XSS 닉네임(`400`)·위조 배치(`422`)·세션 재사용(`401`) 차단 확인.

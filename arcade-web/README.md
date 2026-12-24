@@ -16,7 +16,7 @@
 
 ## ROM / 스크린샷 넣는 방법
 ```text
-/Users/killsonic/docker/arcade-web/
+<project-root>/arcade-web/
 ├── roms/
 │   ├── arcade/    # FBNeo 아케이드 .zip + neogeo.zip / pgm.zip 등 BIOS
 │   ├── mame/      # MAME 2003+ .zip
@@ -32,7 +32,7 @@ ROM 파일을 위 폴더에 복사한 뒤 웹 런처 상단의 **🔄 롬 재스
 
 ## 실행 및 배포
 ```bash
-cd /Users/killsonic/docker
+cd <project-root>
 docker compose up -d --build arcade-web
 ```
 - 맥 로컬 접속: `http://127.0.0.1:8086/`
@@ -73,7 +73,7 @@ docker compose up -d --build arcade-web
 ### [2026-12-21 #16] 영웅전설 4: 주홍물방울 (PC DOS 한글판) 패키징·등록 및 대용량 ROM 청크 스트리밍 업그레이드
 - **변경 파일**: `Cargo.toml`, `src/{catalog.rs,handlers.rs}`, `static/{app.js,index.html}`, `../webmail/caddy/Caddyfile`
 - **내용**:
-  - **IBM PC MS-DOS 한글판 확인 및 클린 패키징 (`dos/loh4_kr.zip`, `420 MB`)**: 외장 M.2 SSD에 복사된 `loh4_kr/`(만트라 IBM PC MS-DOS판 `ED4` + Windows 전용 `ed4_expansion` + 불필요한 `np2kai_bios.zip` + 중복 `EFFECT/EFFECT.zip` 393MB) 원본 폴더를 스캔 오염 방지용으로 `mame/roms/` 밖(`/Volumes/m2 ssd/mac/mame-server/raw_backup/loh4_kr`)으로 안전 보관하고, 순수 DOS 실행용 `mame/roms/dos/loh4_kr.zip`(257개 파일, AppleDouble `._*`·중첩 ZIP 제거)을 생성.
+  - **IBM PC MS-DOS 한글판 확인 및 클린 패키징 (`dos/loh4_kr.zip`, `420 MB`)**: 외장 M.2 SSD에 복사된 `loh4_kr/`(만트라 IBM PC MS-DOS판 `ED4` + Windows 전용 `ed4_expansion` + 불필요한 `np2kai_bios.zip` + 중복 `EFFECT/EFFECT.zip` 393MB) 원본 폴더를 스캔 오염 방지용으로 `mame/roms/` 밖(`<external-ssd>/mac/mame-server/raw_backup/loh4_kr`)으로 안전 보관하고, 순수 DOS 실행용 `mame/roms/dos/loh4_kr.zip`(257개 파일, AppleDouble `._*`·중첩 ZIP 제거)을 생성.
   - **BGM 경로(`GAME.INI`)·`DRIVER.EXE` MSCDEX 보정·`SBPRO.COM` 교체 & 무압축 `.RAW` 저장**:
     - `DRIVER.EXE`가 `INT 2Fh/AX=1500h`(MSCDEX CD-ROM) 0대 반환 시 `"Music System Installation Failed"`로 종료하던 체크(`Seg2:0x282`, 파일 오프셋 `0x7682`)를 드라이브 `'C'`부터 탐색하도록 패치(`b8 63 00` + `NOP`×11)하고, `ED4/GAME.INI` 끝 드라이브 문자를 `'D'→'C'`로 보정(`0x0220 / IRQ 7 / DMA 1`).
     - DOSBox-Pure WASM 실구동에서 `SB16.COM`(16-bit HDMA)이 첫 BGM 재생 시 타이틀 페이드인 직후 정지하는 현상을 확인해, 만트라 `SETUP.EXE` 방식과 동일하게 **`SOUNDRV.COM`을 내장 `SBPRO.COM`(Sound Blaster Pro 8-bit DMA 1)으로 교체**해 BGM·효과음·화면 진입을 모두 안정화.
@@ -123,7 +123,7 @@ docker compose up -d --build arcade-web
 ### [2026-12-14 #10] 외장 M.2 SSD 113종 검증 롬셋 읽기 전용 마운트, 103종 한글 사전 완성 및 다중 BIOS/디바이스/부모롬 자동 주입
 - **변경 파일**: `../docker-compose.yml`, `src/{catalog.rs,db.rs}`, `static/{index.html,player.html,app.js,player.js}`
 - **내용**:
-  - **외장 M.2 SSD 단일 원본 공유 (`:ro`)**: `../docker-compose.yml`에 `"/Volumes/m2 ssd/mac/mame-server/mame/roms:/app/roms/fbneo_m2:ro"`를 추가하고 `mem_limit`을 `256m → 512m`으로 상향(80MB+ 대용량 Neo Geo 롬 동시 스트리밍 안정화). 내장 SSD `roms/mame/`·`roms/arcade/`에 중복 보관되던 약 `1.16 GB`의 동일 롬을 정리해 단일 원본으로 통일(`wboy.zip`, `hsf2.zip`, `celeste_classic.gba`, 기존 BIOS 유지).
+  - **외장 M.2 SSD 단일 원본 공유 (`:ro`)**: `../docker-compose.yml`에 `"${ARCADE_EXTERNAL_ROMS_DIR}:/app/roms/fbneo_m2:ro"`(외장 M.2 SSD 롬 경로는 루트 `.env`로 분리)를 추가하고 `mem_limit`을 `256m → 512m`으로 상향(80MB+ 대용량 Neo Geo 롬 동시 스트리밍 안정화). 내장 SSD `roms/mame/`·`roms/arcade/`에 중복 보관되던 약 `1.16 GB`의 동일 롬을 정리해 단일 원본으로 통일(`wboy.zip`, `hsf2.zip`, `celeste_classic.gba`, 기존 BIOS 유지).
   - **다중 BIOS·디바이스·부모롬 Emscripten FS 자동 주입**: `catalog.rs` `is_known_bios()`에 `ym2413`, `votrsc01a`, `m68705p5`, `namco62`, `tms320c32`를 추가하고, `bios_name` 쉼표 구분 다중 지정(예: `polepos`=`namco51,namco52,namco53,namco54`, `xevious`=`namco50,namco51,namco54`, `gradius2a`=`vulcan`)을 `app.js`→`player.js`(`Promise.all` 후 `mod.FS.writeFile`)로 병렬 주입. `db.rs` `get_bios_rel_path()`는 BIOS 우선(`ORDER BY is_bios DESC`)으로 분할 클론의 부모 롬(`vulcan.zip`)도 해석 가능하게 확장(기존 경로 경계·알파벳 화이트리스트 유지).
   - **한글 사전 61종 추가 및 코어·자동숨김 보정**: `mk`, `mk2`, `nbajam`을 `fbneo`로 정정하고 `mk3`, `ssf2`, `hsf2`, `svcplus`, `darius/2`, `gradius/2a/3`, `vulcan`, `guwange`, `polepos/2`, `starwars`, `tempest` 등 누락 61종 한글 메타데이터 완비(전체 103종 한글명 100%). WASM 미지원 3D 게임(`mk4`)과 불완전 16자+ HEX 임시 파일 2종 자동 숨김 처리.
 - **검증**: `node --check`, `cargo test` 포함 `arcade-web:arm64` 재빌드·배포(`103 visible, 3 auto-hidden, 47 BIOS`), 103종 전체 한글 제목·12종 보조 BIOS/디바이스/부모롬 DB 해석 누락 0건, 비로그인 `/api/games`·`/player`·`/api/bios/neogeo.zip` `401` 차단, 전체 7개 HTTPS 도메인 정상 및 `docker builder prune -af`(`1.14 GB` 회수) 확인.

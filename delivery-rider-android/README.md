@@ -17,7 +17,7 @@
 Android `build-tools`(`aapt2`)가 x86_64 바이너리이므로 Apple Silicon Mac에서는 `--platform linux/amd64`로 빌드한다. 기존 서명 키(`release.keystore`, 로컬 `0600` 보관)를 유지해야 데이터 삭제 없이 덮어쓰기 업데이트가 가능하다.
 
 ```bash
-cd /Users/killsonic/docker/delivery-rider-android
+cd <project-root>/delivery-rider-android
 # 로컬 .keystore_pass 파일(권한 0600)을 BuildKit 시크릿으로 주입해 이미지 레이어에 암호가 남지 않도록 빌드
 docker build --platform linux/amd64 \
   --secret id=keystore_pass,src=./.keystore_pass \
@@ -46,26 +46,26 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 - **내용**:
   - **백그라운드 감지·사전 다운로드 (`AppUpdater.kt`, `AppUpdateWorker.kt`, `BootReceiver.kt`)**: `WorkManager` 4시간 주기(재부팅 후 자동 재등록) 및 앱 복귀 시(30분 스로틀) `GET /api/webhook/app/info`의 `web` 버전을 확인하고, 새 `version_code` 감지 시 백그라운드에서 서명 APK 자동 다운로드 + ZIP 헤더·SHA-256 무결성 검증 완료 후 알림(`📦 배달장부 웹 연동 vX.Y.Z 준비됨`)과 홈 상단 원탭 업데이트 배너 표시.
   - **설정 허브 수동 확인 + 원탭 설치 (`FileProvider` + `REQUEST_INSTALL_PACKAGES`)**: `⚙️ 설정` 허브에 현재 버전·자동 확인 상태 카드 및 `지금 업데이트 확인 · 다운로드` 버튼 추가, 최초 1회 출처 허용 후 복귀 시 자동 설치 창 실행.
-- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 서명 빌드(`v1.7.18`, `2,244,388 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`)·SHA-256 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 반영(키스토어 미복사), `docker builder prune -af`(내장 SSD 여유 `37 GiB`) 확인.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 서명 빌드(`v1.7.18`, `2,244,388 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`)·SHA-256 통과, `delivery-earnings` `/app/apk` 및 `<external-ssd>/delivery-rider-apk/` 반영(키스토어 미복사), `docker builder prune -af`(내장 SSD 여유 `37 GiB`) 확인.
 
 ### [2026-12-24 #34] `v1.7.17` (`versionCode 36`) 배민 마이페이지 자동수집 오차단 버그 수정 + 서버 동기화 직후 홈 자동 새로고침
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/java/cloud/yhlee/rider/{RiderAccessibilityService,RiderNotificationService,RetryWorker,MainActivity}.kt`
 - **내용**:
   - **배민 마이페이지 오차단 버그 수정 (`RiderAccessibilityService.kt`)**: 로컬 `v2.1.17`과 동일하게 마이페이지 하단 `"정산내역"` 메뉴 버튼과 React Native 백그라운드 지도 스택에 의한 오차단 제거(`isStrictSettlementDetailScreen`, `isForegroundMapScreen`), 지도 `오늘 수입` `SharedPreferences` 영구 캐시, `오늘`/`어제`/`마이페이지`/`배달내역` 클릭 추적 및 즉시 재스캔 추가.
   - **서버 동기화 직후 홈 대시보드 즉시 자동 갱신 (`RiderAccessibilityService`, `RiderNotificationService`, `RetryWorker`, `MainActivity`)**: 웹훅 전송 성공 시 `RiderAccessibilityService.notifyServerSynced()`로 타임스탬프를 갱신하고, `MainActivity`의 `onResume()`·`rideTicker`(1초 주기)가 새 동기화를 감지하는 즉시 `fetchDashboardAsync(force = true)`를 실행해 앱 복귀 직후 네트워크 응답 지연으로 구 데이터가 남던 현상 해결.
-- **검증**: 실기기 덤프 7종 단위 검증 통과, `--platform=linux/amd64` 기존 `release.keystore` 서명 빌드(`v1.7.17`, `2,232,036 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 반영(키스토어 미복사), `docker builder prune -af`(내장 SSD 여유 `36 GiB`) 확인.
+- **검증**: 실기기 덤프 7종 단위 검증 통과, `--platform=linux/amd64` 기존 `release.keystore` 서명 빌드(`v1.7.17`, `2,232,036 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk` 및 `<external-ssd>/delivery-rider-apk/` 반영(키스토어 미복사), `docker builder prune -af`(내장 SSD 여유 `36 GiB`) 확인.
 
 ### [2026-12-24 #33] `v1.7.16` (`versionCode 35`) 후면단속카메라 내비게이션형 전방 예측 경고 + 제보 시 주행 방위각 자동 기록
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/java/cloud/yhlee/rider/RiderRideService.kt`
 - **내용**: 로컬 `v2.1.16`과 동일하게 `RiderRideService.checkRearCameras`를 내비게이션형 전방 예측 엔진(전방 코리더 `≤ 38°`/측면 `≤ 50~70m` + 단속 방위각 `≤ 55°` 일치 + 실제 접근·속도 `≥ 10km/h` + 통과 후 60초 잠금 + 이동 GPS `2s/8m` + 1차 예고·2차 과속 시만 감속 경고)으로 전면 교체하고, `reportCurrentCamera()` 원터치 제보 시 현재 진행 방위각을 자동 저장하도록 개선.
-- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.16`, `2,230,884 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 동시 반영(키스토어 미복사), `docker builder prune -af`(내장 SSD 여유 `35 GiB`) 확인.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.16`, `2,230,884 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk` 및 `<external-ssd>/delivery-rider-apk/` 동시 반영(키스토어 미복사), `docker builder prune -af`(내장 SSD 여유 `35 GiB`) 확인.
 
 ### [2026-12-24 #32] `v1.7.15` (`versionCode 34`) 운행 종료 서버 전송 스레드 조기 취소 버그 수정 + 15초 자동 임시저장·중단 자동복구
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/java/cloud/yhlee/rider/{RiderRideStateBus,RiderRideService,MainActivity}.kt`
 - **내용**:
   - **운행 종료 서버 전송 유실 버그 수정 (`RiderRideService.kt`)**: `stopSessionAndUpload()`가 `/api/webhook/ride` 전송을 `bgExecutor`에 넣자마자 즉시 `stopSelf()` → `onDestroy()` → `bgExecutor.shutdownNow()`를 호출해 전송·재전송 대기열 적재가 중도 취소되던 버그 수정. 서버 응답 또는 `QueueDbHelper` 대기열 저장이 끝난 뒤에만 `stopSelf()`를 호출하고 `onDestroy()`는 graceful `bgExecutor.shutdown()`으로 변경.
   - **15초 자동 임시저장 및 앱 업데이트·강제종료 자동복구 (`RiderRideStateBus.kt`, `RiderRideService.kt`, `MainActivity.kt`)**: 운행 중 15초마다·단계 변경마다 `filesDir/active_rider_draft.json`에 원자적 저장하고, 앱 업데이트나 OS 강제종료로 미저장된 운행이 남아 있으면 다음 실행(`MainActivity.onCreate`) 또는 다음 운행 시작 시 서버로 자동 복구 전송(실패 시 재전송 대기열 적재).
-- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.15`, `2,228,956 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 동시 반영(키스토어 미복사), `docker builder prune -af`(내장 SSD 여유 `37 GiB`) 확인.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.15`, `2,228,956 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk` 및 `<external-ssd>/delivery-rider-apk/` 동시 반영(키스토어 미복사), `docker builder prune -af`(내장 SSD 여유 `37 GiB`) 확인.
 
 ### [2026-12-24 #31] `v1.7.14` (`versionCode 33`) 배민 마이페이지 자동수집·배달내역 재스캔 + 당일 다회 운행 1개 통합 지도·동영상 생성
 - **변경 파일**: `app/build.gradle.kts`, `gradle.properties`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/java/cloud/yhlee/rider/{RiderAccessibilityService,ApiClient,RiderRouteVideoExporter,RiderRouteMapView,MainActivity}.kt`
@@ -73,113 +73,113 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
   - **배민 수익 누락 해결 (`RiderAccessibilityService.kt`)**: 로컬 `v2.1.14`와 동일하게 배민 지도 `오늘 수입` 캐싱 + `마이페이지` 안전 파싱(3중 날짜 검증) + `배달내역` 로딩 지연 시 `650ms` 1회 자동 재스캔(`700ms` 빠른 간격) + 과거 영수증 상세 `isReceiptDetail` 오인 차단 적용.
   - **당일 다회 운행 1개 통합 지도·동영상 (`ApiClient.kt`, `RiderRouteVideoExporter.kt`, `RiderRouteMapView.kt`, `MainActivity.kt`)**: `GET /api/webhook/rides-by-date/:work_date`(`fetchRidesByDate`, 개별 조회 폴백 포함) + `mergeDailyDetails`(세션 경계 `[lat, lng, 1]` break 플래그·연속 마커 번호·시간/거리 합산) 추가. `운행` 탭 상단 `🎬 오늘 운행 전체 통합` 버튼, 날짜별 통합 카드, 개별 지도 다이얼로그 내 `🔗 전체 N회 통합` 전환 버튼 제공.
   - **빌드 안정화 (`gradle.properties`)**: `org.gradle.workers.max=2` 추가.
-- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.14`, `2,226,600 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 동시 반영(키스토어 미복사), `docker builder prune -af` 확인.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.14`, `2,226,600 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk` 및 `<external-ssd>/delivery-rider-apk/` 동시 반영(키스토어 미복사), `docker builder prune -af` 확인.
 
 ### [2026-12-24 #30] `v1.7.13` (`versionCode 32`) 미니 HUD 투명도 실시간 조절 + 잘못 제보한 후면단속 지점 취소·목록 삭제·동기화 정리
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/java/cloud/yhlee/rider/{SecureStore,RiderFloatingHudService,QueueDbHelper,ApiClient,RiderRideService,MainActivity}.kt`
 - **내용**: 로컬 `v2.1.13`과 동일하게 ① HUD 상단 `◐` 원터치 투명도 순환(`90→70→50→30→100%`) 및 앱 내 `🪟 미니HUD` 길게 누르기/`후면단속 · HUD 설정` 실시간 `SeekBar(25~100%)` 조절 ② HUD `📷` 길게 누르기(`ACTION_UNDO_LAST_CAMERA`)·`↩️ 방금 제보 취소`·`📋 등록 지점 보기 · 삭제`로 폰과 서버(`POST /api/webhook/camera/delete-near`) 동시 삭제 ③ `QueueDbHelper.replaceSharedCameras` 트랜잭션 교체로 웹에서 삭제된 지점의 폰 캐시 자동 정리 적용.
-- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.13`, `2,219,168 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 동시 반영(키스토어 미복사), `docker builder prune -af`(`4.518 GB` 회수, 내장 SSD 여유 `35 GiB`) 확인.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.13`, `2,219,168 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk` 및 `<external-ssd>/delivery-rider-apk/` 동시 반영(키스토어 미복사), `docker builder prune -af`(`4.518 GB` 회수, 내장 SSD 여유 `35 GiB`) 확인.
 
 ### [2026-12-24 #29] `v1.7.12` (`versionCode 31`) 배민 대기화면 `배달중` 고정 버그 수정 · 콜 수락 후 운행 시작 즉시 감지 · 수동 전환 자동 복귀 보강
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/java/cloud/yhlee/rider/{RiderRideStateBus,RiderAccessibilityService,RiderRideService}.kt`
 - **내용**: 로컬 `v2.1.12`와 동일하게 ① 배민 실시간 대기 지도(`지도`+`NAVER`)의 하단 시트 `프로모션`/`배달미션`/`마이페이지`가 `NON_RIDE_SCREEN_MARKERS`에 걸려 `배달중 → 콜대기` 복귀를 막던 버그 수정(`!isLiveMapScreen && ctas.isEmpty()`, `looksLikeMissionScreen` 실시간 지도 제외) ② `신규배차를 켜고`·`대기 주문은 온라인 상태에서만`·지도 단독 `오프라인` 대기 감지 추가 ③ `startSession()` `lastPhaseSwitchMs = 0L` + `requestImmediatePhaseScan()`(`0ms`/`800ms`) + 시작 15초 내 빠른 스캔(`200~500ms`)으로 콜 수락 후 운행 시작 시 즉시 활성 주문 감지 ④ 수동 전환 시 `activeOrderPlatform` 초기화, 동일 단계 확인 시 25초 보호 즉시 해제, 명시적 완료 팝업 `bypassClickHold = true` 적용.
-- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.12`, `2,214,848 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 동시 반영(키스토어 미복사), `docker builder prune -af`(`2.728 GB` 회수, 내장 SSD 여유 `37 GiB`) 확인.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.12`, `2,214,848 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk` 및 `<external-ssd>/delivery-rider-apk/` 동시 반영(키스토어 미복사), `docker builder prune -af`(`2.728 GB` 회수, 내장 SSD 여유 `37 GiB`) 확인.
 
 ### [2026-12-23 #28] `v1.7.11` (`versionCode 30`) 공식 완료건수 우선 일치 · 유령 중복 카운트 차단 · 배터리 절전 최적화 (GPS·HUD·접근성·메일 SSE)
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/{res/xml/accessibility_service_config.xml,java/cloud/yhlee/rider/{RiderRideStateBus,RiderRouteVideoExporter,MainActivity,RiderRideService,RiderFloatingHudService,RiderAccessibilityService,MailPushClient,MailPushService}.kt}`
 - **내용**:
   - 로컬 `v2.1.11`과 동일하게 ① 동영상·PNG·동선 지도 모달에서 당일 공식 건수(`detail.dayDeliveries > 0`) 우선 적용 ② `RiderRideStateBus` 배달 완료 후 25초 `WAIT_CALL → DELIVERING` 유령 역전환 차단 ③ `RiderRideService` `GPS_PROVIDER`(`4s / 12m`) 단독 사용(`NETWORK_PROVIDER` 폴백 전용화)으로 `Google Play 서비스` 백그라운드 부하 제거 및 알림바 `15초` 주기화 ④ `RiderFloatingHudService` 화면 꺼짐(`ACTION_SCREEN_OFF`) 시 갱신·HTTP 폴링 완전 정지 및 화면 켜짐 시 적응형 주기(운행 `1s`/HTTP `45s`, 대기 `5s`/HTTP `120s`) ⑤ `RiderAccessibilityService` 화면 꺼짐 즉시 반환 + IPC 전 스로틀(`0ms`/`500ms`/`1.1s`/`3.5s`) + `notificationTimeout="500"` 적용.
   - **메일 실시간 SSE 절전 (`MailPushClient.kt`, `MailPushService.kt`)**: 서버 `webmail` `/api/push/stream` `240s` 사이클 / `45s` keepalive 전환에 맞춰 `readTimeout`을 `90s`, 정상 재연결 대기를 `2s`로 조정해 모바일 LTE 라디오 깨어남 빈도를 약 1/3~1/4로 축소(새 메일 즉시 푸시 유지).
-- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.11`, `2,213,696 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 동시 반영(키스토어 미복사), `docker builder prune -af`(`4.561 GB` 회수, 내장 SSD 여유 `35 GiB`) 확인.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.11`, `2,213,696 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk` 및 `<external-ssd>/delivery-rider-apk/` 동시 반영(키스토어 미복사), `docker builder prune -af`(`4.561 GB` 회수, 내장 SSD 여유 `35 GiB`) 확인.
 
 ### [2026-12-23 #27] `v1.7.10` (`versionCode 29`) 동영상 하단 운행 요약표 아웃트로 및 전 화면 시·분 단위 통일
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/java/cloud/yhlee/rider/{MainActivity,RiderRouteVideoExporter}.kt`
 - **내용**: 로컬 `v2.1.10`과 동일하게 동영상 마지막 4초 하단 아웃트로 카드에 `운행시간 · 콜대기 · 조리대기 · 배달중` 4열 요약표(시·분 변환) + 3색 비율 바 + `yhlee.cloud` + `주행거리 · 완료건수`를 통합 표시하고, 운행 목록·실시간 타이머·동선 지도 모달·PNG 공유 카드의 모든 시간 표기를 `formatDurHM` 시·분 단위로 통일.
-- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.10`, `2,213,168 bytes`), `unzip -tq`·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 동시 반영(키스토어 미복사), `docker builder prune -af`(`4.516 GB` 회수, 내장 SSD 여유 `35 GiB`) 확인.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.10`, `2,213,168 bytes`), `unzip -tq`·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `<external-ssd>/delivery-rider-apk/` 동시 반영(키스토어 미복사), `docker builder prune -af`(`4.516 GB` 회수, 내장 SSD 여유 `35 GiB`) 확인.
 
 ### [2026-12-22 #26] `v1.7.9` (`versionCode 28`) 동선 동영상·지도 8건 끊김(600점 GPS 상한) 근본 해결 · 기존 기록 자동 복원 · `yhlee.cloud` 엔딩 아웃트로 추가
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/java/cloud/yhlee/rider/{RiderRideStateBus,RiderRideService,RiderRouteVideoExporter,RiderRouteMapView}.kt`
 - **내용**: 로컬 `v2.1.9`와 동일하게 ① `trackPoints < 600` 컷오프 제거(`10,000점` 자동 데시메이션 + 저장 시 마커 정점 보존 `2,400점` 균등 리샘플링, 마커 상한 `800개`) ② 이미 잘려 저장된 과거 운행(38건 등) 자동 꼬리 복원(`reconstructTruncatedTail`) ③ 누적 거리(`cumDist`) 등속 재생·동적 길이(`14~24초`)·타일 예열 확장(마커 포함 최대 280장·`RGB_565`·`followZoom 14~16`)·`MediaCodec` `drain()` 안정화 ④ 영상 우하단 상시 `yhlee.cloud` 배지 + 마지막 3초 **`yhlee.cloud`** 아웃트로 시그니처 카드(PNG 푸터도 `yhlee.cloud` 통일) 및 `finishAndExport()` 중복 전송 차단 적용.
-- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.9`, `2,212,304 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 동시 반영(키스토어 미복사), `docker builder prune -af`(`4.516 GB` 회수, 내장 SSD 여유 `36 GiB`) 확인.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.9`, `2,212,304 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk` 및 `<external-ssd>/delivery-rider-apk/` 동시 반영(키스토어 미복사), `docker builder prune -af`(`4.516 GB` 회수, 내장 SSD 여유 `36 GiB`) 확인.
 
 ### [2026-12-16 #25] `v1.7.8` (`versionCode 27`) 주유 알림 파밍 확장 (`에스지에너지` · 우리카드 마스킹 `주식회사 에스*` · 멀티라인 알림 지원)
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/java/cloud/yhlee/rider/RiderNotificationService.kt`
 - **내용**: `classifyNotification` 주유 키워드에 `에스지에너지`, `에스오일`, 우리카드 마스킹 표기(`주식회사 에스*`, `주식회사에스*`, `(주)에스*`, `(주) 에스*`)를 추가하고 InboxStyle 멀티라인 알림(`Notification.EXTRA_TEXT_LINES`) 수집을 지원(서버 `delivery-earnings`에서 `에스지에너지`로 통합·중복 제거).
-- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.8`, `2,209,020 bytes`), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 동시 반영(외장 SSD 키스토어 제거), 빌드 캐시 정리(`4.49 GB` 회수, 내장 SSD 여유 `22 GiB`) 확인.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.8`, `2,209,020 bytes`), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `<external-ssd>/delivery-rider-apk/` 동시 반영(외장 SSD 키스토어 제거), 빌드 캐시 정리(`4.49 GB` 회수, 내장 SSD 여유 `22 GiB`) 확인.
 
 ### [2026-12-16 #24] `v1.7.7` (`versionCode 26`) 배민 2건 이상 묶음배달 고유 주문키 2줄 결합 및 다건 완료 팝업 감지 수정
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/java/cloud/yhlee/rider/RiderAccessibilityService.kt`
 - **내용**: 로컬 `v2.1.7`과 동일하게 배민 `주문정보` 2줄 결합 고유 주문키(`T2IV0000-6DW1` vs `T2IV0000-6C3B`, 폴백 `store:가게명`, 덤프 헤더 `ord=` 출력)를 적용해 1차 매장 픽업 후 2차 매장 이동 시 `조리대기 → 배달중`이 즉시 전환되도록 수정하고, 배민 다건 완료 팝업(`배달완료` + `배달료` + `배달 이어서 하기`) 감지 및 주문별 중복 없는 완료(+1)·전달 마커 기록을 추가.
-- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.7`, `2,208,884 bytes`), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 동시 반영(외장 SSD 키스토어 제거), 빌드 캐시 정리 확인.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.7`, `2,208,884 bytes`), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `<external-ssd>/delivery-rider-apk/` 동시 반영(외장 SSD 키스토어 제거), 빌드 캐시 정리 확인.
 
 ### [2026-12-15 #23] `v1.7.6` (`versionCode 25`) 배민커넥트 콜 수락·QR 픽업·배달중·타 앱 간섭 5대 버그 정밀 수정
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/java/cloud/yhlee/rider/{RiderRideStateBus,RiderAccessibilityService}.kt`
 - **내용**: 로컬 `v2.1.6`과 동일하게 ① 배민 하단 고정 안내문(`배차 수락시점부터...`) 오탐 제거 및 `OFFER_BUTTON_EXACT_LINES` 단독 줄 정확 매칭(`배달리스트` 대기 탭·배달 중 신규 배차 팝업 안전 차단) ② 배민 `ai-mode-delivery-status-cta-button` 최우선 수집(`isPrimaryContainer=true`) 및 동일 주문 잔상 역전환 방지 ③ QR/바코드 픽업 감지 및 스캔 직후 `전달 사진 촬영`/`전달지로 이동해주세요` 0.5초 즉시 `배달중` 전환 ④ `RiderRideStateBus.activeOrderPlatform` 기반 배민·쿠팡 타 앱 대기화면 간섭 차단을 반영.
-- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.6`, `2,208,364 bytes`), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 동시 반영(외장 SSD 키스토어 제거), 빌드 캐시 정리(`2.73 GB` 회수, 내장 SSD 여유 `24 GiB`) 확인.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.6`, `2,208,364 bytes`), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `<external-ssd>/delivery-rider-apk/` 동시 반영(외장 SSD 키스토어 제거), 빌드 캐시 정리(`2.73 GB` 회수, 내장 SSD 여유 `24 GiB`) 확인.
 
 ### [2026-12-15 #22] `v1.7.5` (`versionCode 24`) 배민커넥트 조리대기 자동감지 수정 (깊은 React Native 뷰 탐색 확장 · 콜 제안 팝업 오탐 차단)
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/java/cloud/yhlee/rider/RiderAccessibilityService.kt`
 - **내용**: 로컬 `v2.1.5`와 동일하게 React Native 중첩 깊이 `25 → 64`(노드 상한 `2500`, 클릭 탐색 `4 → 10`, 덤프 깊이 `d=/n=` 진단 표시) 확장, 조리 중 비활성 `PICKUP_COMPLETE`·`COOK_WAIT_STATUS_MARKERS` 감지 추가, 수락 전 콜 제안 팝업(`2건 모두 수락`/`모두 거절`) 배달중 오탐 차단 및 배민 대기 문구 `"가까운 배차를 찾고"` 보강.
-- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.5`, `2,206,788 bytes`), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 동시 반영(외장 SSD 키스토어 제거), 빌드 캐시 정리(`2.73 GB` 회수, 내장 SSD 여유 `24 GiB`) 확인.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.5`, `2,206,788 bytes`), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `<external-ssd>/delivery-rider-apk/` 동시 반영(외장 SSD 키스토어 제거), 빌드 캐시 정리(`2.73 GB` 회수, 내장 SSD 여유 `24 GiB`) 확인.
 
 ### [2026-12-13 #21] `v1.7.4` (`versionCode 23`) 지도·PNG(`1080×1560`)·타임랩스 MP4(**Full HD `1080×1920 @ 10 Mbps`**) 초고화질 업그레이드 및 글자 깨짐 해결
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/java/cloud/yhlee/rider/{RiderRouteMapView,RiderRouteVideoExporter,MainActivity}.kt`
 - **내용**: 로컬 `v2.1.4`와 동일하게 타일 바이리니어 보간(`FILTER_BITMAP_FLAG | DITHER_FLAG`) + 텍스트 `SUBPIXEL_TEXT_FLAG` + 선명한 `1.0~1.25×` 타일 배율을 적용하고, 이미지 저장을 백그라운드 브이월드 타일 선로딩 기반 **Full HD `1080×1560` 무손실 PNG**로, 영상 저장을 **Full HD `1080×1920 @ 10 Mbps` 30fps H.264 MP4**(180장 타일 선로딩, `720×1280 @ 6 Mbps` 안전 폴백 포함)로 업그레이드.
-- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.4`, `2,206,292 bytes`), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 동시 반영(외장 SSD 키스토어 제거), 빌드 캐시 정리(`3.1GB` 회수, 내장 SSD 여유 `13Gi`) 확인.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.4`, `2,206,292 bytes`), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `<external-ssd>/delivery-rider-apk/` 동시 반영(외장 SSD 키스토어 제거), 빌드 캐시 정리(`3.1GB` 회수, 내장 SSD 여유 `13Gi`) 확인.
 
 ### [2026-12-13 #20] `v1.7.3` (`versionCode 22`) 앱 내 브이월드 동선 지도 **`📸 이미지 저장(PNG)`** 및 하드웨어 **`🎬 타임랩스 동영상 저장(MP4)`** 탑재
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/java/cloud/yhlee/rider/{RiderRouteMapView,RiderRouteVideoExporter,MainActivity}.kt`
 - **내용**: 로컬 `v2.1.3`과 동일하게 운행 동선 지도 다이얼로그에 **`📸 이미지 (PNG)`** (`Pictures/배달장부/`) 및 내장 `MediaCodec(H.264)` + `MediaMuxer` 기반 **`🎬 동영상 (MP4)`** (`720×1280` 30fps, `Movies/배달장부/`, 브이월드 타일 사전 예열·부드러운 카메라 추적·실시간 건수/수익/거리 카운터·말풍선 팝업·줌아웃 피날레) 기능을 탑재.
-- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.3`, `2,202,168 bytes`), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 동시 반영, 빌드 캐시 정리(`3.1GB` 회수, 내장 SSD 여유 `14GiB`) 확인.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.3`, `2,202,168 bytes`), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `<external-ssd>/delivery-rider-apk/` 동시 반영, 빌드 캐시 정리(`3.1GB` 회수, 내장 SSD 여유 `14GiB`) 확인.
 
 ### [2026-12-13 #19] `v1.7.2` (`versionCode 21`) 2콜·3콜 묶음배달 조리대기·배달완료 자동감지 3대 버그 수정
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/java/cloud/yhlee/rider/{RiderRideStateBus,RiderAccessibilityService}.kt`
 - **내용**: 로컬 `v2.1.2`와 동일하게 ① 1차 매장 픽업 후 2차 매장(`매장 도착` CTA 또는 시트 접힘 `픽업 + 주문 번호`) 이동 시 주문코드 변경 감지로 즉시 `조리대기 → 배달중` 전환 및 1차 픽업 마커 기록 ② `"실제 배달을 완료하신 후 사진 촬영을 진행해 주세요."` 팝업의 `콜대기` 오전환 차단 + 영수증 화면(`상세 수입 내역`·`완료 시간`) 제외 ③ 다건 묶음배달 `다음 배달 시작하기` 팝업 시 `배달중` 유지 및 `completionKey` 기반 주문별 중복 없는 완료 카운트·전달 마커 기록 적용.
-- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.2`, `2,185,816 bytes`), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 동시 반영, 빌드 캐시 정리(`3.1GB` 회수, 내장 SSD 여유 `14GiB`) 확인.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.2`, `2,185,816 bytes`), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `<external-ssd>/delivery-rider-apk/` 동시 반영, 빌드 캐시 정리(`3.1GB` 회수, 내장 SSD 여유 `14GiB`) 확인.
 
 ### [2026-12-13 #18] `v1.7.1` (`versionCode 20`) 국토교통부 브이월드 지도 홈서버 프록시 연동 및 기기 캐시·OSM 폴백
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/java/cloud/yhlee/rider/{RiderRouteMapView,MainActivity}.kt`
 - **내용**: APK에 지도 API 키를 포함하지 않고 기존 Bearer 토큰 인증으로 홈서버 `/api/map-tiles/{z}/{x}/{y}.png?v=vw`에서 **국토교통부 브이월드** 타일을 수신·캐싱(`cacheDir/vworld_tiles` + `출처: 국토교통부 브이월드` 배지)하며, 오프라인·실패 시 OpenStreetMap으로 자동 폴백.
-- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.1`, `2,184,652 bytes`), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 동시 반영, 빌드 캐시 정리(`4.1GB` 회수, 내장 SSD 여유 `13GiB`) 확인.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.1`, `2,184,652 bytes`), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `<external-ssd>/delivery-rider-apk/` 동시 반영, 빌드 캐시 정리(`4.1GB` 회수, 내장 SSD 여유 `13GiB`) 확인.
 
 ### [2026-12-13 #17] `v1.7.0` (`versionCode 19`) 무료 실제 한국 도로 지도(OpenStreetMap) 위 픽업·배달 동선 뷰어 및 운행 상세 조회 연동
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/java/cloud/yhlee/rider/{RiderRideStateBus,RiderRouteMapView,ApiClient,MainActivity}.kt`
 - **내용**:
   - **네이티브 실제 도로 지도 뷰 (`RiderRouteMapView.kt`)**: 로컬 `v2.1.0`과 동일한 무료 OpenStreetMap 한국어 도로 타일(`LruCache 64장` + `cacheDir/osm_tiles` 디스크 캐시), HiDPI `scaleFactor` 보정 자동 맞춤·드래그 이동·확대/축소/전체 맞춤, 번호형 픽업(`🟨`)·전달(`⬛`)·후면단속(`🔴`) 배지, 마커 탭 말풍선 콜아웃 및 선택 구간 파란색 하이라이트 구현.
   - **운행 상세 서버 연동 (`ApiClient.fetchRideDetail`, `MainActivity`)**: `RiderRideStateBus` 이벤트 메타(`plat`/`seq`/`cook`/`tm`/`idx`)를 서버로 전송하고, **`🛵운행`** 탭의 각 운행 카드를 탭하면 `GET /api/webhook/ride/:id`로 상세 경로를 조회해 상단 다크 요약 배너 + 실제 도로 지도 다이얼로그를 표시.
-- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.0`, `2,182,784 bytes`), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 동시 반영, 빌드 캐시 정리(`3.1GB` 회수, 내장 SSD 여유 `14GiB`) 확인.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.0`, `2,182,784 bytes`), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `<external-ssd>/delivery-rider-apk/` 동시 반영, 빌드 캐시 정리(`3.1GB` 회수, 내장 SSD 여유 `14GiB`) 확인.
 
 ### [2026-12-13 #16] `v1.6.0` (`versionCode 18`) 메인 화면을 `배달장부 로컬` 스타일 실시간 수익 대시보드로 전면 개편 & 통합 `⚙️ 설정` 허브 분리
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/{res/layout/activity_main.xml,java/cloud/yhlee/rider/{ApiClient,MainActivity}.kt}`
 - **내용**:
   - **메인 화면 수익 중심 전면 개편 (`page_home`)**: 기존 5개 설정 카드를 모두 치우고 `배달장부 로컬`과 동일한 실시간 수익 대시보드(`오늘`·`어제`·`7일`·`이번 달`·`전체` + `◀ 전날 / 📅 날짜 선택 / 다음날 ▶` 하루 탐색, 실순이익/배달건수/건당평균/주유·정비/실시간 시급/주행 `원/km`/예상 세금 KPI, 배민·쿠팡 듀얼 비중 바, 월 목표 트래커, 5종 하단 탭 `수익`·`📅달력`·`주유`·`🔧정비`·`🛵운행`, 상단 `+ 수익`·`+ 주유·정비` 서버 직접 등록)로 개편.
   - **통합 `⚙️ 설정` 허브 분리 (`page_settings_hub`)**: 우측 상단 `⚙️ 설정` 버튼 안에 계정·주유 모드, 접근성 화면 수집, yhlee.cloud 메일 알림, 후면단속 DB/TTS, 전송·덤프 로그를 한곳에 모으고 하위 화면 뒤로가기가 설정 허브로 복귀하도록 계층 정리.
-- **검증**: XML↔Kotlin 127개 `R.id` 100% 일치 검증, 기존 `release.keystore` 동일 키 서명 빌드(`v1.6.0`, `2,169,260 bytes`, `748` 엔트리), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 동시 반영, 빌드 캐시 정리(`3.0GB` 회수, 내장 SSD 여유 `14GiB`) 확인.
+- **검증**: XML↔Kotlin 127개 `R.id` 100% 일치 검증, 기존 `release.keystore` 동일 키 서명 빌드(`v1.6.0`, `2,169,260 bytes`, `748` 엔트리), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `<external-ssd>/delivery-rider-apk/` 동시 반영, 빌드 캐시 정리(`3.0GB` 회수, 내장 SSD 여유 `14GiB`) 확인.
 
 ### [2026-12-13 #15] `v1.5.4` (`versionCode 17`) 콜 수락→매장 이동 즉시 `콜대기` 종료 + 배달 오토바이 상단 알림바·앱 아이콘 적용
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/{AndroidManifest.xml,res/{drawable/{ic_stat_scooter,ic_launcher_bg,ic_launcher_fg}.xml,mipmap-anydpi-v26/{ic_launcher,ic_launcher_round}.xml},java/cloud/yhlee/rider/{RiderRideStateBus,RiderAccessibilityService,RiderRideService}.kt}`
 - **내용**:
   - 로컬 `v2.0.5`와 동일하게 콜 수락·매장 이동 시작 시 즉시 `콜대기`를 종료(`배달중/픽업이동`, `pickedUp=false`로 픽업 전 취소 시 오카운트 차단)하고 쿠팡 배달 완료 팝업(`기본 수수료`)·배민 `새로운 대기배달` 감지를 보강.
   - 상단 상태바 포그라운드 알림 아이콘(`ic_stat_scooter.xml`)과 홈 화면·최근 앱 적응형 아이콘(`ic_launcher`, 다크 원형 배경 + 스카이블루 배달통 오토바이)을 추가해 로컬 버전(에메랄드)과 시각적으로 구분.
-- **검증**: 기존 `release.keystore` 동일 키 서명 빌드(`v1.5.4`, `2,131,216 bytes`, `748` 엔트리), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 동시 반영, 빌드 캐시 정리(내장 SSD 여유 `14GiB`) 확인.
+- **검증**: 기존 `release.keystore` 동일 키 서명 빌드(`v1.5.4`, `2,131,216 bytes`, `748` 엔트리), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `<external-ssd>/delivery-rider-apk/` 동시 반영, 빌드 캐시 정리(내장 SSD 여유 `14GiB`) 확인.
 
 ### [2026-12-13 #14] `v1.5.3` (`versionCode 16`) 쿠팡이츠 `밀어서 픽업 완료` 직후 접힌 화면 `고객님께 배달중` 즉시 전환 지원
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/java/cloud/yhlee/rider/RiderAccessibilityService.kt`
 - **내용**: 로컬 `v2.0.4`와 동일하게 쿠팡이츠 `밀어서 픽업 완료` 직후 접힌 시트에 표시되는 `고객님께 배달중` 헤더를 감지해 `조리대기 → 배달중`으로 즉시 전환하고, `가까운 주문을 찾는 중` 대기화면 및 쿠팡 활성 주문 마커(`배달목록`·`배달 방법`·`주문 번호`·`주문금액`)를 보강.
-- **검증**: 기존 `release.keystore` 동일 키 서명 빌드(`v1.5.3`, `2,127,535 bytes`, `743` 엔트리), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 동시 반영, 빌드 캐시 정리(내장 SSD 여유 `14GiB`) 확인.
+- **검증**: 기존 `release.keystore` 동일 키 서명 빌드(`v1.5.3`, `2,127,535 bytes`, `743` 엔트리), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `<external-ssd>/delivery-rider-apk/` 동시 반영, 빌드 캐시 정리(내장 SSD 여유 `14GiB`) 확인.
 
 ### [2026-12-13 #13] `v1.5.2` (`versionCode 15`) 배민·쿠팡 실제 덤프 기반 치명 버그 4종 완전 해결
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/{res/xml/accessibility_service_config.xml,java/cloud/yhlee/rider/RiderAccessibilityService.kt}`
 - **내용**:
   - 로컬 `v2.0.3`와 동일하게 ① `rootInActiveWindow.packageName` 검증 + `flagRetrieveInteractiveWindows` 보조 창 수집으로 플로팅 아이콘 홈화면 오인식 차단 ② 밑줄(`_`) 내부 태그 제외(`cleanLines`)로 배민 `배차대기중_상단_마이페이지_버튼` 감지 중단 버그 수정(쿠팡 `[desc]` 한글 텍스트 유지) ③ `button-base`/`TakePhotoGuideConfirm` 영문 컨테이너 내부 자식·부모 한글 텍스트 우선 추출 + `[CLICK]` 진단 로그 ④ `node.isVisibleToUser` CTA 필터 및 배민/쿠팡 실제 대기화면(`배차를 받아보세요`/`온라인 상태입니다`) 문구 반영 완료.
-- **검증**: 기존 `release.keystore` 동일 키 서명 빌드(`v1.5.2`, `2,127,287 bytes`, `743` 엔트리), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 동시 반영, 빌드 캐시 정리(내장 SSD 여유 `14GiB`) 확인.
+- **검증**: 기존 `release.keystore` 동일 키 서명 빌드(`v1.5.2`, `2,127,287 bytes`, `743` 엔트리), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `<external-ssd>/delivery-rider-apk/` 동시 반영, 빌드 캐시 정리(내장 SSD 여유 `14GiB`) 확인.
 
 ### [2026-12-13 #12] `v1.5.1` (`versionCode 14`) `매장 도착 → 조리대기 / 픽업 완료 → 배달중 / 전달 완료 → 콜대기` 하단 CTA 기반 정확 감지 전면 개선
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/{res/xml/accessibility_service_config.xml,java/cloud/yhlee/rider/{RiderAccessibilityService,RiderRideStateBus,RiderFloatingHudService}.kt}`
 - **내용**:
   - 로컬 `v2.0.2`와 동일하게 정적 주소 문구(`전달지`·`문 앞에`·`주문번호`·`운행 중`) 오탐을 완전히 제거하고, **실제 버튼 클릭(`event.source` 자식 노드 포함)** 과 **화면 최하단 활성 CTA 버튼(`isEnabled` 상속 확인 + Y좌표 하단 우선 + 슬라이드 버튼 포함, `450ms` 빠른 감지)** 기반으로 `매장 도착 → 조리대기`, `픽업 완료 → 배달중`, `전달/배달 완료 → 콜대기(+1건)` 전환을 정확히 구현.
   - 버튼 클릭 직후 10초 역전환 방지(`lastButtonClickFromPhase`), 묶음배달 완료 간격 25초, 접근성 `notificationTimeout="300"`, 플로팅 HUD 1초 실시간 갱신(서버 오늘 요약은 20초 주기 유지) 적용.
-- **검증**: 기존 `release.keystore` 동일 키 서명 빌드(`v1.5.1`, `2,125,759 bytes`, `743` 엔트리), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 동시 반영, 빌드 캐시 정리(내장 SSD 여유 `14GiB`) 확인.
+- **검증**: 기존 `release.keystore` 동일 키 서명 빌드(`v1.5.1`, `2,125,759 bytes`, `743` 엔트리), ZIP·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `<external-ssd>/delivery-rider-apk/` 동시 반영, 빌드 캐시 정리(내장 SSD 여유 `14GiB`) 확인.
 
 ### [2026-12-13 #11] 웹 연동 APK Pro 전면 업그레이드 — 실시간 GPS 운행·미니 HUD·후면단속 TTS·버튼 클릭 자동감지 (`v1.5.0`, `versionCode 13`)
 - **변경 파일**: `app/build.gradle.kts`, `app/src/main/{AndroidManifest.xml,res/{xml/accessibility_service_config.xml,layout/activity_main.xml},java/cloud/yhlee/rider/{SecureStore,QueueDbHelper,ApiClient,RiderAccessibilityService,MainActivity}.kt}`, 신규 클래스 `RiderRideStateBus.kt`, `RiderRideService.kt`, `RiderFloatingHudService.kt`, `out/{delivery-rider-notifier.apk,version.json}`
@@ -189,7 +189,7 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
   - **배민·쿠팡 전체 화면 + 버튼 클릭 자동감지(`RiderAccessibilityService`)**: `typeViewClicked` 추가, 화면 전체 텍스트 스캔, 이력 화면(`배달내역`/`정산내역`/`마이페이지`/`미션`) 오탐 제외, `픽업 완료`/`전달 완료` 클릭 즉시 `배달중`/`콜대기` 전환.
   - **드래그 가능 미니 플로팅 HUD(`RiderFloatingHudService`)**: 다른 앱 위에서 `GET /api/webhook/today-summary` 기반 오늘 실제 순수익·실시간 시급·현재 단계 스톱워치·주행거리·1탭 단계 전환(`콜대기`/`조리`/`배달`/`휴식`)·`📷 단속 제보` 제공.
   - **후면단속카메라 TTS 안전알림 & 서버 동기화**: `QueueDbHelper` DB `v2` 비파괴 업그레이드로 `rear_cameras` 테이블 추가, 300m/120m 한국어 TTS 음성 경고, 1탭 현위치 제보(`POST /api/webhook/camera`), 서버 공유 DB 불러오기(`GET /api/webhook/cameras`), 공공데이터 CSV 가져오기 지원.
-- **검증**: 기존 `release.keystore` 동일 키 서명 빌드(`v1.5.0`, `versionCode 13`, `2,122,979 bytes`), ZIP 무결성(`743` 엔트리)·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 동시 반영, Docker 빌드 캐시 정리 확인.
+- **검증**: 기존 `release.keystore` 동일 키 서명 빌드(`v1.5.0`, `versionCode 13`, `2,122,979 bytes`), ZIP 무결성(`743` 엔트리)·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk` 및 `<external-ssd>/delivery-rider-apk/` 동시 반영, Docker 빌드 캐시 정리 확인.
 - **운영 참고**: `accessibility_service_config.xml`에 `typeViewClicked`가 추가되었으므로, 기존 설치 기기에서 `v1.5.0` 덮어쓰기 업데이트 후 **접근성 권한을 1회 껐다가 다시 켜면** 버튼 클릭 즉시 감지가 바로 활성화된다.
 
 ### [2026-12-11 #10] 배민 `정산내역` 화면 미션 오인식 원천 차단 (`v1.4.2`, `versionCode 12`)
@@ -197,7 +197,7 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 - **내용**:
   - `looksLikeMissionScreen()`에서 `"정산내역"`·`"프로모션 정산"` 제거 및 `isSettlementScreen()` 명시 블랙리스트 신설, 카드·알림 거부어에 정산/공제/원천징수/계좌/입금 추가.
   - 미션보상금 100원 단위 검증(`amount % 100 == 0`) 및 `extractDateFromWindow()` 미래 지급예정일(`> today`) 배제 적용.
-- **검증**: 기존 `release.keystore` 동일 키 서명 빌드(`v1.4.2`, `2,093,307 bytes`), ZIP 무결성(`743` 엔트리)·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 동시 반영 확인.
+- **검증**: 기존 `release.keystore` 동일 키 서명 빌드(`v1.4.2`, `2,093,307 bytes`), ZIP 무결성(`743` 엔트리)·v2/v3 서명 블록 통과, `delivery-earnings` `/app/apk` 및 `<external-ssd>/delivery-rider-apk/` 동시 반영 확인.
 
 ### [2026-12-08 #9] 버튼 가독성 개선 — 기능별 고대비 컬러 및 순백색 굵은 글씨 적용 (`v1.3.3`, `versionCode 9`)
 - **변경 파일**: `app/src/main/res/layout/activity_main.xml`, `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`

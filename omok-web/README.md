@@ -16,7 +16,7 @@
 
 ## 실행 및 배포
 ```bash
-cd /Users/killsonic/docker
+cd <project-root>
 docker compose up -d --build auth-sso omok-web
 ```
 

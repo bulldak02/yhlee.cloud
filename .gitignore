@@ -14,11 +14,14 @@
 **/*.key
 **/*.crt
 **/.keystore_pass
+**/keystore.properties
+**/local.properties
 **/secrets/
 webmail/initial_users.txt
 webmail/rspamd/local.d/worker-controller.inc
 **/dovecot-users
 **/pending-users.json
+**/user-profiles.json
 **/push-tokens.json
 **/read-receipts.json
 
@@ -43,13 +46,17 @@ webmail/rspamd/local.d/worker-controller.inc
 **/*.apk
 **/*.aab
 **/*.ipa
+delivery-rider-android/out/
+delivery-ledger-android/out/
 
 # 4. Large Media, Game ROMs, Raw DATs & Portfolio PDFs
 arcade-web/roms/
+arcade-web/roms-external/
 arcade-web/media/
 arcade-web/tools/fbneo_arcade.dat
 docker_http/htdocs/files/*.pdf
 docker_http/backup/
+**/backup/
 
 # 5. Personal / Local-Only Top-Level Directories & Files
 /*.txt
@@ -67,5 +74,6 @@ mac-migration/
 *.bak
 *.old
 *.orig
+**/*.plist
 .idea/
 .vscode/

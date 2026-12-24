@@ -83,7 +83,7 @@ TLS를 종료한 뒤 내부 HTTP로 전달합니다.
 ### 1) 웹메일(Flask) 컨테이너
 
 ```powershell
-cd "C:\Users\PC\Documents\docker\webmail"
+cd "<windows-project-root>\webmail"
 docker build -t webmail:v9 .
 
 docker rm -f webmail
@@ -125,7 +125,7 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 docker rm -f caddy
 docker run -d --name caddy --network mailnet --restart unless-stopped `
   -p 80:80 -p 8081:80 -p 443:443 -p 8082:443 -p 443:443/udp `
-  -v "C:\Users\PC\Documents\docker\webmail\caddy\Caddyfile:/etc/caddy/Caddyfile:ro" `
+  -v "<windows-project-root>\webmail\caddy\Caddyfile:/etc/caddy/Caddyfile:ro" `
   -v caddy_data:/data -v caddy_config:/config `
   caddy:2-alpine
 ```
@@ -154,21 +154,21 @@ docker run -d --name http --network mailnet --restart unless-stopped `
   --security-opt no-new-privileges:true `
   --cap-drop ALL --cap-add NET_BIND_SERVICE --cap-add SETGID --cap-add SETUID `
   --memory 256m --pids-limit 128 `
-  -v "C:\Users\PC\docker_http\htdocs:/usr/local/apache2/htdocs:ro" `
-  -v "C:\Users\PC\docker_http\conf\httpd.conf:/usr/local/apache2/conf/httpd.conf:ro" `
+  -v "<windows-project-root>\docker_http\htdocs:/usr/local/apache2/htdocs:ro" `
+  -v "<windows-project-root>\docker_http\conf\httpd.conf:/usr/local/apache2/conf/httpd.conf:ro" `
   httpd
 ```
 
 정적 홈페이지(`yhlee.cloud`, `www.yhlee.cloud`)는 호스트에 직접 공개하지 않고 Caddy를 통해서만
-HTTPS로 제공한다. `C:\Users\PC\docker_http\conf\httpd.conf`로 디렉터리 리스팅(`mod_autoindex`),
+HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`mod_autoindex`),
 `mod_status`, 비허용 메서드(GET/HEAD 외), 백업/숨김 파일 접근을 차단한다. (SnappyMail은 제거되었으며 `mail.yhlee.cloud`는 Flask 웹메일로 연결됨)
 
 ### 4) 네트워크·방화벽 요구사항
 
 - `yhlee.cloud`, `mail.yhlee.cloud`, `www.yhlee.cloud`의 A 레코드가 이 호스트의
   공인 IP를 가리켜야 한다.
-- 공유기에서 `WAN 80 → 192.168.50.4:8081`(현재 구성),
-  `WAN 443 → 192.168.50.4:443`, `WAN 8082 → 192.168.50.4:8082`가 필요하다.
+- 공유기에서 `WAN 80 → <LAN_HOST_IP>:8081`(현재 구성),
+  `WAN 443 → <LAN_HOST_IP>:443`, `WAN 8082 → <LAN_HOST_IP>:8082`가 필요하다.
 - **현재 443 포워딩이 없어 외부에서는 `https://yhlee.cloud:8082/`로 접속한다.**
   표준 `https://yhlee.cloud/`를 쓰려면 공유기에 443 포워딩을 추가해야 한다.
 
@@ -179,7 +179,20 @@ HTTPS로 제공한다. `C:\Users\PC\docker_http\conf\httpd.conf`로 디렉터리
 ### 인수인계 기록 규칙 (필수)
 - 이 프로젝트를 수정한 작업자는 **검증이 끝난 뒤 반드시 이 섹션을 업데이트**해야 한다.
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
-- 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소 등 민감 정보는 이 문서에 절대 기록하지 않는다.
+- 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
+
+### [2026-12-25 #102] GitHub 공개 저장소 시크릿·개인정보 전수 점검 및 OPSEC/`.gitignore`/CI 하드닝 + `AGENTS.md` 공유 규칙 추가
+- **변경 파일**: `AGENTS.md`(신규), `.gitignore`, `.env.example`(신규), `docker-compose.yml`, `.github/workflows/android-release.yml`, `arcade-web/{static/index.html,README.md}`, `delivery-earnings/README.md`, `delivery-ledger-android/README.md`, `delivery-rider-android/README.md`, `docker_http/README.md`, `mac-monitor/README.md`, `omok-web/README.md`, `tetris-web/README.md`, `webmail/README.md`
+- **점검 결과**:
+  - 전체 16개 커밋·232개 추적 파일·프리뷰 이미지 18개·GitHub Releases·Actions 로그 전수 점검 결과 **실제 API 키·비밀번호·해시·키스토어·`.env`·운영 DB 유출 0건** 확인(커밋 이메일도 전부 GitHub noreply).
+- **조치 내용**:
+  - **로컬 경로·IP·계정명 마스킹**: `arcade-web/static/index.html`의 빈 안내 문구에서 로컬 홈 절대경로 제거(`arcade-web/roms/`), `docker-compose.yml` 외장 M.2 SSD 롬 마운트를 루트 `.env`(`ARCADE_EXTERNAL_ROMS_DIR`, `.gitignore` 제외) 변수로 분리하고 `.env.example` 추가, 전 하위 `README.md`의 로컬 홈/Windows/외장 SSD 경로·공인 IP·내부 LAN IP·타 사용자 계정명 플레이스홀더 치환.
+  - **`.gitignore` 보강**: 최근 추가된 `**/user-profiles.json`과 `**/local.properties`, `**/keystore.properties`, `delivery-rider-android/out/`, `delivery-ledger-android/out/`, `arcade-web/roms-external/`, `**/backup/`, `**/*.plist` 추가.
+  - **CI 워크플로 개선**: `.github/workflows/android-release.yml`의 공개 GitHub Release APK 백업 단계를 `vars.PUBLISH_GITHUB_RELEASE == 'true'` 옵트인으로 전환(`delivery.yhlee.cloud` 자동 게시·인앱 업데이터는 기존대로 유지).
+  - **세션 간 공유 규칙 (`AGENTS.md`)**: 향후 Git 커밋·푸시 및 문서 작성 시 모든 작업 세션(`ae1bf32d-ad12-409d-aec0-97d85a9dbd30` 포함)이 자동 참조할 보안·개인정보 체크리스트를 루트 `AGENTS.md`에 영구 기록.
+- **참고/후속 선택 사항**:
+  - 기존 공개 GitHub Releases 4건(`rider-v1.7.18/19`, `ledger-v2.1.18/19`) 삭제나 프리뷰 지도(`delivery-earnings/static/previews/{route-map,camera-hud}.png`) 지역 교체 여부는 운영자 판단에 따라 별도 진행.
+  - 과거 Git 커밋 히스토리에는 시크릿 유출이 없으나 문서상 옛 IP/로컬 경로까지 완전 삭제가 필요하면 별도로 히스토리 재작성(`git filter-repo`) 검토.
 
 ### [2026-12-25 #101] 전 서비스 회원가입(웹메일·SSO / 배달 / 오락실) 이름·전화번호·개인정보 수집 이용 동의 필수화 (`?v=20261225b`)
 - **변경 파일**: `webmail/{app/app.py,app/templates/{base,signup,admin}.html,app/static/style.css,README.md}`, `delivery-earnings/{src/{models,db,handlers,mail}.rs,static/{index.html,styles.css,app.js},README.md}`, `arcade-web/{src/{db,handlers,mail}.rs,static/{index.html,styles.css,app.js},README.md}`
@@ -363,12 +376,12 @@ HTTPS로 제공한다. `C:\Users\PC\docker_http\conf\httpd.conf`로 디렉터리
 ### [2026-12-14 #69] 한글 오락실 웹 런처(`arcade.yhlee.cloud`) 외장 M.2 SSD 113종 검증 롬셋 통합 · 다중 BIOS/디바이스 주입 · 한글 사전 103종 완비
 - **변경 파일**: `docker-compose.yml`, `arcade-web/{src/{catalog.rs,db.rs},static/{index.html,player.html,app.js,player.js},README.md}`
 - **내용**:
-  - `arcade-web`에 외장 M.2 SSD의 MAME `0.289` 100% 검증 롬셋(`/Volumes/m2 ssd/mac/mame-server/mame/roms:/app/roms/fbneo_m2:ro`)을 읽기 전용 마운트하고 내장 SSD 중복 롬 약 `1.16 GB`를 정리(단일 원본 공유, `mem_limit: 512m`).
+  - `arcade-web`에 외장 M.2 SSD의 MAME `0.289` 100% 검증 롬셋(`<external-ssd>/mac/mame-server/mame/roms:/app/roms/fbneo_m2:ro`, 현재는 루트 `.env`의 `ARCADE_EXTERNAL_ROMS_DIR`로 분리)을 읽기 전용 마운트하고 내장 SSD 중복 롬 약 `1.16 GB`를 정리(단일 원본 공유, `mem_limit: 512m`).
   - `FBNeo` WASM 코어에서 101종 중 99종이 CRC 일치하는 점을 활용해 61종 한글 메타데이터·초성 검색을 보완하고, 다중 디바이스/BIOS/부모롬(`neogeo`, `qsound_hle`, `namco50~54`, `namco62`, `ym2413`, `votrsc01a`, `m68705p5`, `vulcan`)을 `player.js`에서 Emscripten 가상 FS 루트로 병렬 주입하도록 확장. WASM 미지원 `mk4`(MAME 0.289 전용)와 불완전 HEX 파일 2종은 자동 숨김.
 - **검증**: `arcade-web:arm64` 재빌드·기동(`103 visible, 3 auto-hidden, 47 BIOS`), 103종 한글명·12종 보조 BIOS 매핑 누락 0건, 비로그인 `401` Default-Deny 유지, 전체 13개 컨테이너 `Up`·7개 HTTPS 도메인 정상 및 `docker builder prune -af`(`1.14 GB` 회수) 확인.
 
-### [2026-12-14 #68] 외장 SSD MAME Docker 서버(`/Volumes/m2 ssd/mac/mame-server`) ARM64 네이티브 구축 및 exFAT 소켓·오디오 보정
-- **변경 파일**: `/Volumes/m2 ssd/mac/mame-server/{docker-compose.yml,README.md}`
+### [2026-12-14 #68] 외장 SSD MAME Docker 서버(`<external-ssd>/mac/mame-server`) ARM64 네이티브 구축 및 exFAT 소켓·오디오 보정
+- **변경 파일**: `<external-ssd>/mac/mame-server/{docker-compose.yml,README.md}`
 - **내용**:
   - `lscr.io/linuxserver/mame:latest` (`arm64` 네이티브, `2.83 GB`, 내장 MAME `0.289`) 이미지를 pull하고 컨테이너(`mame`)를 기동.
   - 최초 기동 로그에서 외장 M.2 SSD(`exFAT`)에 `./config:/config`를 직접 마운트할 경우 `dbus-daemon`·`pulseaudio` UNIX 소켓 생성이 `Operation not supported`로 실패하고 Selkies가 `--audio-enabled=false`로 떨어지는 문제를 확인. `/config`만 Docker 네임드 볼륨(`mame_config:/config`, 리눅스 ext4)으로 분리하고 대용량 ROM(`./mame:/mame:ro`, `984 MB`, 100개)은 외장 SSD 읽기 전용 마운트를 유지하도록 `docker-compose.yml`을 수정·재기동.
@@ -488,12 +501,12 @@ HTTPS로 제공한다. `C:\Users\PC\docker_http\conf\httpd.conf`로 디렉터리
 ### [2026-12-10 #47] `배달장부 로컬` APK `v1.2.0` 배포 (배민·쿠팡 미션보상금 자동 파밍 + 중복 방지 DB + 빠른 미션 등록)
 - **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{LocalLedgerDb,LocalNotificationService,LocalAccessibilityService,MainActivity}.kt},out/version.json,README.md}`
 - **내용**: `mission_claims` 중복 방지 테이블(`DB v2`), 배민·쿠팡 미션 달성 알림 및 배달미션/프로모션 화면 읽기 전용 파서(광고/미달성 키워드 제외 + 미인식 미션 화면 자동 진단 덤프), 빠른 미션보상금 등록 버튼을 구현해 동일 서명 키로 빌드·배포.
-- **검증**: `v1.2.0` (`1,969,216 bytes`) ZIP·v2/v3 서명 블록 검증 통과, `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 즉시 반영, 빌드 캐시 정리 확인.
+- **검증**: `v1.2.0` (`1,969,216 bytes`) ZIP·v2/v3 서명 블록 검증 통과, `delivery-earnings` `/app/apk-local` 및 `<external-ssd>/delivery-ledger-apk/` 즉시 반영, 빌드 캐시 정리 확인.
 
 ### [2026-12-09 #46] `배달장부 로컬` APK `v1.1.0` 업그레이드 (버튼형 설정·달력 보기·하루 탐색·월 목표·일별 차트) 및 웹/외장 SSD 즉시 배포
 - **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/{res/layout/activity_main.xml,java/cloud/yhlee/ledger/{SecureAuthStore,LocalLedgerDb,DailyBarChartView,MainActivity}.kt}},out/version.json,README.md}`
 - **내용**: 자동수집·백업/복원 팝업을 고대비 컬러 버튼 UI로 교체하고, 웹 `delivery.yhlee.cloud` 수준으로 `📅 달력` 보기 탭·`◀ 전날 / 날짜 선택 / 다음날 ▶` 하루 탐색·`어제` 프리셋·월 목표 달성률 바·배민/쿠팡 비중 바·일별 누적 막대 차트를 추가해 동일 서명 키(`release.keystore`)로 빌드·배포.
-- **검증**: `v1.1.0` (`1,961,464 bytes`) ZIP·v2/v3 서명 검증 통과, `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 동시 반영, 빌드 캐시 정리 후 내장 SSD 여유 `19GB` 유지 확인.
+- **검증**: `v1.1.0` (`1,961,464 bytes`) ZIP·v2/v3 서명 검증 통과, `delivery-earnings` `/app/apk-local` 및 `<external-ssd>/delivery-ledger-apk/` 동시 반영, 빌드 캐시 정리 후 내장 SSD 여유 `19GB` 유지 확인.
 
 ### [2026-12-09 #45] `delivery.yhlee.cloud` 앱 다운로드 창에 웹 연동 APK · 완전 로컬 APK 구분 배포 연동
 - **변경 파일**: `docker-compose.yml`, `delivery-earnings/{src/{handlers.rs,main.rs},static/{index.html,styles.css,app.js},README.md}`, `delivery-ledger-android/out/version.json`
@@ -506,7 +519,7 @@ HTTPS로 제공한다. `C:\Users\PC\docker_http\conf\httpd.conf`로 디렉터리
   - 기존 개인용 앱(`cloud.yhlee.rider`, 메일 알림 포함)과 별도 패키지로 분리된 지인 배포용 완전 로컬 배달 장부 APK 구축.
   - `delivery.yhlee.cloud` 승인 계정 로그인·가입신청·12시간 온라인 세션 재검증·7일 오프라인 유예(`Keystore AES-256-GCM`)만 서버와 통신하고, 수익·주유·로그 데이터는 100% 폰 내부 SQLite DB(`delivery_ledger.db`)에만 저장.
   - 앱 내 대시보드(오늘/7일/이번달/전체 KPI·배민/쿠팡 비중·CRUD), 배민/쿠팡 화면·주유 알림 로컬 자동수집, SHA-256 무결성 검증 JSON 백업/복원(병합·덮어쓰기) + UTF-8 BOM CSV 내보내기 + 7일 롤링 자동 스냅샷 구현.
-  - Docker BuildKit `--target export --output` 방식으로 `/Volumes/m2 ssd/delivery-ledger-apk/delivery-ledger-local.apk` 및 `delivery-ledger-android/out/delivery-ledger-local.apk`로 1.95MB 서명 APK 추출 후 미사용 빌드 캐시 `27.07GB` 정리 완료(내장 SSD 여유 `156MB` → `23GB` 회복).
+  - Docker BuildKit `--target export --output` 방식으로 `<external-ssd>/delivery-ledger-apk/delivery-ledger-local.apk` 및 `delivery-ledger-android/out/delivery-ledger-local.apk`로 1.95MB 서명 APK 추출 후 미사용 빌드 캐시 `27.07GB` 정리 완료(내장 SSD 여유 `156MB` → `23GB` 회복).
 - **검증**: APK ZIP 무결성(`734` 엔트리·`classes.dex`·`AndroidManifest.xml`) 및 v2/v3 서명 블록(`APK Sig Block 42`, `1,949,508 bytes`) 확인, 12개 전 컨테이너 `Up` 및 7개 HTTPS 도메인 전부 `HTTP 200` 확인.
 
 ### [2026-12-09 #43] 전체 7개 웹서비스 공통 최상단 고정(`sticky`/`fixed`) 한 줄 서비스 링크 바 일괄 적용
@@ -585,7 +598,7 @@ HTTPS로 제공한다. `C:\Users\PC\docker_http\conf\httpd.conf`로 디렉터리
 ### [2026-12-07 #33] `yhlee.cloud` 외부 권한 DNS를 `hosting.co.kr` → Cloudflare 무료 DNS로 무중단 이관 완료
 - **변경 대상**: 외부 도메인 레지스트리 NS (`cheryl.ns.cloudflare.com`, `peyton.ns.cloudflare.com`) 및 Cloudflare DNS 존 (`yhlee.cloud`, 10개 레코드 전부 `DNS Only` 회색 구름)
 - **내용**:
-  - `A` 6종(`@`, `www`, `mail`, `delivery`, `tetris`, `arcade` → `220.121.214.76`), `MX`, `TXT` 3종(SPF, DMARC, DKIM `mail._domainkey`)을 Cloudflare에 선반영 후 `.cloud` 레지스트리 네임서버를 교체.
+  - `A` 6종(`@`, `www`, `mail`, `delivery`, `tetris`, `arcade` → `<PUBLIC_IP>`), `MX`, `TXT` 3종(SPF, DMARC, DKIM `mail._domainkey`)을 Cloudflare에 선반영 후 `.cloud` 레지스트리 네임서버를 교체.
   - 메일(`mail` A / SMTP 25포트) 및 Caddy Let's Encrypt 자동 갱신 호환을 위해 전 레코드 `DNS Only` 유지.
 - **검증**: `whois yhlee.cloud` Cloudflare NS 2개 반영 확인, `cheryl.ns.cloudflare.com` 직접 질의 10/10 레코드 정상 응답 확인, 6개 HTTPS 엔드포인트(`yhlee.cloud`, `www`, `mail`, `delivery`, `tetris`, `arcade`) 전부 `200 OK` 무중단 확인.
 
@@ -713,46 +726,46 @@ HTTPS로 제공한다. `C:\Users\PC\docker_http\conf\httpd.conf`로 디렉터리
 - **요청/변경 이유**:
   - Windows 호스트에서 macOS(Apple Silicon ARM64)로 전체 Docker 스택을 이관하면서, Rosetta 2(`linux/amd64`) 에뮬레이션 의존성과 Windows 전용 베이스 이미지(`rocky-dovecot`, `rocky-sendmail`, `rocky-dns`)를 제거하고 모든 8개 서비스를 ARM64 네이티브로 재구성.
 - **변경 파일**:
-  - `/Users/killsonic/docker/docker-compose.yml` (신규 통합 Compose): 8개 서비스(`caddy`, `http`, `delivery-earnings`, `rspamd`, `dovecot`, `sendmail`, `webmail`, `rocky-dns`) 통합 정의, `http`/`webmail`/`delivery-earnings`/`dovecot`/`rocky-dns` 보안 하드닝 플래그(`read_only`, `cap_drop: ALL`, `no-new-privileges`, 리소스 제한) 반영, 운영 볼륨 6종 `external: true` 보호.
+  - `<project-root>/docker-compose.yml` (신규 통합 Compose): 8개 서비스(`caddy`, `http`, `delivery-earnings`, `rspamd`, `dovecot`, `sendmail`, `webmail`, `rocky-dns`) 통합 정의, `http`/`webmail`/`delivery-earnings`/`dovecot`/`rocky-dns` 보안 하드닝 플래그(`read_only`, `cap_drop: ALL`, `no-new-privileges`, 리소스 제한) 반영, 운영 볼륨 6종 `external: true` 보호.
   - `webmail/dovecot/Dockerfile`: `rockylinux:9` 기반 독립 ARM64 빌드로 전환(`vmail` UID 1000 / `mail` GID 12 / `dovecot` GID 97 보장, 자체 서명 TLS 인증서, Sieve 컴파일, `/etc/dovecot/users` 심볼릭 링크).
   - `webmail/sendmail/Dockerfile` 및 설정 파일(`sendmail.mc`, `opendkim.conf`, `key.table`, `signing.table`, `trusted.hosts`, `rsyslog.conf`, `entry.sh`): `rockylinux:9` + EPEL/CRB 기반 독립 ARM64 빌드로 전환(`opendkim`, `rspamd` milter, `greet_pause 5000`, `access.db`, `cyrusv2` LMTP, `/var/spool/mqueue`, `hostname: mail.yhlee.cloud` 적용).
   - `dns/` (`Dockerfile`, `named.conf`, `zones.conf`, zone 파일 2종, `entrypoint.sh`): `rockylinux:9` 기반 독립 ARM64 BIND9 빌드로 전환(Open Resolver 차단 유지, `127.0.0.1:15353` 바인딩).
   - `delivery-earnings/Dockerfile`: `rust:1-slim`(Debian Trixie)과 GLIBC 일치를 위해 런타임 베이스 이미지를 `debian:trixie-slim`으로 변경.
-  - `docker_http/`: 정적 포트폴리오 웹/PDF 및 하드닝 `httpd.conf`를 `/Users/killsonic/docker/docker_http`로 배치, `webmail/.dockerignore`에 `.env`·`sendmail/`·`rspamd/` 추가, 환경변수는 `webmail/.env`(권한 `0600`)로 분리.
+  - `docker_http/`: 정적 포트폴리오 웹/PDF 및 하드닝 `httpd.conf`를 `<project-root>/docker_http`로 배치, `webmail/.dockerignore`에 `.env`·`sendmail/`·`rspamd/` 추가, 환경변수는 `webmail/.env`(권한 `0600`)로 분리.
 - **호스트/운영 설정**:
-  - MacBook 내부 IP `192.168.50.100` 고정 및 공유기 포트포워딩(`80`, `443`, `25`) 이관.
+  - MacBook 내부 IP `<LAN_HOST_IP>` 고정 및 공유기 포트포워딩(`80`, `443`, `25`) 이관.
   - macOS 잠자기 방지(`pmset -c sleep 0 disablesleep 1`) 적용.
   - Docker Desktop 4.101.0 `Allow privileged port mapping`(`AllowPrivilegedPortFallback: true`) 활성화로 1024 미만 특권 포트(`80`, `443`, `25`) 외부 접속 허용.
 - **실행한 검증**:
   - 기존 컨테이너·이미지·네트워크·볼륨 완전 초기화 후 6개 운영 볼륨(`mailspool`, `dkimkeys`, `caddy_data`, `caddy_config`, `rspamd_data`, `lmtpsock`) 복원 및 전체 ARM64 빌드/기동.
   - 8개 컨테이너 모두 `arm64` 아키텍처·`Up` 상태 확인(`rocky-dns` healthy).
-  - 설정/데몬 검증: `httpd -t` (`Syntax OK`), `rspamadm configtest` (`syntax OK`), `doveadm user yhlee park` 사서함 격리 확인, `dovecot`(`anvil`/`log`/`config`/`stats`/`auth`) 및 `sendmail`(`rsyslogd`/`opendkim`/`sendmail`) 데몬 정상, `webmail → dovecot:143` IMAP `NOOP OK` 및 `webmail → sendmail:25` SMTP `250 2.0.0 OK` 확인, 기존 DKIM 개인키 보존 확인, `dig @127.0.0.1 -p 15353 www.example.local` (`192.168.0.20`).
+  - 설정/데몬 검증: `httpd -t` (`Syntax OK`), `rspamadm configtest` (`syntax OK`), `doveadm user <admin> <user>` 사서함 격리 확인, `dovecot`(`anvil`/`log`/`config`/`stats`/`auth`) 및 `sendmail`(`rsyslogd`/`opendkim`/`sendmail`) 데몬 정상, `webmail → dovecot:143` IMAP `NOOP OK` 및 `webmail → sendmail:25` SMTP `250 2.0.0 OK` 확인, 기존 DKIM 개인키 보존 확인, `dig @127.0.0.1 -p 15353 www.example.local` (`192.168.0.20`).
   - 외부 HTTPS 검증: `https://yhlee.cloud/`, `https://www.yhlee.cloud/`, `https://mail.yhlee.cloud/login`, `https://delivery.yhlee.cloud/`, `https://www.yhlee.cloud/files/01-system-pentest-report.pdf` 모두 HTTP 200; `/files/` 404 및 `POST /` 405 차단 확인.
 - **남은 작업 / 운영 주의**:
-  - 일상 운영은 `/Users/killsonic/docker`에서 `docker compose up -d` / `docker compose ps`로 통합 관리한다.
+  - 일상 운영은 `<project-root>`에서 `docker compose up -d` / `docker compose ps`로 통합 관리한다.
   - `discord-bot/`은 별도 Python 호스트 봇 프로젝트이며 Docker 스택에 포함하지 않았다(필요 시 macOS `launchd`로 별도 등록).
 
 ### [2026-12-04 #15] 포트폴리오 웹 리뉴얼, Word→PDF 직접 다운로드 전환 및 정적 웹 보안 하드닝
 - **요청/변경 이유**:
-  - 기존 `yhlee.cloud` 정적 페이지의 외부 `naver.me` 포트폴리오 링크를 `E:\프로젝트\1~5` 내 Word(`.docx`) 보고서 5종(PDF 변환)으로 대체해 자체 서버에서 직접 다운로드할 수 있도록 구성하고, 정적 웹·다운로드 구간 전반의 보안을 강화.
+  - 기존 `yhlee.cloud` 정적 페이지의 외부 `naver.me` 포트폴리오 링크를 로컬 Word(`.docx`) 보고서 5종(PDF 변환)으로 대체해 자체 서버에서 직접 다운로드할 수 있도록 구성하고, 정적 웹·다운로드 구간 전반의 보안을 강화.
 - **변경 파일**:
-  - `C:\Users\PC\docker_http\htdocs\files\*.pdf` (신규 5종, Word COM `IncludeDocProps=False`로 개인/로컬 메타데이터 제거 변환):
-    1. `01-system-pentest-report.pdf` ← `E:\프로젝트\1\시스템모의해킹_이영희.docx` (64p, 10.3 MB)
-    2. `02-azure-infra-m365-defender.pdf` ← `E:\프로젝트\2\2팀_Azure_클라우드_인프라_및_M365_Defender_보안_구축.docx` (93p, 7.2 MB)
-    3. `03-hybrid-cloud-security.pdf` ← `E:\프로젝트\3\2팀_하이브리드_클라우드_보안구축.docx` (87p, 5.0 MB)
-    4. `04-azure-data-app-security.pdf` ← `E:\프로젝트\4\2팀_Azure_클라우드_데이터_및_App보안.docx` (82p, 5.5 MB)
-    5. `05-azure-behavior-detection-response.pdf` ← `E:\프로젝트\5\2팀_Azure_클라우드_행위기반_보안탐지_및_대응.docx` (70p, 4.7 MB)
-  - `C:\Users\PC\docker_http\htdocs\index.html`, `C:\Users\PC\docker_http\htdocs\style.css`:
+  - `docker_http/htdocs/files/*.pdf` (신규 5종, Word COM `IncludeDocProps=False`로 개인/로컬 메타데이터 제거 변환):
+    1. `01-system-pentest-report.pdf` ← `<local-docs>/1/시스템모의해킹_이영희.docx` (64p, 10.3 MB)
+    2. `02-azure-infra-m365-defender.pdf` ← `<local-docs>/2/2팀_Azure_클라우드_인프라_및_M365_Defender_보안_구축.docx` (93p, 7.2 MB)
+    3. `03-hybrid-cloud-security.pdf` ← `<local-docs>/3/2팀_하이브리드_클라우드_보안구축.docx` (87p, 5.0 MB)
+    4. `04-azure-data-app-security.pdf` ← `<local-docs>/4/2팀_Azure_클라우드_데이터_및_App보안.docx` (82p, 5.5 MB)
+    5. `05-azure-behavior-detection-response.pdf` ← `<local-docs>/5/2팀_Azure_클라우드_행위기반_보안탐지_및_대응.docx` (70p, 4.7 MB)
+  - `docker_http/htdocs/index.html`, `docker_http/htdocs/style.css`:
     - 5개 보안 프로젝트 제목·내용에 맞춘 포트폴리오 페이지로 리뉴얼(서비스·이력서·블로그·GitHub 링크 유지).
     - Zero-JS, Zero inline style, 외부 CDN 무의존 구조로 설계해 `'unsafe-inline'` 없는 엄격한 CSP 적용 가능하도록 구성. 푸터의 `Apache httpd (docker)` 서버 노출 문구 제거.
-  - `C:\Users\PC\docker_http\backup\`: 웹루트에 노출돼 있던 `index.html.bak`을 `htdocs/` 밖으로 이동하고 기존 `index.html` 및 원본 `httpd.conf.orig` 백업 보관.
-  - `C:\Users\PC\docker_http\conf\httpd.conf` (신규):
+  - `docker_http/backup/`: 웹루트에 노출돼 있던 `index.html.bak`을 `htdocs/` 밖으로 이동하고 기존 `index.html` 및 원본 `httpd.conf.orig` 백업 보관.
+  - `docker_http/conf/httpd.conf` (신규):
     - `mod_autoindex`, `mod_status`, `ScriptAlias /cgi-bin/` 제거, `Options None`, `AllowOverride None`, `AllowMethods GET HEAD`, `ServerTokens Prod`, `ServerSignature Off`, `TraceEnable Off`, `FileETag None`, `LimitRequestBody 1024`, `FilesMatch`로 숨김/백업/원본 오피스 확장자 차단.
-  - `C:\Users\PC\Documents\docker\webmail\caddy\Caddyfile` (`yhlee.cloud, www.yhlee.cloud` 블록):
+  - `webmail/caddy/Caddyfile` (`yhlee.cloud, www.yhlee.cloud` 블록):
     - `GET`/`HEAD` 외 메서드 `405` 차단, 숨김/백업 파일·디렉터리 인덱스(`/files/`, `/img/`) 및 `/files/` 하위 비-PDF 경로 `404` 차단.
     - 정적 페이지 CSP를 `default-src 'none'; style-src 'self'; img-src 'self'; script-src 'none'`으로 강화(`'unsafe-inline'` 제거) + `COOP`/`CORP: same-origin` 추가.
     - `/files/*.pdf`에 `Content-Security-Policy: default-src 'none'; sandbox`, `X-Robots-Tag: noindex, nofollow`, 프로젝트별 RFC 5987 한글 파일명 `Content-Disposition: attachment` 적용.
-  - `C:\Users\PC\docker_http\README.md`: `http` 폴더 단독 작업 시 참고용 요약 인수인계 메모 추가.
+  - `docker_http/README.md`: `http` 폴더 단독 작업 시 참고용 요약 인수인계 메모 추가.
 - **컨테이너 반영**:
   - `http` 컨테이너를 기존 보안 플래그(`--read-only`, `--cap-drop ALL`, `--security-opt no-new-privileges:true`, `--memory 256m`, `--pids-limit 128`) + `conf\httpd.conf:ro` 마운트로 재생성 후 `caddy reload` 적용.
 - **실행한 검증**:
@@ -761,7 +774,7 @@ HTTPS로 제공한다. `C:\Users\PC\docker_http\conf\httpd.conf`로 디렉터리
   - 공격 표면 검증: `/files/`, `/img/`, `/index.html.bak`, `/.env`, `/.htaccess`, `/files/test.docx`, `/files/..%2findex.html` 모두 404 차단; `POST`/`PUT`/`DELETE`/`TRACE`/`OPTIONS` 모두 405 차단; `mailnet` 내부에서 `http:80` 직접 호출 시에도 디렉터리 리스팅(404), 비허용 메서드(405), dotfile(403) 차단 확인.
   - 회귀 검증: `https://mail.yhlee.cloud/login` (200), `https://delivery.yhlee.cloud/` (200) 정상.
 - **남은 작업 / 운영 주의**:
-  - 향후 포트폴리오 PDF를 추가·교체할 때는 (1) Word를 `IncludeDocProps=False`로 PDF 변환해 `C:\Users\PC\docker_http\htdocs\files\`에 ASCII 슬러그명으로 저장, (2) `caddy/Caddyfile`에 해당 파일의 RFC 5987 `Content-Disposition` 헤더 추가 후 `caddy reload`, (3) `htdocs/index.html`에 링크 추가. `htdocs/` 안에는 `.bak`/`.docx`/숨김 파일을 절대 두지 않는다.
+  - 향후 포트폴리오 PDF를 추가·교체할 때는 (1) Word를 `IncludeDocProps=False`로 PDF 변환해 `docker_http/htdocs/files/`에 ASCII 슬러그명으로 저장, (2) `caddy/Caddyfile`에 해당 파일의 RFC 5987 `Content-Disposition` 헤더 추가 후 `caddy reload`, (3) `htdocs/index.html`에 링크 추가. `htdocs/` 안에는 `.bak`/`.docx`/숨김 파일을 절대 두지 않는다.
 
 ### [2026-12-03 #14] 루트 도메인(`yhlee.cloud`)을 정적 웹서비스(`http`)로 연결
 - **변경 내용**:
@@ -862,7 +875,7 @@ HTTPS로 제공한다. `C:\Users\PC\docker_http\conf\httpd.conf`로 디렉터리
   - 외부 네트워크에서 `https://yhlee.cloud:8082/` 접속 성공.
   - 사서함 디렉터리 권한을 일부러 2660으로 되돌린 뒤 웹메일을 재시작해 자동 복구와 IMAP `SELECT` 성공을 확인.
 - **남은 운영 작업**:
-  - 공유기에 `WAN 443 → 192.168.50.4:443` 포워딩을 추가해야 `https://yhlee.cloud/`(포트 없는 표준 주소)가 외부에서 동작한다. 현재 외부 HTTPS는 `:8082` 경로만 열려 있다.
+  - 공유기에 `WAN 443 → <LAN_HOST_IP>:443` 포워딩을 추가해야 `https://yhlee.cloud/`(포트 없는 표준 주소)가 외부에서 동작한다. 현재 외부 HTTPS는 `:8082` 경로만 열려 있다.
   - 443 포워딩 후 `-p 8082:443` 호환 매핑은 제거해도 된다. 기존 북마크 사용자가 있으면 유지한다.
   - SnappyMail을 외부에 공개하려면 `mail.yhlee.cloud`가 443으로 도달 가능해야 한다.
   - apex는 웹메일, `www`는 기존 정적 프로필 페이지다. apex를 프로필로 쓰려면 `caddy/Caddyfile`의 사이트 블록을 맞바꾼다.

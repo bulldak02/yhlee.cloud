@@ -273,7 +273,7 @@ cargo run --release
 - **내용**:
   - Android 앱(`../delivery-rider-android`, `v1.2.0`)의 순수 읽기 전용 `AccessibilityService`가 배민커넥트(`배달내역`)·쿠팡이츠(`내 수입`)에서 파싱한 일별 배달 건수·금액 배열을 수신하는 `POST /api/webhook/screen-sync` 추가(Bearer Webhook 토큰 인증, 요청당 최대 31건, 바디 16KB 제한).
   - `Database::upsert_screen_sync_item()`: `(user_id, work_date, platform)` 기준으로 기존 행이 없으면 `INSERT`, 당일 건수·금액이 늘어나면 `UPDATE`, 기존 행에 `명세서` 메모 또는 `promo_pay > 0`·`deduction > 0`이 있으면 정산 확정 데이터로 간주해 덮어쓰지 않고 스킵.
-- **검증**: `/Users/killsonic/docker`에서 `docker compose up -d --build delivery-earnings` 재배포 후 `https://delivery.yhlee.cloud/api/health` (`200`) 및 `/api/webhook/screen-sync` 인증 거부(`401`) 확인.
+- **검증**: `<project-root>`에서 `docker compose up -d --build delivery-earnings` 재배포 후 `https://delivery.yhlee.cloud/api/health` (`200`) 및 `/api/webhook/screen-sync` 인증 거부(`401`) 확인.
 
 ### [2026-12-06 #1] macOS Apple Silicon(ARM64) 네이티브 이관 및 GLIBC 불일치 수정
 - **변경 파일**: `Dockerfile`, `../docker-compose.yml`

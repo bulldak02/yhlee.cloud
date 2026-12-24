@@ -23,7 +23,7 @@ launchctl print "gui/$(id -u)/cloud.yhlee.mac-monitor"
 launchctl kickstart -k "gui/$(id -u)/cloud.yhlee.mac-monitor"
 
 # 로그 확인
-tail -f /Users/killsonic/docker/mac-monitor/monitor.log /Users/killsonic/docker/mac-monitor/monitor.err.log
+tail -f ./mac-monitor/monitor.log ./mac-monitor/monitor.err.log
 ```
 
 ---

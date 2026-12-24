@@ -134,7 +134,7 @@ services:
     volumes:
       - ./arcade-web/data:/app/data
       - ./arcade-web/roms:/app/roms:ro
-      - "/Volumes/m2 ssd/mac/mame-server/mame/roms:/app/roms/fbneo_m2:ro"
+      - "${ARCADE_EXTERNAL_ROMS_DIR:-./arcade-web/roms-external}:/app/roms/fbneo_m2:ro"
       - ./arcade-web/media:/app/media:ro
     security_opt:
       - no-new-privileges:true
