@@ -106,6 +106,7 @@ async fn main() {
         .route("/omok.js", get(handlers::serve_js))
         .route("/board.css", get(board_handlers::serve_board_css))
         .route("/board.js", get(board_handlers::serve_board_js))
+        .route("/previews/:name", get(handlers::serve_preview_image))
         .route("/api/health", get(handlers::health))
         .route("/api/auth/me", get(handlers::auth_me))
         .route("/api/auth/sso/start", get(handlers::auth_sso_start))

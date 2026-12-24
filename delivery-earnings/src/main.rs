@@ -97,6 +97,7 @@ async fn main() {
         .route("/favicon.ico", get(|| async { axum::http::StatusCode::NO_CONTENT }))
         .route("/styles.css", get(handlers::serve_css))
         .route("/app.js", get(handlers::serve_js))
+        .route("/previews/:name", get(handlers::serve_preview_image))
         .route("/api/health", get(handlers::health))
         .route("/api/app/info", get(handlers::get_android_app_info))
         .route("/api/app/download", get(handlers::download_android_apk))

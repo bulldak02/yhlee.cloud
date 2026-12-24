@@ -26,6 +26,13 @@ docker compose up -d --build auth-sso omok-web
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-25 #4] 오목·장기·체스 로그인 화면 실사용 보드 미리보기 및 4단계 사용 가이드 추가 (`?v=20261225a`)
+- **생성/변경 파일**: `static/previews/{omok,janggi,chess}.png`(신규), `src/{handlers.rs,main.rs}`, `static/{index.html,janggi.html,chess.html,styles.css}`, `README.md`
+- **내용**:
+  - `GET /previews/:name` 엔드포인트(`include_bytes!`, `image/png`, `Cache-Control: public, max-age=3600`)로 오목(15×15·렌주 금수·접속자 채팅), 장기(9×10·초한 팔각 기물·합법 착수), 체스(8×8·FIDE 규칙) 실제 화면 미리보기 서빙.
+  - 3종 게임의 `#auth-screen`을 2컬럼 레이아웃(실제 대국 미리보기 + 오목/장기/체스 전환 탭 + 종목별 4단계 사용법 + 스티키 SSO 로그인 카드)으로 개편하고 모바일(`<=940px`)에서는 로그인 카드가 최상단에 오도록 반응형 구성. (Caddy 엄격 CSP `style-src 'self'; script-src 'self'` 준수, 저작권 대상 오락실 문구 미노출)
+- **검증**: `cargo test --release`·`omok-web:arm64` 배포, `https://omok.yhlee.cloud/`·`/janggi`·`/chess`(`200`) 및 `/previews/{omok,janggi,chess}.png`(`200 image/png`), 미존재 경로 `404` 확인.
+
 ### [2026-12-21 #3] 한글 장기 (`/janggi`) · 정통 체스 (`/chess`) 통합 구축 및 전 서비스 바로가기 연동
 - **생성/변경 파일**: `src/{chess.rs,janggi.rs,board_room.rs,board_handlers.rs}`(신규), `src/{db.rs,lobby.rs,handlers.rs,main.rs}`, `static/{janggi.html,chess.html,board.css,board.js}`(신규), `static/{index.html,omok.js}`, `../docker_http/htdocs/index.html`, `../webmail/app/templates/base.html`, `../auth-sso/static/index.html`, `README.md`
 - **내용**:

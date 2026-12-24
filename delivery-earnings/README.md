@@ -34,6 +34,14 @@ cargo run --release
 
 > 전체 서버 스택(`caddy`, `webmail`, `sendmail`, `dovecot`, `rspamd`, `http`, `rocky-dns`)의 통합 인수인계 기록은 `../webmail/README.md`를 함께 참고한다. 민감 정보(비밀번호, API 키, 토큰)는 이 문서에 절대 기록하지 않는다.
 
+### [2026-12-25 #33] 로그인 페이지 실사용 미리보기 4종 갤러리·확대 모달·상세 사용 가이드 개편 (`?v=20261225a`)
+- **생성/변경 파일**: `static/previews/{dashboard,route-map,camera-hud,automation}.png`(신규), `src/{handlers.rs,main.rs}`, `static/{index.html,styles.css,app.js}`, `README.md`
+- **내용**:
+  - 비로그인 첫 화면(`#auth-screen`)을 2컬럼 랜딩 + 하단 상세 가이드로 전면 개편.
+  - **4종 실사용 화면 미리보기 탭(`GET /previews/:name`, `include_bytes!`, `Cache-Control: public, max-age=3600`)**: ① 통합 수익·세무 대시보드(`dashboard.png`) ② 국토부 VWorld GPS 경로 지도·MP4 영상(`route-map.png`) ③ 후면단속 2초 팝업·미니 HUD(`camera-hud.png`) ④ 앱 자동 수집·OCR·자동 업데이트(`automation.png`) — 개인 실데이터 없이 익명화된 예시로 구성하고 클릭·ESC 확대 모달(`#preview-lightbox`)과 동기화 캡션 제공.
+  - 하단에 **3분 시작 가이드(4단계)**, **Android 앱 2종(웹 연동 vs 완전 로컬) 비교표**, **6대 핵심 기능 상세 카드** 및 상단 로그인 카드 빠른 이동 CTA 추가. (Caddy CSP `script-src 'self'` 준수, 인라인 스크립트 0건)
+- **검증**: `node --check static/app.js`, `cargo test --release`·`delivery-earnings:arm64` 배포, `https://delivery.yhlee.cloud/`(`200`) 및 4종 `/previews/*.png`(`200 image/png`), 미존재 경로 `404`, `/api/health`(`200`) 확인.
+
 ### [2026-12-24 #32] GitHub Actions 자동 APK 게시 API(`POST /api/webhook/apk/publish`) + 앱 자동 업데이트 메타데이터(`version_code`·`sha256`) 확장
 - **변경 파일**: `Cargo.toml`, `src/{main.rs,handlers.rs,ocr.rs}`, `../docker-compose.yml`, `../.github/workflows/android-release.yml`, `../scripts/setup-github-apk-secrets.sh`
 - **내용**:

@@ -31,6 +31,9 @@ use crate::security::{
 const INDEX_HTML: &str = include_str!("../static/index.html");
 const STYLES_CSS: &str = include_str!("../static/styles.css");
 const OMOK_JS: &str = include_str!("../static/omok.js");
+const PREVIEW_OMOK_PNG: &[u8] = include_bytes!("../static/previews/omok.png");
+const PREVIEW_JANGGI_PNG: &[u8] = include_bytes!("../static/previews/janggi.png");
+const PREVIEW_CHESS_PNG: &[u8] = include_bytes!("../static/previews/chess.png");
 
 #[derive(Clone)]
 pub struct AppState {
@@ -95,6 +98,23 @@ pub async fn serve_js() -> impl IntoResponse {
         ],
         OMOK_JS,
     )
+}
+
+pub async fn serve_preview_image(AxumPath(name): AxumPath<String>) -> Response {
+    let bytes: &'static [u8] = match name.as_str() {
+        "omok.png" => PREVIEW_OMOK_PNG,
+        "janggi.png" => PREVIEW_JANGGI_PNG,
+        "chess.png" => PREVIEW_CHESS_PNG,
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    (
+        [
+            (header::CONTENT_TYPE, "image/png"),
+            (header::CACHE_CONTROL, "public, max-age=3600"),
+        ],
+        bytes,
+    )
+        .into_response()
 }
 
 pub async fn health() -> impl IntoResponse {

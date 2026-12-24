@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>정통 체스 — yhlee.cloud</title>
-  <link rel="stylesheet" href="/styles.css?v=20261221">
+  <link rel="stylesheet" href="/styles.css?v=20261225a">
   <link rel="stylesheet" href="/board.css?v=20261221">
 </head>
 <body data-game="chess">
@@ -52,25 +52,85 @@
     </nav>
   </div>
 
-  <!-- 1. SSO 로그인 게이트 -->
+  <!-- 1. SSO 로그인 게이트 & 실제 화면 미리보기 -->
   <main id="auth-screen" class="auth-screen">
-    <section class="auth-card">
-      <div class="auth-logo" aria-hidden="true">♔♞</div>
-      <h1>정통 체스</h1>
-      <p class="auth-sub">FIDE 정통 규칙(캐슬링·앙파상·프로모션) · 3단계 Rust AI &amp; 실시간 1:1 멀티 대전</p>
-      <div class="auth-features">
-        <span>♟️ 캐슬링 · 앙파상 · 승진</span>
-        <span>🤖 초/중/고 3단계 AI</span>
-        <span>⚔️ 실시간 WebSocket 대전 &amp; 채팅</span>
-      </div>
-      <div id="invite-notice" class="invite-notice hidden"></div>
-      <a id="btn-sso-login" class="btn btn-primary btn-lg" href="/api/auth/sso/start?game=chess">
-        🔐 yhlee.cloud 메일 계정으로 로그인
-      </a>
-      <p class="auth-note">
-        오목·장기·오락실과 같은 중앙 로그인(SSO)을 사용합니다. 이미 로그인되어 있다면 바로 입장합니다.
-      </p>
-    </section>
+    <div class="auth-showcase-grid">
+      <section class="auth-preview-panel" aria-label="정통 체스 실제 화면 미리보기 및 사용법">
+        <div class="auth-preview-head">
+          <span class="auth-badge">♔ 실제 체스 대국 미리보기</span>
+          <nav class="auth-game-switcher" aria-label="보드게임 전환">
+            <a class="game-pill" href="https://omok.yhlee.cloud">⚫ 오목</a>
+            <a class="game-pill" href="https://omok.yhlee.cloud/janggi">🏯 장기</a>
+            <a class="game-pill active" href="https://omok.yhlee.cloud/chess" aria-current="page">♔ 체스</a>
+          </nav>
+        </div>
+
+        <figure class="auth-preview-frame">
+          <img src="/previews/chess.png" alt="정통 체스 8x8 토너먼트 보드, 직전 수 하이라이트, 합법 착수 표시, FIDE 규칙 안내 미리보기" width="960" height="600">
+          <figcaption class="auth-preview-caption">
+            <strong>8×8 토너먼트 보드 · FIDE 정통 규칙 · 직전 수 하이라이트 &amp; 합법 착수 가이드</strong>
+            <span>기물을 선택하면 이동 가능한 칸이 표시되며, 체크/체크메이트·스테일메이트·기물 부족 무승부를 자동 판정합니다.</span>
+          </figcaption>
+        </figure>
+
+        <div class="auth-guide-box">
+          <h2>📖 정통 체스 사용법</h2>
+          <ol class="auth-guide-steps">
+            <li>
+              <span class="step-num">1</span>
+              <div>
+                <strong>초·중·고 Rust AI 대전 &amp; 색 선택</strong>
+                <p>백(선공) 또는 흑(후공)을 선택하고 알파-베타 탐색 기반 3단계 AI와 대국하세요. 힌트와 무르기로 오프닝·전술을 연습할 수 있습니다.</p>
+              </div>
+            </li>
+            <li>
+              <span class="step-num">2</span>
+              <div>
+                <strong>캐슬링 · 앙파상 · 프로모션 완벽 지원</strong>
+                <p>킹사이드/퀸사이드 캐슬링, 앙파상 포획, 폰 8랭크 도달 시 퀸·룩·비숍·나이트 승진 선택 모달까지 FIDE 규칙 그대로 동작합니다.</p>
+              </div>
+            </li>
+            <li>
+              <span class="step-num">3</span>
+              <div>
+                <strong>실시간 1:1 멀티 대전 &amp; 초대 코드</strong>
+                <p><strong>멀티 대전</strong> 탭에서 방을 생성해 링크를 공유하면 친구와 즉시 1:1 대국을 시작하고 기보·잡은 기물을 함께 확인할 수 있습니다.</p>
+              </div>
+            </li>
+            <li>
+              <span class="step-num">4</span>
+              <div>
+                <strong>판 뒤집기 · 접속자 로비 · ELO 랭킹</strong>
+                <p>흑으로 둘 때 <code>↕ 판 뒤집기</code>로 내 시점에 맞추고, 상단 <code>🟢 접속</code> 로비에서 대국 상대 찾기·실시간 채팅을 즐겨보세요.</p>
+              </div>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="auth-card">
+        <div class="auth-logo" aria-hidden="true">♔♞</div>
+        <h1>정통 체스</h1>
+        <p class="auth-sub">FIDE 정통 규칙(캐슬링·앙파상·프로모션) · 3단계 Rust AI &amp; 실시간 1:1 멀티 대전</p>
+        <div class="auth-features">
+          <span>♟️ 캐슬링 · 앙파상 · 승진</span>
+          <span>🤖 초/중/고 3단계 AI</span>
+          <span>⚔️ 실시간 WebSocket 대전 &amp; 채팅</span>
+          <span>📜 실시간 대수 기보 기록</span>
+        </div>
+        <div id="invite-notice" class="invite-notice hidden"></div>
+        <a id="btn-sso-login" class="btn btn-primary btn-lg" href="/api/auth/sso/start?game=chess">
+          🔐 yhlee.cloud 메일 계정으로 로그인
+        </a>
+        <p class="auth-note">
+          오목·장기·배달 등 yhlee.cloud 서비스와 같은 중앙 로그인(SSO)을 사용합니다. 이미 로그인되어 있다면 바로 입장합니다.
+        </p>
+        <div class="auth-card-foot">
+          <span>계정이 없으신가요?</span>
+          <a href="https://mail.yhlee.cloud/signup?from=sso" target="_blank" rel="noopener noreferrer">웹메일 계정 가입 신청 →</a>
+        </div>
+      </section>
+    </div>
   </main>
 
   <!-- 2. 메인 체스 앱 -->

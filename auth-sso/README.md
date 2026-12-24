@@ -15,6 +15,13 @@
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-25 #5] 통합 로그인(SSO) 페이지 연동 서비스 미리보기 5종 탭 & 이용 가이드 추가 (오락실 비공개 유지, `?v=20261225a`)
+- **생성/변경 파일**: `static/previews/{delivery,webmail,omok,janggi,chess}.png`(신규), `src/{handlers.rs,main.rs}`, `static/{index.html,styles.css,app.js}`, `README.md`
+- **내용**:
+  - Caddy 엄격 CSP(`img-src 'self'`, `style-src 'self'`, `script-src 'self'`)를 그대로 유지하기 위해 자체 `/previews/:name` 엔드포인트(`include_bytes!`)로 5개 공개 서비스(배달·웹메일·오목·장기·체스) 실제 화면 미리보기를 서빙.
+  - 비로그인 상태(`#login-view`)에서는 2컬럼 미리보기 탭 + 3단계 SSO 이용 가이드를 노출하고 로그인 완료 후(`#portal-card`)에는 기존 중앙 포털 레이아웃으로 자동 전환. URL `client`/`next` 파라미터에 맞춰 해당 서비스 탭을 자동 선택하며, 저작권 보호 대상인 오락실(`arcade-web`)은 로그인 전 쇼케이스에 노출하지 않음.
+- **검증**: `node --check static/app.js`, `cargo test --release`·`auth-sso:arm64` 배포, `https://auth.yhlee.cloud/`(`200`) 및 5종 `/previews/*.png`(`200 image/png`), 미존재 경로 `404` 확인.
+
 ### [2026-12-14 #4] 포털 `한글 오락실 런처` 안내 문구 최신화 (`SSO 자동 로그인 · 100+ 아케이드 · PC DOS`)
 - **변경 파일**: `static/index.html`
 - **내용**: `arcade-web`의 SSO 자동 연동 전환에 맞춰 포털 바로가기 설명을 `SSO 자동 로그인 · 100+ 아케이드 · PC DOS`로 갱신.

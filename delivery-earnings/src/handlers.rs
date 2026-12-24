@@ -34,6 +34,33 @@ use crate::webhook::{
 const INDEX_HTML: &str = include_str!("../static/index.html");
 const STYLES_CSS: &str = include_str!("../static/styles.css");
 const APP_JS: &str = include_str!("../static/app.js");
+const PREVIEW_DASHBOARD_PNG: &[u8] = include_bytes!("../static/previews/dashboard.png");
+const PREVIEW_ROUTE_MAP_PNG: &[u8] = include_bytes!("../static/previews/route-map.png");
+const PREVIEW_CAMERA_HUD_PNG: &[u8] = include_bytes!("../static/previews/camera-hud.png");
+const PREVIEW_AUTOMATION_PNG: &[u8] = include_bytes!("../static/previews/automation.png");
+
+pub async fn serve_preview_image(Path(name): Path<String>) -> impl IntoResponse {
+    let bytes: Option<&'static [u8]> = match name.as_str() {
+        "dashboard.png" => Some(PREVIEW_DASHBOARD_PNG),
+        "route-map.png" => Some(PREVIEW_ROUTE_MAP_PNG),
+        "camera-hud.png" => Some(PREVIEW_CAMERA_HUD_PNG),
+        "automation.png" => Some(PREVIEW_AUTOMATION_PNG),
+        _ => None,
+    };
+    match bytes {
+        Some(data) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "image/png"),
+                (header::CACHE_CONTROL, "public, max-age=3600"),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            ],
+            data,
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
 
 pub async fn serve_index() -> impl IntoResponse {
     (

@@ -181,6 +181,16 @@ HTTPS로 제공한다. `C:\Users\PC\docker_http\conf\httpd.conf`로 디렉터리
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소 등 민감 정보는 이 문서에 절대 기록하지 않는다.
 
+### [2026-12-25 #100] 배달·오목/장기/체스·웹메일·통합 SSO 로그인 화면 실사용 이미지 미리보기 & 사용 가이드 전면 개편 (오락실 비공개 유지)
+- **생성/변경 파일**: `delivery-earnings/{src/{handlers,main}.rs,static/{index.html,styles.css,app.js,previews/*.png},README.md}`, `omok-web/{src/{handlers,main}.rs,static/{index.html,janggi.html,chess.html,styles.css,previews/*.png},README.md}`, `webmail/{app/templates/{base,login}.html,app/static/{style.css,img/preview-webmail.png},README.md}`, `auth-sso/{src/{handlers,main}.rs,static/{index.html,styles.css,app.js,previews/*.png},README.md}`
+- **내용**:
+  - **배달 수익 대시보드 (`delivery.yhlee.cloud`)**: 가장 공들인 2컬럼 랜딩 + 4종 실사용 화면 탭(통합 대시보드·VWorld GPS 경로/MP4·후면단속 2초 팝업/HUD·자동화/OCR) + 클릭 확대 라이트박스 + 3분 시작 가이드(4단계) + Android 2종 앱 비교표 + 6대 기능 상세 카드 구성.
+  - **한글 오목 · 장기 · 체스 (`omok.yhlee.cloud`, `/janggi`, `/chess`)**: 종목별 실제 대국 화면 미리보기, 3종 보드게임 전환 탭, 4단계 사용 가이드를 스티키 SSO 로그인 카드와 나란히 배치.
+  - **웹메일 (`mail.yhlee.cloud/login`)**: 받은편지함(안읽음 볼드·수신 확인) + 스마트폰 실시간 푸시 미리보기(`preview-webmail.png`)와 3단계 시작 가이드 추가(기존 회원가입 화면·CSRF·비밀번호 토글·Caps Lock 경고 유지).
+  - **통합 로그인 (`auth.yhlee.cloud`)**: 5개 공개 서비스(배달·웹메일·오목·장기·체스) 전환 미리보기 탭과 3단계 SSO 이용 가이드 추가(자체 `/previews/:name` 서빙으로 `img-src 'self'` CSP 유지).
+  - **저작권 보호**: `arcade-web`은 일절 수정하지 않고 기존 비공개 상태 그대로 유지했으며, 타 사이트 로그인 전 쇼케이스에도 오락실을 노출하지 않음.
+- **검증**: JS 문법 점검(`node --check`), 3개 Rust 컨테이너 `cargo test --release` + `webmail` 재빌드·기동, 10개 페이지/헬스 및 13개 미리보기 PNG(`200 image/png`)·미존재 `404` 확인, `arcade-web` 변경 0건 확인, `docker builder prune -af` 정리(여유 `36 GiB`).
+
 ### [2026-12-25 #99] 배민·쿠팡 앱 위 2초 후면단속 경고 팝업 오버레이 추가 (`v2.1.19` · `v1.7.19`, GitHub Actions 첫 자동 배포)
 - **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{CameraAlertPopup.kt,RideTrackerService.kt,MainActivity.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{CameraAlertPopup.kt,RiderRideService.kt,MainActivity.kt}},README.md}`
 - **내용**: 운행 중 전방 후면단속 1차 예고·2차 감속 경고 시 미니 HUD 켜짐 여부와 무관하게 배민·쿠팡 앱 상단에 터치를 방해하지 않는 제한속도 표지판형 경고 팝업을 2.2초간 띄웠다 사라지게 구현하고, 후면단속 설정에 미리보기 버튼 추가.

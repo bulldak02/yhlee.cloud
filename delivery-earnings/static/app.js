@@ -4789,3 +4789,114 @@ function initWebRideTimer() {
 }
 
 initWebRideTimer();
+
+// ── 로그인 화면 인터랙티브 미리보기 갤러리 & 라이트박스 ──
+function initAuthShowcase() {
+  const tabs = document.querySelectorAll(".showcase-tab[data-preview-tab]");
+  const img = el("showcase-img");
+  const titleEl = el("showcase-caption-title");
+  const descEl = el("showcase-caption-desc");
+  const bulletsEl = el("showcase-caption-bullets");
+  if (!tabs.length || !img) return;
+
+  const PREVIEWS = {
+    dashboard: {
+      src: "/previews/dashboard.png?v=20261225a",
+      alt: "배달 수익 통합 대시보드 실제 화면 예시",
+      title: "📊 통합 수익 대시보드 · 월간 달력 · 세금/정비 자동 공제",
+      desc: "배민커넥트와 쿠팡이츠 일별 수익·미션 보상금을 자동 합산하고, 주유비·소모품 정비비·소득세(3.3%)·고용/산재보험을 뺀 실제 순수익과 실효 시급을 한눈에 보여줍니다.",
+      bullets: [
+        "일·주·월·임의 기간 필터 및 월간 달력 히트맵 제공",
+        "배민 vs 쿠팡 비율 막대와 월 목표 달성률 실시간 표시",
+        "주유비·정비비·세금·보험 자동 차감 후 최종 실수령액 계산",
+      ],
+    },
+    route: {
+      src: "/previews/route-map.png?v=20261225a",
+      alt: "VWorld 실도로 GPS 운행 동선 지도 및 MP4 동영상 생성 예시",
+      title: "🗺️ VWorld 실도로 GPS 동선 지도 · 당일 통합 MP4 동영상",
+      desc: "매장 도착(조리대기) → 픽업 완료 → 전달 완료를 자동 감지해 번호 핀과 조리 시간을 지도에 표시합니다. 하루에 여러 번 나눠 운행해도 1개의 지도·1080p MP4 동영상으로 통합 저장됩니다.",
+      bullets: [
+        "오전/오후 다회 운행 자동 통합(휴식 구간 점프선 자동 제거)",
+        "운행시간·콜대기·조리대기·배달중 시간 시/분 단위 비율 요약",
+        "웹 대시보드·안드로이드 앱 모두 고화질 PNG & MP4 원클릭 저장",
+      ],
+    },
+    camera: {
+      src: "/previews/camera-hud.png?v=20261225a",
+      alt: "내비게이션형 후면 단속카메라 지도 및 배민 쿠팡 위 2초 경고 팝업 예시",
+      title: "📷 내비게이션형 후면 단속카메라 + 배민·쿠팡 위 2초 경고 팝업 & 미니 HUD",
+      desc: "전방 차로(±38°·폭 50m)와 카메라 단속 방위가 일치할 때만 안내해 반대 차선·옆 아파트 오경보를 원천 차단합니다. 접근 시 배민·쿠팡 앱 위에 터치가 통과되는 2초 경고 팝업이 표시됩니다.",
+      bullets: [
+        "1차 접근 예고(200~400m) · 2차 과속 근접 감속 경고(25~115m)",
+        "미니 HUD가 꺼져 있어도 2초 경고 팝업 독립 작동 (콜 수락 방해 0%)",
+        "웹 대시보드 '지도에서 보기' & 운행 중 원터치 제보 실시간 공유",
+      ],
+    },
+    auto: {
+      src: "/previews/automation.png?v=20261225a",
+      alt: "배민 쿠팡 자동수집, 주유 정비 관리, AI OCR 및 원탭 자동 업데이트 예시",
+      title: "⚡ 읽기 전용 자동수집 · 주유/정비 · 정산서 AI OCR · 원탭 자동 업데이트",
+      desc: "배민·쿠팡 화면 읽기 전용 자동수집과 카드 주유 알림 자동 파밍, 주간 정산서 PDF AI OCR 스캔, GitHub Actions 연동 백그라운드 원탭 업데이트까지 한 번에 지원합니다.",
+      bullets: [
+        "canPerformGestures=false 읽기 전용 접근성 (터치·매크로 원천 불가)",
+        "오토바이(2만원 미만) / 자동차(전액) 주유 모드 전환 · 정비 교체 알림",
+        "웹 연동 앱 & 100% 폰 내부 저장 로컬 앱(지인 배포용) 모두 제공",
+      ],
+    },
+  };
+
+  let activeKey = "dashboard";
+  function renderPreview(key) {
+    const item = PREVIEWS[key];
+    if (!item) return;
+    activeKey = key;
+    tabs.forEach((b) => {
+      const on = b.dataset.previewTab === key;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    img.src = item.src;
+    img.alt = item.alt;
+    if (titleEl) titleEl.textContent = item.title;
+    if (descEl) descEl.textContent = item.desc;
+    if (bulletsEl) {
+      bulletsEl.innerHTML = item.bullets.map((b) => `<li>${escapeHtml(b)}</li>`).join("");
+    }
+  }
+
+  tabs.forEach((btn) => {
+    btn.addEventListener("click", () => renderPreview(btn.dataset.previewTab));
+  });
+
+  // 클릭 시 전체화면 확대 라이트박스
+  const lb = el("preview-lightbox");
+  const lbImg = el("preview-lightbox-img");
+  const lbCap = el("preview-lightbox-caption");
+  const openLb = () => {
+    const item = PREVIEWS[activeKey];
+    if (!lb || !lbImg || !item) return;
+    lbImg.src = item.src;
+    lbImg.alt = item.alt;
+    if (lbCap) lbCap.textContent = item.title;
+    lb.classList.remove("hidden");
+  };
+  const closeLb = () => lb?.classList.add("hidden");
+
+  el("showcase-zoom-trigger")?.addEventListener("click", openLb);
+  el("btn-close-lightbox")?.addEventListener("click", closeLb);
+  el("preview-lightbox-backdrop")?.addEventListener("click", closeLb);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && lb && !lb.classList.contains("hidden")) closeLb();
+  });
+
+  el("btn-scroll-to-login")?.addEventListener("click", () => {
+    const box = el("auth-login-box");
+    if (box) {
+      box.scrollIntoView({ behavior: "smooth", block: "center" });
+      setTimeout(() => el("login-username")?.focus(), 420);
+    }
+  });
+}
+
+initAuthShowcase();

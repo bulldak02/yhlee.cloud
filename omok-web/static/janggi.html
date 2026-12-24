@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>한글 장기 — yhlee.cloud</title>
-  <link rel="stylesheet" href="/styles.css?v=20261221">
+  <link rel="stylesheet" href="/styles.css?v=20261225a">
   <link rel="stylesheet" href="/board.css?v=20261221">
 </head>
 <body data-game="janggi">
@@ -52,25 +52,85 @@
     </nav>
   </div>
 
-  <!-- 1. SSO 로그인 게이트 -->
+  <!-- 1. SSO 로그인 게이트 & 실제 화면 미리보기 -->
   <main id="auth-screen" class="auth-screen">
-    <section class="auth-card">
-      <div class="auth-logo" aria-hidden="true">楚漢</div>
-      <h1>한글 장기</h1>
-      <p class="auth-sub">대한장기 정통 규칙 · 4대 포진 · 3단계 Rust AI &amp; 실시간 1:1 멀티 대전</p>
-      <div class="auth-features">
-        <span>🏯 궁성 대각선 · 포 다리 · 멱 판정</span>
-        <span>🤖 초/중/고 3단계 AI</span>
-        <span>⚔️ 실시간 WebSocket 대전 &amp; 채팅</span>
-      </div>
-      <div id="invite-notice" class="invite-notice hidden"></div>
-      <a id="btn-sso-login" class="btn btn-primary btn-lg" href="/api/auth/sso/start?game=janggi">
-        🔐 yhlee.cloud 메일 계정으로 로그인
-      </a>
-      <p class="auth-note">
-        오목·체스·오락실과 같은 중앙 로그인(SSO)을 사용합니다. 이미 로그인되어 있다면 바로 입장합니다.
-      </p>
-    </section>
+    <div class="auth-showcase-grid">
+      <section class="auth-preview-panel" aria-label="한글 장기 실제 화면 미리보기 및 사용법">
+        <div class="auth-preview-head">
+          <span class="auth-badge">🏯 실제 장기 대국 미리보기</span>
+          <nav class="auth-game-switcher" aria-label="보드게임 전환">
+            <a class="game-pill" href="https://omok.yhlee.cloud">⚫ 오목</a>
+            <a class="game-pill active" href="https://omok.yhlee.cloud/janggi" aria-current="page">🏯 장기</a>
+            <a class="game-pill" href="https://omok.yhlee.cloud/chess">♔ 체스</a>
+          </nav>
+        </div>
+
+        <figure class="auth-preview-frame">
+          <img src="/previews/janggi.png" alt="한글 장기 9x10 장기판, 초한 팔각 기물, 합법 착수 표시, 4대 포진 설정 미리보기" width="960" height="600">
+          <figcaption class="auth-preview-caption">
+            <strong>9×10 정통 장기판 · 초(楚)/한(漢) 팔각 기물 · 합법 착수 &amp; 기물 점수 자동 계산</strong>
+            <span>기물을 클릭하면 이동·잡기 가능한 칸이 초록색으로 안내되며, 포 다리·마/상 멱·궁성 대각선·빅장/외통 규칙을 정확히 판정합니다.</span>
+          </figcaption>
+        </figure>
+
+        <div class="auth-guide-box">
+          <h2>📖 한글 장기 사용법</h2>
+          <ol class="auth-guide-steps">
+            <li>
+              <span class="step-num">1</span>
+              <div>
+                <strong>4대 포진 선택 후 대국 시작</strong>
+                <p>마상마상·상마상마·마상상마·상마마상 중 원하는 포진과 초(선공)/한(후공·덤 1.5점)을 골라 AI와 바로 시작할 수 있습니다.</p>
+              </div>
+            </li>
+            <li>
+              <span class="step-num">2</span>
+              <div>
+                <strong>대한장기 정통 규칙 자동 판정</strong>
+                <p>차·포·마·상·사·궁·졸/병의 모든 이동, 포끼리 넘기 금지, 마/상 멱 막힘, 장군 경고와 한수쉼(패스)을 자동으로 처리합니다.</p>
+              </div>
+            </li>
+            <li>
+              <span class="step-num">3</span>
+              <div>
+                <strong>실시간 1:1 멀티 대전 &amp; 판 뒤집기</strong>
+                <p><strong>멀티 대전</strong>에서 방을 만들어 친구를 초대하고, 상단 <code>↕ 판 뒤집기</code>·기보 로그·접속자 채팅을 함께 이용하세요.</p>
+              </div>
+            </li>
+            <li>
+              <span class="step-num">4</span>
+              <div>
+                <strong>힌트 · 무르기 · 실시간 기물 점수판</strong>
+                <p>AI 대국 중 막히는 국면에서는 힌트로 추천 수를 확인하고, 상단 점수판에서 초/한 잔여 기물 점수와 잡은 기물을 한눈에 볼 수 있습니다.</p>
+              </div>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="auth-card">
+        <div class="auth-logo" aria-hidden="true">楚漢</div>
+        <h1>한글 장기</h1>
+        <p class="auth-sub">대한장기 정통 규칙 · 4대 포진 · 3단계 Rust AI &amp; 실시간 1:1 멀티 대전</p>
+        <div class="auth-features">
+          <span>🏯 궁성 대각선 · 포 다리 · 멱 판정</span>
+          <span>🤖 초/중/고 3단계 AI</span>
+          <span>⚔️ 실시간 WebSocket 대전 &amp; 채팅</span>
+          <span>🧮 덤 1.5점 &amp; 기물 점수 계산</span>
+        </div>
+        <div id="invite-notice" class="invite-notice hidden"></div>
+        <a id="btn-sso-login" class="btn btn-primary btn-lg" href="/api/auth/sso/start?game=janggi">
+          🔐 yhlee.cloud 메일 계정으로 로그인
+        </a>
+        <p class="auth-note">
+          오목·체스·배달 등 yhlee.cloud 서비스와 같은 중앙 로그인(SSO)을 사용합니다. 이미 로그인되어 있다면 바로 입장합니다.
+        </p>
+        <div class="auth-card-foot">
+          <span>계정이 없으신가요?</span>
+          <a href="https://mail.yhlee.cloud/signup?from=sso" target="_blank" rel="noopener noreferrer">웹메일 계정 가입 신청 →</a>
+        </div>
+      </section>
+    </div>
   </main>
 
   <!-- 2. 메인 장기 앱 -->

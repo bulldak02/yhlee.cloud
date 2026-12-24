@@ -72,6 +72,7 @@ async fn main() {
         .route("/favicon.ico", get(|| async { StatusCode::NO_CONTENT }))
         .route("/styles.css", get(handlers::serve_css))
         .route("/app.js", get(handlers::serve_js))
+        .route("/previews/:name", get(handlers::serve_preview_image))
         .route("/api/health", get(handlers::health))
         .route("/api/me", get(handlers::api_me))
         .route("/api/login", post(handlers::api_login))

@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>yhlee.cloud 통합 로그인 (SSO)</title>
-  <link rel="stylesheet" href="/styles.css?v=20261209">
+  <link rel="stylesheet" href="/styles.css?v=20261225a">
 </head>
 <body>
   <div class="quick-bar-wrap">
@@ -51,38 +51,96 @@
     </nav>
   </div>
 
-  <main class="sso-wrap">
-    <section id="login-card" class="card">
-      <div class="brand">
-        <div class="brand-ico" aria-hidden="true">🔐</div>
-        <div>
-          <h1>yhlee.cloud 통합 로그인</h1>
-          <p class="sub">메일 계정 하나로 연결된 모든 서비스를 이용합니다</p>
-        </div>
-      </div>
-
-      <div id="client-banner" class="client-banner hidden"></div>
-
-      <form id="login-form" class="form-stack" autocomplete="on">
-        <label for="username">메일 아이디</label>
-        <div class="input-group">
-          <input id="username" name="username" type="text" required autocomplete="username" placeholder="예: yhlee" maxlength="64">
-          <span class="domain-suffix">@yhlee.cloud</span>
+  <main id="sso-wrap" class="sso-wrap is-login-view">
+    <div id="login-view" class="sso-login-layout">
+      <section class="sso-showcase-panel" aria-label="yhlee.cloud 연동 서비스 미리보기 및 SSO 이용 방법">
+        <div class="sso-showcase-head">
+          <span class="sso-badge">🔐 yhlee.cloud 중앙 통합 로그인 (SSO)</span>
+          <h2>메일 계정 하나로 연결되는 서비스 미리보기</h2>
+          <p class="sso-lead">
+            <code>@yhlee.cloud</code> 계정 하나로 배달 수익 통합 대시보드, 한글 오목·장기·체스까지 추가 비밀번호 입력 없이 바로 이용할 수 있습니다.
+          </p>
         </div>
 
-        <label for="password">비밀번호</label>
-        <input id="password" name="password" type="password" required autocomplete="current-password" placeholder="웹메일 비밀번호 입력" maxlength="256">
+        <div class="sso-preview-tabs" role="tablist" aria-label="서비스 화면 미리보기 전환">
+          <button type="button" class="sso-tab active" role="tab" aria-selected="true" data-service="delivery">🛵 배달 대시보드</button>
+          <button type="button" class="sso-tab" role="tab" aria-selected="false" data-service="webmail">📬 웹메일</button>
+          <button type="button" class="sso-tab" role="tab" aria-selected="false" data-service="omok">⚫ 오목</button>
+          <button type="button" class="sso-tab" role="tab" aria-selected="false" data-service="janggi">🏯 장기</button>
+          <button type="button" class="sso-tab" role="tab" aria-selected="false" data-service="chess">♔ 체스</button>
+        </div>
 
-        <button type="submit" id="btn-submit" class="btn btn-primary">로그인</button>
-      </form>
+        <figure class="sso-preview-frame">
+          <img id="sso-preview-img" src="/previews/delivery.png" alt="배달 수익 통합 대시보드 실제 화면 미리보기" width="1200" height="740">
+          <figcaption class="sso-preview-caption">
+            <div class="sso-preview-copy">
+              <strong id="sso-preview-title">배달 수익 통합 대시보드 (delivery.yhlee.cloud)</strong>
+              <span id="sso-preview-desc">배민·쿠팡이츠 수익 자동 수집, 일일 GPS 경로 지도·MP4 영상 생성, 후면 단속카메라 2초 팝업 알림과 세무·연료비 정산을 한 화면에서 관리합니다.</span>
+            </div>
+            <a id="sso-preview-link" class="sso-preview-go" href="https://delivery.yhlee.cloud">자세히 보기 →</a>
+          </figcaption>
+        </figure>
 
-      <p id="status-msg" class="status-msg" role="status" aria-live="polite"></p>
+        <div class="sso-guide-box">
+          <h3>📖 통합 로그인(SSO) 이용 방법</h3>
+          <ol class="sso-guide-steps">
+            <li>
+              <span class="sso-step-num">1</span>
+              <div>
+                <strong>웹메일 계정 발급</strong>
+                <p>오른쪽 하단 <strong>웹메일 계정 가입 신청</strong>으로 <code>@yhlee.cloud</code> 계정을 발급받으면 SSO가 자동 활성화됩니다.</p>
+              </div>
+            </li>
+            <li>
+              <span class="sso-step-num">2</span>
+              <div>
+                <strong>원클릭 자동 연동</strong>
+                <p>한 번 로그인하면 배달 대시보드·오목·장기·체스에서 비밀번호를 다시 묻지 않고 즉시 입장합니다. (웹메일은 보안을 위해 독립 로그인 유지)</p>
+              </div>
+            </li>
+            <li>
+              <span class="sso-step-num">3</span>
+              <div>
+                <strong>즉시 세션 회수 &amp; 통합 로그아웃</strong>
+                <p>로그인 후 서비스 포털에서 원하는 곳으로 바로 이동할 수 있으며, 통합 로그아웃 또는 비밀번호 변경 시 모든 세션이 즉시 안전 종료됩니다.</p>
+              </div>
+            </li>
+          </ol>
+        </div>
+      </section>
 
-      <div class="helper-foot">
-        <span>계정이 없으신가요?</span>
-        <a href="https://mail.yhlee.cloud/signup?from=sso" target="_blank" rel="noopener noreferrer">웹메일 계정 가입 신청 →</a>
-      </div>
-    </section>
+      <section id="login-card" class="card sso-login-card">
+        <div class="brand">
+          <div class="brand-ico" aria-hidden="true">🔐</div>
+          <div>
+            <h1>yhlee.cloud 통합 로그인</h1>
+            <p class="sub">메일 계정 하나로 연결된 모든 서비스를 이용합니다</p>
+          </div>
+        </div>
+
+        <div id="client-banner" class="client-banner hidden"></div>
+
+        <form id="login-form" class="form-stack" autocomplete="on">
+          <label for="username">메일 아이디</label>
+          <div class="input-group">
+            <input id="username" name="username" type="text" required autocomplete="username" placeholder="예: yhlee" maxlength="64">
+            <span class="domain-suffix">@yhlee.cloud</span>
+          </div>
+
+          <label for="password">비밀번호</label>
+          <input id="password" name="password" type="password" required autocomplete="current-password" placeholder="웹메일 비밀번호 입력" maxlength="256">
+
+          <button type="submit" id="btn-submit" class="btn btn-primary">로그인</button>
+        </form>
+
+        <p id="status-msg" class="status-msg" role="status" aria-live="polite"></p>
+
+        <div class="helper-foot">
+          <span>계정이 없으신가요?</span>
+          <a href="https://mail.yhlee.cloud/signup?from=sso" target="_blank" rel="noopener noreferrer">웹메일 계정 가입 신청 →</a>
+        </div>
+      </section>
+    </div>
 
     <section id="portal-card" class="card hidden">
       <div class="brand">
@@ -135,6 +193,6 @@
       </div>
     </section>
   </main>
-  <script src="/app.js"></script>
+  <script src="/app.js?v=20261225a"></script>
 </body>
 </html>
