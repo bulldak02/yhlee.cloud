@@ -36,6 +36,11 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-25 #36] `v1.7.19` (`versionCode 38`) 배민·쿠팡 앱 위 2초 후면단속 경고 팝업 오버레이 + 미리보기
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{CameraAlertPopup.kt,RiderRideService.kt,MainActivity.kt}}`
+- **내용**: 로컬 `v2.1.19`과 동일하게 운행 중 후면단속 1차 접근 예고·2차 과속 감속 경고 시 배민·쿠팡·내비 앱 상단 중앙에 터치 투과(`FLAG_NOT_TOUCHABLE | FLAG_NOT_FOCUSABLE`) 제한속도 표지판형 경고 팝업을 **2.2초간** 띄웠다가 자동으로 사라지게 구현(`CameraAlertPopup.kt`)하고, `📷 후면단속 · HUD 설정`에 `👀 후면카메라 2초 경고 팝업 미리보기` 추가.
+- **배포**: GitHub `main` 푸시 → `.github/workflows/android-release.yml` 자동 서명 빌드 → `delivery.yhlee.cloud` 자동 게시 및 폰 백그라운드 업데이터 연동.
+
 ### [2026-12-24 #35] `v1.7.18` (`versionCode 37`) GitHub Actions 연동 백그라운드 자동 업데이터 + 원탭 설치 배너·알림
 - **변경 파일**: `app/{build.gradle.kts,src/main/{AndroidManifest.xml,res/{xml/file_paths.xml,layout/activity_main.xml},java/cloud/yhlee/rider/{AppUpdater.kt,AppUpdateWorker.kt,BootReceiver.kt,MainActivity.kt}}}`, `out/{delivery-rider-notifier.apk,version.json}`
 - **내용**:

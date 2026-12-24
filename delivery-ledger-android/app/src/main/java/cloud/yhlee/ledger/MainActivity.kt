@@ -2033,6 +2033,24 @@ class MainActivity : AppCompatActivity() {
             showHudOpacityDialog()
         })
 
+        box.addView(makeDialogButton("👀 후면카메라 2초 경고 팝업 미리보기", "#D97706") {
+            dlg?.dismiss()
+            if (!Settings.canDrawOverlays(this)) {
+                toast("배민·쿠팡 앱 위에 팝업을 띄우려면 '다른 앱 위에 표시' 권한을 허용해 주세요.")
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            } else {
+                CameraAlertPopup.show(
+                    context = applicationContext,
+                    roadName = "한빛지하차도 (일산방면)",
+                    distanceM = 200,
+                    speedLimit = 50,
+                    currentSpeedKmh = 48,
+                    urgent = false,
+                    durationMs = 2_200L
+                )
+            }
+        })
+
         if (latestUserCam != null) {
             box.addView(makeDialogButton("↩️ 방금 제보 취소 (${latestUserCam.roadName.take(18)})", "#DC2626") {
                 dlg?.dismiss()

@@ -1,7 +1,7 @@
 .keystore_pass
 keystore.properties
 release.keystore
-out/*.apk
+out/
 .DS_Store
 build/
 app/build/

@@ -181,6 +181,11 @@ HTTPS로 제공한다. `C:\Users\PC\docker_http\conf\httpd.conf`로 디렉터리
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소 등 민감 정보는 이 문서에 절대 기록하지 않는다.
 
+### [2026-12-25 #99] 배민·쿠팡 앱 위 2초 후면단속 경고 팝업 오버레이 추가 (`v2.1.19` · `v1.7.19`, GitHub Actions 첫 자동 배포)
+- **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{CameraAlertPopup.kt,RideTrackerService.kt,MainActivity.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{CameraAlertPopup.kt,RiderRideService.kt,MainActivity.kt}},README.md}`
+- **내용**: 운행 중 전방 후면단속 1차 예고·2차 감속 경고 시 미니 HUD 켜짐 여부와 무관하게 배민·쿠팡 앱 상단에 터치를 방해하지 않는 제한속도 표지판형 경고 팝업을 2.2초간 띄웠다 사라지게 구현하고, 후면단속 설정에 미리보기 버튼 추가.
+- **검증**: GitHub `main` 푸시 후 `.github/workflows/android-release.yml` 클라우드 자동 빌드 → `delivery.yhlee.cloud` 자동 게시·무결성 통과 확인.
+
 ### [2026-12-24 #98] GitHub Actions 자동 서명 APK 빌드·게시 파이프라인 + 양쪽 폰 앱 백그라운드 자동 업데이터 (`delivery-earnings` · `v2.1.18` · `v1.7.18`)
 - **변경 파일**: `.github/workflows/android-release.yml`, `scripts/setup-github-apk-secrets.sh`, `docker-compose.yml`, `delivery-earnings/{Cargo.toml,src/{main.rs,handlers.rs,ocr.rs},README.md}`, `delivery-ledger-android/{app/{build.gradle.kts,src/main/{AndroidManifest.xml,res/{xml/file_paths.xml,layout/activity_main.xml},java/cloud/yhlee/ledger/{AppUpdater.kt,AppUpdateWorker.kt,AuthClient.kt,SecureAuthStore.kt,MainActivity.kt}}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/{AndroidManifest.xml,res/{xml/file_paths.xml,layout/activity_main.xml},java/cloud/yhlee/rider/{AppUpdater.kt,AppUpdateWorker.kt,BootReceiver.kt,MainActivity.kt}}},out/version.json,README.md}`
 - **내용**: ① `.github/workflows/android-release.yml` 구축(`main` 푸시 시 변경된 앱만 `ubuntu-latest` x86_64에서 기존 서명 키로 ~1~2분 빌드 → ZIP·`APK Sig Block 42`·SHA-256 검증 → `POST https://delivery.yhlee.cloud/api/webhook/apk/publish` 자동 게시 + GitHub Release 백업; 시크릿 미등록 시 실패 대신 안내 노티스 출력) 및 로컬 안전 시크릿 복사 스크립트 `scripts/setup-github-apk-secrets.sh` 추가 ② `delivery-earnings`에 상수 시간 `APK_DEPLOY_TOKEN` 검증·서명/SHA-256/다운그레이드 검사·원자적 교체 게시 API 및 `version_code`·`sha256` 조회/다운로드 API 추가 ③ 양쪽 안드로이드 앱에 `WorkManager` 4시간 백그라운드 감지·사전 다운로드·SHA-256 검증·알림 및 홈 상단 원탭 설치 배너(`FileProvider` + `REQUEST_INSTALL_PACKAGES`) 탑재.

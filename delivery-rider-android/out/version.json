@@ -1,8 +1,0 @@
-{
-  "version": "1.7.18",
-  "version_code": 37,
-  "filename": "delivery-rider-notifier.apk",
-  "sha256": "a2acbb8e5e08f83c2e98bc8c12f5763e9e9d936941ea6c548a502d01df1a50dd",
-  "notes": "GitHub Actions 자동 빌드 연동 + 백그라운드 4시간 자동 업데이트 감지·사전 다운로드·SHA-256 검증·원탭 설치 배너/알림",
-  "published_at": "2026-12-24 21:43:40"
-}

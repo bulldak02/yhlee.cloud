@@ -34,6 +34,13 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-25 #33] `v2.1.19` (`versionCode 33`) 배민·쿠팡 앱 위 2초 후면단속 경고 팝업 오버레이 + 미리보기
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{CameraAlertPopup.kt,RideTrackerService.kt,MainActivity.kt}}`
+- **내용**:
+  - **2초 플로팅 후면단속 경고 팝업 (`CameraAlertPopup.kt`, `RideTrackerService.kt`)**: 운행 중 전방 후면단속카메라 1차 접근 예고 및 2차 과속 감속 경고 시, 미니 HUD가 꺼져 있어도 `SYSTEM_ALERT_WINDOW` 권한으로 배민·쿠팡·내비 앱 상단 중앙에 한국 제한속도 원형 표지판 + 전방 거리 + 도로명·현재속도 팝업을 **2.2초간** 슬라이드 표시 후 부드럽게 자동 제거. `FLAG_NOT_TOUCHABLE | FLAG_NOT_FOCUSABLE`로 배달 콜 수락·지도 터치를 전혀 방해하지 않으며 화면 꺼짐 시 생략·서비스 종료 시 즉시 정리.
+  - **미리보기 버튼 (`MainActivity.kt`)**: 후면단속 설정 허브에 `👀 후면카메라 2초 경고 팝업 미리보기` 추가(권한 미허용 시 오버레이 설정 안내).
+- **배포**: GitHub `main` 푸시 → `.github/workflows/android-release.yml` 자동 서명 빌드 → `delivery.yhlee.cloud` 자동 게시 및 폰 백그라운드 업데이터 연동.
+
 ### [2026-12-24 #32] `v2.1.18` (`versionCode 32`) GitHub Actions 연동 백그라운드 자동 업데이터 + 원탭 설치 배너·알림
 - **변경 파일**: `app/{build.gradle.kts,src/main/{AndroidManifest.xml,res/{xml/file_paths.xml,layout/activity_main.xml},java/cloud/yhlee/ledger/{AppUpdater.kt,AppUpdateWorker.kt,AuthClient.kt,SecureAuthStore.kt,MainActivity.kt}}}`, `out/{delivery-ledger-local.apk,version.json}`
 - **내용**:

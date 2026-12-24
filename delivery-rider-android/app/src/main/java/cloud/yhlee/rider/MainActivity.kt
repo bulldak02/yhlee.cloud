@@ -2184,6 +2184,7 @@ class MainActivity : AppCompatActivity() {
         val latestUserCam = db.getLatestUserRearCamera()
         val items = mutableListOf(
             "🪟 HUD 투명도 조절 (현재 ${hudAlpha}% · 슬라이더)",
+            "👀 후면카메라 2초 경고 팝업 미리보기",
             "📋 등록 지점 보기 · 삭제 (${count}개)",
             "☁️ 웹 서버 공유 후면단속 DB 동기화",
             "📂 공공데이터포털 무인단속 CSV 가져오기",
@@ -2199,6 +2200,22 @@ class MainActivity : AppCompatActivity() {
                 val picked = items[which]
                 when {
                     picked.startsWith("🪟") -> showHudOpacityDialog()
+                    picked.startsWith("👀") -> {
+                        if (!Settings.canDrawOverlays(this)) {
+                            toast("배민·쿠팡 앱 위에 팝업을 띄우려면 '다른 앱 위에 표시' 권한을 허용해 주세요.")
+                            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                        } else {
+                            CameraAlertPopup.show(
+                                context = applicationContext,
+                                roadName = "한빛지하차도 (일산방면)",
+                                distanceM = 200,
+                                speedLimit = 50,
+                                currentSpeedKmh = 48,
+                                urgent = false,
+                                durationMs = 2_200L
+                            )
+                        }
+                    }
                     picked.startsWith("↩️") && latestUserCam != null -> {
                         deleteCameraBothLocalAndServer(latestUserCam) {
                             toast("방금 제보한 단속 지점을 삭제했습니다.")

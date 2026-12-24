@@ -315,6 +315,15 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
                 lastAlertMsByCam[bestCam.id] = nowMs
                 playChime()
                 val rounded = (((aheadInt + 25) / 50) * 50).coerceAtLeast(100)
+                CameraAlertPopup.show(
+                    context = applicationContext,
+                    roadName = bestCam.roadName,
+                    distanceM = rounded,
+                    speedLimit = bestCam.speedLimit,
+                    currentSpeedKmh = speedKmh,
+                    urgent = false,
+                    durationMs = 2_200L
+                )
                 speak("전방 약 ${rounded}미터, 시속 ${bestCam.speedLimit}킬로미터 후면 단속카메라입니다.")
             }
         }
@@ -323,6 +332,15 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
             if (nowMs - prevClose >= 90_000L) {
                 lastCloseAlertMsByCam[bestCam.id] = nowMs
                 playBeep()
+                CameraAlertPopup.show(
+                    context = applicationContext,
+                    roadName = bestCam.roadName,
+                    distanceM = aheadInt,
+                    speedLimit = bestCam.speedLimit,
+                    currentSpeedKmh = speedKmh,
+                    urgent = true,
+                    durationMs = 2_200L
+                )
                 speak("후면 단속 구간입니다. 속도를 줄이세요.")
             }
         }
@@ -527,6 +545,7 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
 
     override fun onDestroy() {
         handler.removeCallbacks(ticker)
+        CameraAlertPopup.dismiss(applicationContext)
         runCatching { locationManager?.removeUpdates(this) }
         if (RiderRideStateBus.isRunning) {
             runCatching { saveLiveDraftSync(applicationContext) }
