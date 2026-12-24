@@ -34,6 +34,13 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-24 #29] `v2.1.15` (`versionCode 29`) 운행 종료 저장 스레드 조기 취소 버그 수정 + 15초 자동 임시저장·중단 자동복구
+- **변경 파일**: `app/build.gradle.kts`, `out/{delivery-ledger-local.apk,version.json}`, `app/src/main/java/cloud/yhlee/ledger/{RideStateBus,RideTrackerService,MainActivity}.kt`
+- **내용**:
+  - **운행 종료 저장 유실 버그 수정 (`RideTrackerService.kt`)**: `stopSessionAndSave()`가 백그라운드 SQLite 저장을 넣자마자 즉시 `stopSelf()` → `onDestroy()` → `bgExecutor.shutdownNow()`를 호출해 저장 작업이 강제 취소되던 경합 버그 수정. SQLite 저장·스냅샷 백업 완료 뒤에만 `stopSelf()`를 호출하고 `onDestroy()`는 graceful `bgExecutor.shutdown()`을 사용하도록 변경.
+  - **15초 자동 임시저장 및 앱 업데이트·강제종료 자동복구 (`RideStateBus.kt`, `RideTrackerService.kt`, `MainActivity.kt`)**: 운행 시작 날짜(`startedWorkDate`) 보존 및 `exportCurrentForCheckpoint()` 추가. 운행 중 15초마다·단계 변경마다 `filesDir/active_ride_draft.json`에 원자적 저장(임시파일→rename)하고, 앱 업데이트나 OS 강제종료로 종료 버튼을 못 누른 미저장 운행이 있으면 다음 실행(`MainActivity.onCreate`) 또는 다음 운행 시작 시 자동으로 DB 복구 저장(`recoverInterruptedDraftIfAny`).
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v2.1.15`, `2,080,373 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 동시 반영(키스토어 미복사), `docker builder prune -af`(내장 SSD 여유 `37 GiB`) 확인.
+
 ### [2026-12-24 #28] `v2.1.14` (`versionCode 28`) 배민 마이페이지 자동수집·배달내역 재스캔 + 당일 다회 운행 1개 통합 지도·동영상 생성
 - **변경 파일**: `app/build.gradle.kts`, `gradle.properties`, `out/{delivery-ledger-local.apk,version.json}`, `app/src/main/java/cloud/yhlee/ledger/{LocalAccessibilityService,RouteVideoExporter,RideTimelineView,MainActivity}.kt`
 - **내용**:

@@ -189,6 +189,15 @@ class MainActivity : AppCompatActivity() {
         bindViews()
         setupListeners()
         syncAuthStateAndRender()
+        bgExecutor.execute {
+            val recoveredMsg = RideTrackerService.recoverInterruptedDraftIfAny(applicationContext)
+            if (recoveredMsg != null) {
+                runOnUiThread {
+                    toast(recoveredMsg)
+                    refreshDashboard()
+                }
+            }
+        }
     }
 
     override fun onResume() {

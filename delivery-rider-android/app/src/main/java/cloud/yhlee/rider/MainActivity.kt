@@ -252,6 +252,15 @@ class MainActivity : AppCompatActivity() {
         if (store.isMailConnected()) {
             MailNotifier.applyAlertMode(this, store)
         }
+        ioExecutor.execute {
+            val recoveredMsg = RiderRideService.recoverInterruptedDraftIfAny(applicationContext)
+            if (recoveredMsg != null) {
+                runOnUiThread {
+                    toast(recoveredMsg)
+                    fetchDashboardAsync(force = true)
+                }
+            }
+        }
 
         showPage(Page.HOME)
     }

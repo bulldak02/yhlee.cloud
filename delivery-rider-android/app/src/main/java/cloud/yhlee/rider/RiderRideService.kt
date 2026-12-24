@@ -23,6 +23,7 @@ import android.speech.tts.TextToSpeech
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
+import java.io.File
 import java.text.SimpleDateFormat
 import java.time.LocalDate
 import java.util.Date
@@ -64,7 +65,10 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
             if (!RiderRideStateBus.isRunning) return
             RiderRideStateBus.tickOneSecond()
             tickCount++
-            if (tickCount % 15 == 0) updateNotification()
+            if (tickCount % 15 == 0) {
+                updateNotification()
+                bgExecutor.execute { saveLiveDraftSync(applicationContext) }
+            }
             handler.postDelayed(this, 1000L)
         }
     }
@@ -101,6 +105,7 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
                 }
                 RiderRideStateBus.setPhase(phase, marker, phase.label)
                 updateNotification()
+                bgExecutor.execute { saveLiveDraftSync(applicationContext) }
                 return START_STICKY
             }
             ACTION_REPORT_CAMERA -> {
@@ -117,8 +122,9 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
             }
             else -> {
                 if (!RiderRideStateBus.isRunning) {
+                    bgExecutor.execute { recoverInterruptedDraftIfAny(applicationContext) }
                     val startText = SimpleDateFormat("HH:mm", Locale.KOREA).format(Date())
-                    RiderRideStateBus.startSession(startText)
+                    RiderRideStateBus.startSession(startText, LocalDate.now().toString())
                     lastValidLocation = null
                     lastTrackPointLoc = null
                     lastAlertMsByCam.clear()
@@ -314,15 +320,16 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
     private fun stopSessionAndUpload() {
         handler.removeCallbacks(ticker)
         runCatching { locationManager?.removeUpdates(this) }
+        val workDate = RiderRideStateBus.getStartedWorkDate()
         val exported = RiderRideStateBus.finishAndExport()
         if (exported != null) {
             val (snap, jsonPair) = exported
+            speak("운행을 종료하고 웹 대시보드로 기록을 전송합니다.")
             if (snap.durationSec >= 30L && store.isLoggedIn()) {
-                val today = LocalDate.now().toString()
                 val endedAt = SimpleDateFormat("HH:mm", Locale.KOREA).format(Date())
                 val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.KOREA).format(Date())
                 val payload = JSONObject().apply {
-                    put("work_date", today)
+                    put("work_date", workDate)
                     put("started_at", snap.startedAtText)
                     put("ended_at", endedAt)
                     put("duration_sec", snap.durationSec)
@@ -336,26 +343,37 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
                     put("memo", "웹 연동 앱 GPS 자동 운행 기록")
                 }.toString()
 
+                // 중요: HTTP 업로드 또는 재전송 대기열 적재가 완전히 끝난 뒤에 stopSelf()를 호출해야 전송이 중도 취소되지 않는다.
                 bgExecutor.execute {
-                    when (val res = ApiClient.sendWebhook(store.getServerUrl(), ENDPOINT_RIDE, store.getWebhookToken(), payload)) {
-                        is WebhookSendResult.Sent -> {
-                            db.addLog("운행전송", "ok", "웹 서버 저장 완료 · ${formatMin(snap.durationSec)} · ${String.format(Locale.US, "%.1f", snap.distanceKm)}km · ${snap.completedOrders}건", ts)
+                    try {
+                        when (val res = ApiClient.sendWebhook(store.getServerUrl(), ENDPOINT_RIDE, store.getWebhookToken(), payload)) {
+                            is WebhookSendResult.Sent -> {
+                                db.addLog("운행전송", "ok", "웹 서버 저장 완료 · ${formatMin(snap.durationSec)} · ${String.format(Locale.US, "%.1f", snap.distanceKm)}km · ${snap.completedOrders}건", ts)
+                            }
+                            is WebhookSendResult.RetryableFailure -> {
+                                db.enqueue(ENDPOINT_RIDE, payload, ts, res.message)
+                                db.addLog("운행전송", "queued", "서버 미응답 → 재전송 대기열 저장 (${formatMin(snap.durationSec)})", ts)
+                                RetryWorker.schedulePeriodic(applicationContext)
+                            }
+                            is WebhookSendResult.AuthFailed -> {
+                                db.addLog("운행전송", "auth_error", res.message, ts)
+                            }
+                            is WebhookSendResult.BadPayload -> {
+                                db.addLog("운행전송", "ignored", res.message, ts)
+                            }
                         }
-                        is WebhookSendResult.RetryableFailure -> {
-                            db.enqueue(ENDPOINT_RIDE, payload, ts, res.message)
-                            db.addLog("운행전송", "queued", "서버 미응답 → 재전송 대기열 저장 (${formatMin(snap.durationSec)})", ts)
-                            RetryWorker.schedulePeriodic(applicationContext)
-                        }
-                        is WebhookSendResult.AuthFailed -> {
-                            db.addLog("운행전송", "auth_error", res.message, ts)
-                        }
-                        is WebhookSendResult.BadPayload -> {
-                            db.addLog("운행전송", "ignored", res.message, ts)
+                        clearLiveDraft(applicationContext)
+                    } finally {
+                        handler.post {
+                            stopForeground(STOP_FOREGROUND_REMOVE)
+                            stopSelf()
                         }
                     }
                 }
+                return
+            } else {
+                bgExecutor.execute { clearLiveDraft(applicationContext) }
             }
-            speak("운행을 종료하고 웹 대시보드로 기록을 전송합니다.")
         }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -422,11 +440,15 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
     override fun onDestroy() {
         handler.removeCallbacks(ticker)
         runCatching { locationManager?.removeUpdates(this) }
+        if (RiderRideStateBus.isRunning) {
+            runCatching { saveLiveDraftSync(applicationContext) }
+        }
         runCatching {
             tts?.stop()
             tts?.shutdown()
         }
-        bgExecutor.shutdownNow()
+        // shutdownNow()는 진행 중인 HTTP 업로드·대기열 저장을 강제 중단하므로 graceful shutdown() 사용
+        bgExecutor.shutdown()
         super.onDestroy()
     }
 
@@ -445,6 +467,94 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
         private const val ENDPOINT_CAMERA = "/api/webhook/camera"
         private const val CHANNEL_ID = "rider_gps_channel"
         private const val NOTIF_ID = 4202
+        private const val DRAFT_FILE_NAME = "active_rider_draft.json"
+        private val draftLock = Any()
+
+        fun saveLiveDraftSync(context: Context) {
+            val exported = RiderRideStateBus.exportCurrentForCheckpoint() ?: return
+            val (snap, jsonPair) = exported
+            if (snap.durationSec < 10L) return
+            val payload = JSONObject().apply {
+                put("work_date", RiderRideStateBus.getStartedWorkDate())
+                put("started_at", snap.startedAtText)
+                put("ended_at", SimpleDateFormat("HH:mm", Locale.KOREA).format(Date()))
+                put("duration_sec", snap.durationSec)
+                put("wait_call_sec", snap.waitCallSec)
+                put("wait_cook_sec", snap.waitCookSec)
+                put("delivering_sec", snap.deliveringSec)
+                put("distance_km", Math.round(snap.distanceKm * 100.0) / 100.0)
+                put("completed_orders", snap.completedOrders)
+                put("track_json", jsonPair.first)
+                put("events_json", jsonPair.second)
+                put("memo", "웹 연동 앱 GPS 자동 운행 기록 (중단 자동복구)")
+            }.toString()
+            synchronized(draftLock) {
+                runCatching {
+                    val dst = File(context.filesDir, DRAFT_FILE_NAME)
+                    val tmp = File(context.filesDir, "$DRAFT_FILE_NAME.tmp")
+                    tmp.writeText(payload, Charsets.UTF_8)
+                    if (!tmp.renameTo(dst)) {
+                        dst.writeText(payload, Charsets.UTF_8)
+                        tmp.delete()
+                    }
+                }
+            }
+        }
+
+        fun clearLiveDraft(context: Context) {
+            synchronized(draftLock) {
+                runCatching { File(context.filesDir, DRAFT_FILE_NAME).delete() }
+                runCatching { File(context.filesDir, "$DRAFT_FILE_NAME.tmp").delete() }
+            }
+        }
+
+        /**
+         * 앱 업데이트·OS 강제종료 등으로 운행 종료 버튼을 누르지 못한 미저장 운행 초안이 있으면 서버로 자동 복구 전송한다.
+         */
+        fun recoverInterruptedDraftIfAny(context: Context): String? {
+            if (RiderRideStateBus.isRunning) return null
+            val store = SecureStore(context.applicationContext)
+            if (!store.isLoggedIn()) return null
+            val raw = synchronized(draftLock) {
+                val f = File(context.filesDir, DRAFT_FILE_NAME)
+                if (!f.exists()) return null
+                val txt = runCatching { f.readText(Charsets.UTF_8) }.getOrNull()
+                runCatching { f.delete() }
+                txt
+            } ?: return null
+            return runCatching {
+                val obj = JSONObject(raw)
+                val dur = obj.optLong("duration_sec", 0L)
+                if (dur < 30L) return@runCatching null
+                val startedAt = obj.optString("started_at", "")
+                val endedAt = obj.optString("ended_at", "")
+                val distKm = obj.optDouble("distance_km", 0.0)
+                val orders = obj.optInt("completed_orders", 0)
+                val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.KOREA).format(Date())
+                val db = QueueDbHelper(context.applicationContext)
+                val mins = (dur + 30L) / 60L
+                val durLabel = if (mins >= 60L) "${mins / 60}시간 ${mins % 60}분" else "${mins}분"
+                when (val res = ApiClient.sendWebhook(store.getServerUrl(), ENDPOINT_RIDE, store.getWebhookToken(), raw)) {
+                    is WebhookSendResult.Sent -> {
+                        db.addLog("운행복구", "ok", "미저장 운행 서버 복구 완료 · $startedAt~$endedAt ($durLabel · ${String.format(Locale.US, "%.1f", distKm)}km · ${orders}건)", ts)
+                    }
+                    is WebhookSendResult.RetryableFailure -> {
+                        db.enqueue(ENDPOINT_RIDE, raw, ts, res.message)
+                        db.addLog("운행복구", "queued", "미저장 운행 대기열 복구 · $startedAt~$endedAt ($durLabel)", ts)
+                        RetryWorker.schedulePeriodic(context.applicationContext)
+                    }
+                    is WebhookSendResult.AuthFailed -> {
+                        db.addLog("운행복구", "auth_error", res.message, ts)
+                        return@runCatching null
+                    }
+                    is WebhookSendResult.BadPayload -> {
+                        db.addLog("운행복구", "ignored", res.message, ts)
+                        return@runCatching null
+                    }
+                }
+                "이전 미저장 운행($startedAt~$endedAt · $durLabel)을 자동 복구했습니다!"
+            }.getOrNull()
+        }
 
         fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
             val r = 6_371_000.0

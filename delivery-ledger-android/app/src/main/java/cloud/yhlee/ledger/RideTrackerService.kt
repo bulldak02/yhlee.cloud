@@ -22,6 +22,8 @@ import android.os.Looper
 import android.speech.tts.TextToSpeech
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import org.json.JSONObject
+import java.io.File
 import java.text.SimpleDateFormat
 import java.time.LocalDate
 import java.util.Date
@@ -65,6 +67,7 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
             tickCount++
             if (tickCount % 15 == 0) {
                 updateNotification()
+                bgExecutor.execute { saveLiveDraftSync(applicationContext) }
             }
             handler.postDelayed(this, 1000L)
         }
@@ -102,6 +105,7 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
                 }
                 RideStateBus.setPhase(phase, marker, phase.label)
                 updateNotification()
+                bgExecutor.execute { saveLiveDraftSync(applicationContext) }
                 return START_STICKY
             }
             ACTION_REPORT_CAMERA -> {
@@ -118,8 +122,9 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
             }
             else -> {
                 if (!RideStateBus.isRunning) {
+                    bgExecutor.execute { recoverInterruptedDraftIfAny(applicationContext) }
                     val startText = SimpleDateFormat("HH:mm", Locale.KOREA).format(Date())
-                    RideStateBus.startSession(startText)
+                    RideStateBus.startSession(startText, LocalDate.now().toString())
                     lastValidLocation = null
                     lastTrackPointLoc = null
                     lastAlertMsByCam.clear()
@@ -307,36 +312,48 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
     private fun stopSessionAndSave() {
         handler.removeCallbacks(ticker)
         runCatching { locationManager?.removeUpdates(this) }
+        val workDate = RideStateBus.getStartedWorkDate()
         val exported = RideStateBus.finishAndExport()
         if (exported != null) {
             val (snap, jsonPair) = exported
-            if (snap.durationSec >= 30L) {
-                val today = LocalDate.now().toString()
-                val endedAt = SimpleDateFormat("HH:mm", Locale.KOREA).format(Date())
-                bgExecutor.execute {
-                    db.insertRideSession(
-                        workDate = today,
-                        startedAt = snap.startedAtText,
-                        endedAt = endedAt,
-                        durationSec = snap.durationSec,
-                        waitCallSec = snap.waitCallSec,
-                        waitCookSec = snap.waitCookSec,
-                        deliveringSec = snap.deliveringSec,
-                        distanceKm = snap.distanceKm,
-                        completedOrders = snap.completedOrders,
-                        trackJson = jsonPair.first,
-                        eventsJson = jsonPair.second,
-                        memo = "GPS 자동 운행 기록"
-                    )
-                    db.addLog(
-                        "운행기록",
-                        "ok",
-                        "운행 종료 · ${formatMin(snap.durationSec)} · ${String.format(Locale.US, "%.1f", snap.distanceKm)}km · 완료 ${snap.completedOrders}건"
-                    )
-                    BackupManager.writeAutoSnapshot(applicationContext, store.getUsername())
-                }
-            }
             speak("운행을 종료하고 기록을 저장했습니다.")
+            if (snap.durationSec >= 30L) {
+                val endedAt = SimpleDateFormat("HH:mm", Locale.KOREA).format(Date())
+                // 중요: SQLite 저장이 완전히 끝난 뒤에 stopSelf()를 호출해야 onDestroy()에서 저장 작업이 유실되지 않는다.
+                bgExecutor.execute {
+                    try {
+                        db.insertRideSession(
+                            workDate = workDate,
+                            startedAt = snap.startedAtText,
+                            endedAt = endedAt,
+                            durationSec = snap.durationSec,
+                            waitCallSec = snap.waitCallSec,
+                            waitCookSec = snap.waitCookSec,
+                            deliveringSec = snap.deliveringSec,
+                            distanceKm = snap.distanceKm,
+                            completedOrders = snap.completedOrders,
+                            trackJson = jsonPair.first,
+                            eventsJson = jsonPair.second,
+                            memo = "GPS 자동 운행 기록"
+                        )
+                        db.addLog(
+                            "운행기록",
+                            "ok",
+                            "운행 종료 · ${formatMin(snap.durationSec)} · ${String.format(Locale.US, "%.1f", snap.distanceKm)}km · 완료 ${snap.completedOrders}건"
+                        )
+                        clearLiveDraft(applicationContext)
+                        BackupManager.writeAutoSnapshot(applicationContext, store.getUsername())
+                    } finally {
+                        handler.post {
+                            stopForeground(STOP_FOREGROUND_REMOVE)
+                            stopSelf()
+                        }
+                    }
+                }
+                return
+            } else {
+                bgExecutor.execute { clearLiveDraft(applicationContext) }
+            }
         }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -405,11 +422,15 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
     override fun onDestroy() {
         handler.removeCallbacks(ticker)
         runCatching { locationManager?.removeUpdates(this) }
+        if (RideStateBus.isRunning) {
+            runCatching { saveLiveDraftSync(applicationContext) }
+        }
         runCatching {
             tts?.stop()
             tts?.shutdown()
         }
-        bgExecutor.shutdownNow()
+        // shutdownNow()는 대기 중인 SQLite 저장 작업을 강제 취소하므로 절대 사용하지 않고 graceful shutdown() 사용
+        bgExecutor.shutdown()
         super.onDestroy()
     }
 
@@ -426,6 +447,91 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
 
         private const val CHANNEL_ID = "ride_tracker_channel"
         private const val NOTIF_ID = 4102
+        private const val DRAFT_FILE_NAME = "active_ride_draft.json"
+        private val draftLock = Any()
+
+        fun saveLiveDraftSync(context: Context) {
+            val exported = RideStateBus.exportCurrentForCheckpoint() ?: return
+            val (snap, jsonPair) = exported
+            if (snap.durationSec < 10L) return
+            val payload = JSONObject().apply {
+                put("work_date", RideStateBus.getStartedWorkDate())
+                put("started_at", snap.startedAtText)
+                put("ended_at", SimpleDateFormat("HH:mm", Locale.KOREA).format(Date()))
+                put("duration_sec", snap.durationSec)
+                put("wait_call_sec", snap.waitCallSec)
+                put("wait_cook_sec", snap.waitCookSec)
+                put("delivering_sec", snap.deliveringSec)
+                put("distance_km", Math.round(snap.distanceKm * 100.0) / 100.0)
+                put("completed_orders", snap.completedOrders)
+                put("track_json", jsonPair.first)
+                put("events_json", jsonPair.second)
+                put("saved_at_ms", System.currentTimeMillis())
+            }.toString()
+            synchronized(draftLock) {
+                runCatching {
+                    val dst = File(context.filesDir, DRAFT_FILE_NAME)
+                    val tmp = File(context.filesDir, "$DRAFT_FILE_NAME.tmp")
+                    tmp.writeText(payload, Charsets.UTF_8)
+                    if (!tmp.renameTo(dst)) {
+                        dst.writeText(payload, Charsets.UTF_8)
+                        tmp.delete()
+                    }
+                }
+            }
+        }
+
+        fun clearLiveDraft(context: Context) {
+            synchronized(draftLock) {
+                runCatching { File(context.filesDir, DRAFT_FILE_NAME).delete() }
+                runCatching { File(context.filesDir, "$DRAFT_FILE_NAME.tmp").delete() }
+            }
+        }
+
+        /**
+         * 앱 업데이트·OS 강제종료 등으로 운행 종료 버튼을 누르지 못한 미저장 운행 초안이 있으면 자동 복구 저장한다.
+         */
+        fun recoverInterruptedDraftIfAny(context: Context): String? {
+            if (RideStateBus.isRunning) return null
+            val raw = synchronized(draftLock) {
+                val f = File(context.filesDir, DRAFT_FILE_NAME)
+                if (!f.exists()) return null
+                val txt = runCatching { f.readText(Charsets.UTF_8) }.getOrNull()
+                runCatching { f.delete() }
+                txt
+            } ?: return null
+            return runCatching {
+                val obj = JSONObject(raw)
+                val dur = obj.optLong("duration_sec", 0L)
+                if (dur < 30L) return@runCatching null
+                val workDate = obj.optString("work_date", LocalDate.now().toString()).ifBlank { LocalDate.now().toString() }
+                val startedAt = obj.optString("started_at", "")
+                val endedAt = obj.optString("ended_at", "")
+                val distKm = obj.optDouble("distance_km", 0.0)
+                val orders = obj.optInt("completed_orders", 0)
+                val db = LocalLedgerDb(context.applicationContext)
+                db.insertRideSession(
+                    workDate = workDate,
+                    startedAt = startedAt,
+                    endedAt = endedAt,
+                    durationSec = dur,
+                    waitCallSec = obj.optLong("wait_call_sec", 0L),
+                    waitCookSec = obj.optLong("wait_cook_sec", 0L),
+                    deliveringSec = obj.optLong("delivering_sec", 0L),
+                    distanceKm = distKm,
+                    completedOrders = orders,
+                    trackJson = obj.optString("track_json", "[]"),
+                    eventsJson = obj.optString("events_json", "[]"),
+                    memo = "GPS 자동 운행 기록 (중단 자동복구)"
+                )
+                val mins = (dur + 30L) / 60L
+                val durLabel = if (mins >= 60L) "${mins / 60}시간 ${mins % 60}분" else "${mins}분"
+                db.addLog("운행복구", "ok", "미저장 운행 자동 복구 · $workDate $startedAt~$endedAt ($durLabel · ${String.format(Locale.US, "%.1f", distKm)}km · ${orders}건)")
+                val store = SecureAuthStore(context.applicationContext)
+                BackupManager.writeAutoSnapshot(context.applicationContext, store.getUsername())
+                "이전 미저장 운행($startedAt~$endedAt · $durLabel)을 자동 복구했습니다!"
+            }.getOrNull()
+        }
 
         fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
             val r = 6_371_000.0

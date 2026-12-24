@@ -36,6 +36,13 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-24 #32] `v1.7.15` (`versionCode 34`) 운행 종료 서버 전송 스레드 조기 취소 버그 수정 + 15초 자동 임시저장·중단 자동복구
+- **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/java/cloud/yhlee/rider/{RiderRideStateBus,RiderRideService,MainActivity}.kt`
+- **내용**:
+  - **운행 종료 서버 전송 유실 버그 수정 (`RiderRideService.kt`)**: `stopSessionAndUpload()`가 `/api/webhook/ride` 전송을 `bgExecutor`에 넣자마자 즉시 `stopSelf()` → `onDestroy()` → `bgExecutor.shutdownNow()`를 호출해 전송·재전송 대기열 적재가 중도 취소되던 버그 수정. 서버 응답 또는 `QueueDbHelper` 대기열 저장이 끝난 뒤에만 `stopSelf()`를 호출하고 `onDestroy()`는 graceful `bgExecutor.shutdown()`으로 변경.
+  - **15초 자동 임시저장 및 앱 업데이트·강제종료 자동복구 (`RiderRideStateBus.kt`, `RiderRideService.kt`, `MainActivity.kt`)**: 운행 중 15초마다·단계 변경마다 `filesDir/active_rider_draft.json`에 원자적 저장하고, 앱 업데이트나 OS 강제종료로 미저장된 운행이 남아 있으면 다음 실행(`MainActivity.onCreate`) 또는 다음 운행 시작 시 서버로 자동 복구 전송(실패 시 재전송 대기열 적재).
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.15`, `2,228,956 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 동시 반영(키스토어 미복사), `docker builder prune -af`(내장 SSD 여유 `37 GiB`) 확인.
+
 ### [2026-12-24 #31] `v1.7.14` (`versionCode 33`) 배민 마이페이지 자동수집·배달내역 재스캔 + 당일 다회 운행 1개 통합 지도·동영상 생성
 - **변경 파일**: `app/build.gradle.kts`, `gradle.properties`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/java/cloud/yhlee/rider/{RiderAccessibilityService,ApiClient,RiderRouteVideoExporter,RiderRouteMapView,MainActivity}.kt`
 - **내용**:

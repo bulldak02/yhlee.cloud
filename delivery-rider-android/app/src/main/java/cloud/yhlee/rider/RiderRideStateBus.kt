@@ -3,6 +3,7 @@ package cloud.yhlee.rider
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
+import java.time.LocalDate
 import java.util.Date
 import java.util.Locale
 
@@ -60,6 +61,7 @@ object RiderRideStateBus {
     private var phase: RiderPhase = RiderPhase.IDLE
     private var phaseElapsedSec: Long = 0L
     private var lastSwitchSource: String = "시작"
+    private var startedWorkDate: String = ""
     private var startedAtText: String = ""
     private var durationSec: Long = 0L
     private var waitCallSec: Long = 0L
@@ -87,11 +89,12 @@ object RiderRideStateBus {
     private val trackPoints = ArrayList<DoubleArray>()
     private val markers = ArrayList<RiderMarker>()
 
-    fun startSession(startedAt: String) = synchronized(lock) {
+    fun startSession(startedAt: String, workDate: String = LocalDate.now().toString()) = synchronized(lock) {
         isRunning = true
         phase = RiderPhase.WAIT_CALL
         phaseElapsedSec = 0L
         lastSwitchSource = "운행시작"
+        startedWorkDate = workDate
         startedAtText = startedAt
         durationSec = 0L
         waitCallSec = 0L
@@ -340,7 +343,11 @@ object RiderRideStateBus {
         )
     }
 
-    fun finishAndExport(): Pair<LiveRiderSnapshot, Pair<String, String>>? = synchronized(lock) {
+    fun getStartedWorkDate(): String = synchronized(lock) {
+        startedWorkDate.ifBlank { LocalDate.now().toString() }
+    }
+
+    fun exportCurrentForCheckpoint(): Pair<LiveRiderSnapshot, Pair<String, String>>? = synchronized(lock) {
         if (!isRunning) return null
         val snap = snapshot()
 
@@ -400,11 +407,16 @@ object RiderRideStateBus {
                 }
             )
         }
+        snap to (trackArr.toString() to evArr.toString())
+    }
+
+    fun finishAndExport(): Pair<LiveRiderSnapshot, Pair<String, String>>? = synchronized(lock) {
+        val exported = exportCurrentForCheckpoint() ?: return null
         isRunning = false
         phase = RiderPhase.IDLE
         activeOrderPlatform = ""
         nearestCameraLabel = ""
         nearestCameraDistM = -1
-        snap to (trackArr.toString() to evArr.toString())
+        exported
     }
 }

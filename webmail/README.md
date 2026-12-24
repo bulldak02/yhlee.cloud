@@ -181,6 +181,11 @@ HTTPS로 제공한다. `C:\Users\PC\docker_http\conf\httpd.conf`로 디렉터리
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소 등 민감 정보는 이 문서에 절대 기록하지 않는다.
 
+### [2026-12-24 #95] 운행 종료 저장 조기 취소(유실) 버그 수정 + 15초 자동 임시저장·중단 자동복구 (`v2.1.15` · `v1.7.15`)
+- **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus,RideTrackerService,MainActivity}.kt},out/{delivery-ledger-local.apk,version.json},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus,RiderRideService,MainActivity}.kt},out/{delivery-rider-notifier.apk,version.json},README.md}`
+- **내용**: 운행 종료 직후 `stopSelf()` → `onDestroy()` → `bgExecutor.shutdownNow()`가 실행되며 DB 저장·웹훅 업로드 스레드를 중도 취소하던 치명적 버그를 수정(저장·전송·대기열 적재 완료 후 `stopSelf()` 호출 및 graceful `shutdown()`). 또한 운행 중 15초마다·단계 변경마다 원자적 임시 파일(`active_ride_draft.json` / `active_rider_draft.json`)을 기록해 앱 업데이트·OS 강제종료 시에도 다음 실행에서 미저장 운행을 자동 복구하도록 구현.
+- **검증**: `local v2.1.15` (`2,080,373 bytes`)·`web v1.7.15` (`2,228,956 bytes`) ZIP·v2/v3 서명 블록 통과, `/app/apk-local`·`/app/apk`·외장 SSD 동시 반영(키스토어 미복사), `docker builder prune -af`(내장 SSD 여유 `37 GiB`) 및 `github.com/bulldak02/yhlee.cloud` 푸시 확인.
+
 ### [2026-12-24 #94] 배민 완료 수익 자동수집 보강 + 당일 다회 운행 1개 통합 지도·동영상 (`delivery-earnings` `?v=20261224c` · `v2.1.14` · `v1.7.14`)
 - **변경 파일**: `delivery-earnings/{src/{main.rs,handlers.rs},static/{index.html,app.js},README.md}`, `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{LocalAccessibilityService,RouteVideoExporter,RideTimelineView,MainActivity}.kt},gradle.properties,out/{delivery-ledger-local.apk,version.json},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderAccessibilityService,ApiClient,RiderRouteVideoExporter,RiderRouteMapView,MainActivity}.kt},gradle.properties,out/{delivery-rider-notifier.apk,version.json},README.md}`
 - **내용**:
