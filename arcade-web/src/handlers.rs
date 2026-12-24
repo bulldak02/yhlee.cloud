@@ -154,6 +154,55 @@ pub struct AuthPayload {
     pub password: String,
 }
 
+#[derive(Deserialize)]
+pub struct RegisterPayload {
+    pub username: String,
+    pub password: String,
+    #[serde(default)]
+    pub full_name: String,
+    #[serde(default)]
+    pub phone: String,
+    #[serde(default)]
+    pub privacy_agreed: bool,
+}
+
+fn validate_full_name(raw: &str) -> Result<String, &'static str> {
+    let normalized = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let char_len = normalized.chars().count();
+    if char_len < 2 || char_len > 30 {
+        return Err("이름은 2~30자 이내로 입력해 주세요.");
+    }
+    if normalized
+        .chars()
+        .any(|c| c.is_control() || c == '<' || c == '>')
+    {
+        return Err("이름에 사용할 수 없는 문자가 포함되어 있습니다.");
+    }
+    Ok(normalized)
+}
+
+fn validate_and_normalize_phone(raw: &str) -> Result<String, &'static str> {
+    let digits: String = raw
+        .chars()
+        .filter(|c| !matches!(c, ' ' | '-' | '(' | ')' | '.' | '\t'))
+        .collect();
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) || !digits.starts_with('0') {
+        return Err("올바른 전화번호를 입력해 주세요. (예: 010-1234-5678)");
+    }
+    if digits.starts_with("02") {
+        return match digits.len() {
+            9 => Ok(format!("{}-{}-{}", &digits[..2], &digits[2..5], &digits[5..])),
+            10 => Ok(format!("{}-{}-{}", &digits[..2], &digits[2..6], &digits[6..])),
+            _ => Err("올바른 서울 지역번호(02) 전화번호를 입력해 주세요."),
+        };
+    }
+    match digits.len() {
+        10 => Ok(format!("{}-{}-{}", &digits[..3], &digits[3..6], &digits[6..])),
+        11 => Ok(format!("{}-{}-{}", &digits[..3], &digits[3..7], &digits[7..])),
+        _ => Err("전화번호는 9~11자리 숫자로 입력해 주세요. (예: 010-1234-5678)"),
+    }
+}
+
 pub async fn auth_me(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
     let has_users = state.db.count_users().unwrap_or(0) > 0;
     match require_user(&state.db, &headers) {
@@ -348,7 +397,7 @@ pub async fn auth_sso_callback(
 pub async fn auth_register(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(payload): Json<AuthPayload>,
+    Json(payload): Json<RegisterPayload>,
 ) -> impl IntoResponse {
     let ip_key = format!("reg:{}", client_key(&headers));
     if state.limiter.is_limited(&ip_key, 10) {
@@ -377,6 +426,21 @@ pub async fn auth_register(
         Ok(u) => u,
         Err(msg) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response(),
     };
+    let full_name = match validate_full_name(&payload.full_name) {
+        Ok(n) => n,
+        Err(msg) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response(),
+    };
+    let phone = match validate_and_normalize_phone(&payload.phone) {
+        Ok(p) => p,
+        Err(msg) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response(),
+    };
+    if !payload.privacy_agreed {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "개인정보 수집 및 이용에 동의해 주셔야 가입 신청이 가능합니다." })),
+        )
+            .into_response();
+    }
     if let Err(msg) = validate_password_policy(&payload.password) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response();
     }
@@ -400,7 +464,10 @@ pub async fn auth_register(
         ("user", "pending")
     };
 
-    let user = match state.db.create_user(&username, &password_hash, role, status) {
+    let user = match state
+        .db
+        .create_user(&username, &full_name, &phone, &password_hash, role, status)
+    {
         Ok(u) => u,
         Err(err) => {
             if err.to_string().contains("UNIQUE") {
@@ -431,8 +498,19 @@ pub async fn auth_register(
 
     // Notify admin mailbox (triggers phone mail app push automatically)
     let notify_user = user.username.clone();
+    let notify_name = user.full_name.clone();
+    let notify_phone = user.phone.clone();
+    let notify_agreed = user.privacy_agreed_at.clone();
     let notify_ip = client_key(&headers);
-    if let Err(err) = crate::mail::send_signup_notification(&notify_user, &notify_ip).await {
+    if let Err(err) = crate::mail::send_signup_notification(
+        &notify_user,
+        &notify_name,
+        &notify_phone,
+        &notify_agreed,
+        &notify_ip,
+    )
+    .await
+    {
         eprintln!("[arcade-web] signup notify email failed for {}: {}", notify_user, err);
     }
 

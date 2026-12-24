@@ -23,6 +23,9 @@ fn smtp_dot_stuff(body: &str) -> String {
 pub async fn send_approval_email(
     username: &str,
     applicant_email: &str,
+    full_name: &str,
+    phone: &str,
+    privacy_agreed_at: &str,
     approval_token: &str,
 ) -> Result<(), String> {
     let smtp_host = std::env::var("SMTP_HOST").unwrap_or_else(|_| "sendmail".to_string());
@@ -40,21 +43,27 @@ pub async fn send_approval_email(
 
     let safe_user = sanitize_header_value(username);
     let safe_email = sanitize_header_value(applicant_email);
+    let safe_name = sanitize_header_value(if full_name.is_empty() { "미입력" } else { full_name });
+    let safe_phone = sanitize_header_value(if phone.is_empty() { "미입력" } else { phone });
+    let safe_agreed = sanitize_header_value(privacy_agreed_at);
     let safe_token = sanitize_header_value(approval_token);
 
     let approve_url = format!("{}/api/auth/approve?token={}&action=approve", base_url, safe_token);
     let reject_url = format!("{}/api/auth/approve?token={}&action=reject", base_url, safe_token);
 
-    let subject = format!("[배달수익 대시보드] 신규 가입 승인 요청 ({})", safe_user);
+    let subject = format!("[배달수익 대시보드] 신규 가입 승인 요청 ({} / {})", safe_user, safe_name);
     let body = format!(
         "배달 수익 통합 대시보드에 새로운 회원가입 요청이 도착했습니다.\n\n\
          - 신청 아이디: {}\n\
-         - 신청 이메일: {}\n\n\
+         - 신청자 이름: {}\n\
+         - 전화번호: {}\n\
+         - 신청 이메일: {}\n\
+         - 개인정보 동의: 동의함 ({})\n\n\
          [승인하기] 아래 링크를 열어 승인 버튼을 눌러 주세요:\n\
          {}\n\n\
          [거절하기] 승인하지 않으려면 아래 링크를 열어 거절 버튼을 눌러 주세요:\n\
          {}\n",
-        safe_user, safe_email, approve_url, reject_url
+        safe_user, safe_name, safe_phone, safe_email, safe_agreed, approve_url, reject_url
     );
     let stuffed_body = smtp_dot_stuff(&body);
 

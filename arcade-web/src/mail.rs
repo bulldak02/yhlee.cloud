@@ -119,16 +119,28 @@ fn random_hex(len_bytes: usize) -> String {
     out
 }
 
-pub async fn send_signup_notification(username: &str, client_ip: &str) -> Result<(), String> {
+pub async fn send_signup_notification(
+    username: &str,
+    full_name: &str,
+    phone: &str,
+    privacy_agreed_at: &str,
+    client_ip: &str,
+) -> Result<(), String> {
     tokio::time::timeout(
         Duration::from_secs(5),
-        send_signup_notification_inner(username, client_ip),
+        send_signup_notification_inner(username, full_name, phone, privacy_agreed_at, client_ip),
     )
     .await
     .map_err(|_| "SMTP 전송 시간 초과(5s)".to_string())?
 }
 
-async fn send_signup_notification_inner(username: &str, client_ip: &str) -> Result<(), String> {
+async fn send_signup_notification_inner(
+    username: &str,
+    full_name: &str,
+    phone: &str,
+    privacy_agreed_at: &str,
+    client_ip: &str,
+) -> Result<(), String> {
     let smtp_host = std::env::var("SMTP_HOST").unwrap_or_else(|_| "sendmail".to_string());
     let smtp_port: u16 = std::env::var("SMTP_PORT")
         .ok()
@@ -143,6 +155,9 @@ async fn send_signup_notification_inner(username: &str, client_ip: &str) -> Resu
     );
 
     let safe_user = sanitize_header_value(username);
+    let safe_name = sanitize_header_value(if full_name.is_empty() { "미입력" } else { full_name });
+    let safe_phone = sanitize_header_value(if phone.is_empty() { "미입력" } else { phone });
+    let safe_agreed = sanitize_header_value(privacy_agreed_at);
     let safe_ip = sanitize_header_value(client_ip);
     let now_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -152,16 +167,19 @@ async fn send_signup_notification_inner(username: &str, client_ip: &str) -> Resu
     let rfc_date = format_rfc2822_kst(now_secs);
     let msg_id = format!("<arcade-signup-{}-{}@yhlee.cloud>", now_secs, random_hex(6));
 
-    let subject_plain = format!("[오락실 가입신청] '{}' 승인 대기", safe_user);
+    let subject_plain = format!("[오락실 가입신청] '{}' ({}) 승인 대기", safe_user, safe_name);
     let body = format!(
         "한글 오락실(arcade.yhlee.cloud)에 새로운 회원가입 신청이 접수되었습니다.\n\n\
          - 신청 서비스: 한글 오락실 런처\n\
          - 신청 아이디: {}\n\
+         - 신청자 이름: {}\n\
+         - 전화번호: {}\n\
+         - 개인정보 동의: 동의함 ({})\n\
          - 신청 시각: {}\n\
          - 신청 IP: {}\n\n\
          관리자 페이지에서 승인 또는 거절할 수 있습니다:\n\
          {}\n",
-        safe_user, kst_now, safe_ip, base_url
+        safe_user, safe_name, safe_phone, safe_agreed, kst_now, safe_ip, base_url
     );
     let stuffed_body = smtp_dot_stuff(&body);
 

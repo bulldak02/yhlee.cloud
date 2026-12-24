@@ -182,6 +182,43 @@ pub async fn auth_me(State(db): State<Database>, headers: HeaderMap) -> impl Int
     }
 }
 
+fn validate_full_name(raw: &str) -> Result<String, &'static str> {
+    let normalized = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let char_len = normalized.chars().count();
+    if char_len < 2 || char_len > 30 {
+        return Err("이름은 2~30자 이내로 입력해 주세요.");
+    }
+    if normalized
+        .chars()
+        .any(|c| c.is_control() || c == '<' || c == '>')
+    {
+        return Err("이름에 사용할 수 없는 문자가 포함되어 있습니다.");
+    }
+    Ok(normalized)
+}
+
+fn validate_and_normalize_phone(raw: &str) -> Result<String, &'static str> {
+    let digits: String = raw
+        .chars()
+        .filter(|c| !matches!(c, ' ' | '-' | '(' | ')' | '.' | '\t'))
+        .collect();
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) || !digits.starts_with('0') {
+        return Err("올바른 전화번호를 입력해 주세요. (예: 010-1234-5678)");
+    }
+    if digits.starts_with("02") {
+        return match digits.len() {
+            9 => Ok(format!("{}-{}-{}", &digits[..2], &digits[2..5], &digits[5..])),
+            10 => Ok(format!("{}-{}-{}", &digits[..2], &digits[2..6], &digits[6..])),
+            _ => Err("올바른 서울 지역번호(02) 전화번호를 입력해 주세요."),
+        };
+    }
+    match digits.len() {
+        10 => Ok(format!("{}-{}-{}", &digits[..3], &digits[3..6], &digits[6..])),
+        11 => Ok(format!("{}-{}-{}", &digits[..3], &digits[3..7], &digits[7..])),
+        _ => Err("전화번호는 9~11자리 숫자로 입력해 주세요. (예: 010-1234-5678)"),
+    }
+}
+
 pub async fn auth_register(
     State((db, limiter)): State<(Database, RateLimiter)>,
     headers: HeaderMap,
@@ -226,6 +263,28 @@ pub async fn auth_register(
             .into_response();
     }
 
+    let full_name = match validate_full_name(&payload.full_name) {
+        Ok(n) => n,
+        Err(msg) => {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response();
+        }
+    };
+
+    let phone = match validate_and_normalize_phone(&payload.phone) {
+        Ok(p) => p,
+        Err(msg) => {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response();
+        }
+    };
+
+    if !payload.privacy_agreed {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "개인정보 수집 및 이용에 동의해 주셔야 회원가입을 진행할 수 있습니다." })),
+        )
+            .into_response();
+    }
+
     if let Err(msg) = validate_password_policy(&payload.password) {
         return (
             StatusCode::BAD_REQUEST,
@@ -263,6 +322,8 @@ pub async fn auth_register(
     let created = match db.create_user(
         &username,
         &email,
+        &full_name,
+        &phone,
         &password_hash,
         role,
         status,
@@ -299,7 +360,15 @@ pub async fn auth_register(
         }
     }
 
-    let mail_result = crate::mail::send_approval_email(&created.username, &created.email, &approval_token).await;
+    let mail_result = crate::mail::send_approval_email(
+        &created.username,
+        &created.email,
+        &created.full_name,
+        &created.phone,
+        &created.privacy_agreed_at,
+        &approval_token,
+    )
+    .await;
     let message = match mail_result {
         Ok(()) => "가입 신청이 완료되었습니다. yhlee@yhlee.cloud 메일 승인 후 로그인할 수 있습니다.".to_string(),
         Err(e) => {
@@ -586,19 +655,21 @@ pub async fn auth_approve_page(
         Ok(Some(user)) => {
             let safe_user = escape_html(&user.username);
             let safe_email = escape_html(&user.email);
+            let safe_name = escape_html(if user.full_name.is_empty() { "-" } else { &user.full_name });
+            let safe_phone = escape_html(if user.phone.is_empty() { "-" } else { &user.phone });
             let safe_token = escape_html(query.token.trim());
             let title = if approve { "가입 승인 확인" } else { "가입 거절 확인" };
             let btn_label = if approve { "승인 확정" } else { "거절 확정" };
             let btn_color = if approve { "#10b981" } else { "#ef4444" };
             let desc = if approve {
                 format!(
-                    "아이디 <strong>{}</strong> ({}) 계정의 가입을 승인하시겠습니까?",
-                    safe_user, safe_email
+                    "아이디 <strong>{}</strong> ({})<br>이름: <strong>{}</strong> · 전화번호: <strong>{}</strong><br>위 계정의 가입을 승인하시겠습니까?",
+                    safe_user, safe_email, safe_name, safe_phone
                 )
             } else {
                 format!(
-                    "아이디 <strong>{}</strong> ({}) 계정의 가입 요청을 거절하시겠습니까?",
-                    safe_user, safe_email
+                    "아이디 <strong>{}</strong> ({})<br>이름: <strong>{}</strong> · 전화번호: <strong>{}</strong><br>위 계정의 가입 요청을 거절하시겠습니까?",
+                    safe_user, safe_email, safe_name, safe_phone
                 )
             };
             Html(format!(

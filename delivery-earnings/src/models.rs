@@ -194,6 +194,9 @@ pub struct UserPublic {
     pub id: i64,
     pub username: String,
     pub email: String,
+    pub full_name: String,
+    pub phone: String,
+    pub privacy_agreed_at: String,
     pub role: String,
     pub status: String,
     pub created_at: String,
@@ -204,6 +207,12 @@ pub struct RegisterRequest {
     pub username: String,
     pub email: String,
     pub password: String,
+    #[serde(default)]
+    pub full_name: String,
+    #[serde(default)]
+    pub phone: String,
+    #[serde(default)]
+    pub privacy_agreed: bool,
 }
 
 #[derive(Debug, Deserialize)]

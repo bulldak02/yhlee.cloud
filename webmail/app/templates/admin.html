@@ -114,6 +114,8 @@
             <thead>
               <tr>
                 <th>아이디</th>
+                <th>이름</th>
+                <th>전화번호</th>
                 <th>신청 이메일 주소</th>
                 <th>신청 일시</th>
                 <th>상태</th>
@@ -124,6 +126,8 @@
               {% for p in pending_users %}
               <tr>
                 <td><strong>{{ p.username }}</strong></td>
+                <td>{{ p.full_name or '-' }}</td>
+                <td>{{ p.phone or '-' }}</td>
                 <td>{{ p.email }}</td>
                 <td>{{ p.created_at }}</td>
                 <td><span class="status-pill pending">승인 대기</span></td>
@@ -170,6 +174,8 @@
             <thead>
               <tr>
                 <th>아이디</th>
+                <th>이름</th>
+                <th>전화번호</th>
                 <th>이메일 주소</th>
                 <th>권한</th>
                 <th>비밀번호 관리</th>
@@ -185,6 +191,8 @@
                   <span class="badge-self">나</span>
                   {% endif %}
                 </td>
+                <td>{{ u.full_name or '-' }}</td>
+                <td>{{ u.phone or '-' }}</td>
                 <td>{{ u.email }}</td>
                 <td>
                   {% if u.is_admin %}

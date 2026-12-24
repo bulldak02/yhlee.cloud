@@ -34,6 +34,14 @@ cargo run --release
 
 > 전체 서버 스택(`caddy`, `webmail`, `sendmail`, `dovecot`, `rspamd`, `http`, `rocky-dns`)의 통합 인수인계 기록은 `../webmail/README.md`를 함께 참고한다. 민감 정보(비밀번호, API 키, 토큰)는 이 문서에 절대 기록하지 않는다.
 
+### [2026-12-25 #34] 회원가입 시 이름·전화번호·개인정보 수집 이용 동의 필수 수집 및 관리자 표시 (`?v=20261225b`)
+- **변경 파일**: `src/{models.rs,db.rs,handlers.rs,mail.rs}`, `static/{index.html,styles.css,app.js}`, `README.md`
+- **내용**:
+  - `users` 테이블에 `full_name`, `phone`, `privacy_agreed_at` 컬럼을 자동 마이그레이션(`ALTER TABLE`)하고 `RegisterRequest`/`UserPublic`에 반영.
+  - `POST /api/auth/register`에서 이름(2~30자), 한국 전화번호(9~11자리 검증·하이픈 표준화), 개인정보 수집·이용 동의(`privacy_agreed == true`)를 필수 검증하며 동의 시각을 기록.
+  - 가입 폼(`#register-form`)에 이름·전화번호 자동 포맷 입력과 「개인정보 보호법」 제15조 기준 스크롤 동의서·필수 체크박스를 추가하고, 승인 요청 메일·이메일 승인 확인 페이지(`/api/auth/approve`)·관리자 회원관리 모달(`#admin-modal`)에 이름·전화번호 표시.
+- **검증**: `cargo test --release`·`delivery-earnings:arm64` 배포, `PRAGMA table_info(users)` 컬럼 확인, 이름 누락/전화번호 오류/동의 미체크 `POST /api/auth/register` 모두 `400` 차단 확인.
+
 ### [2026-12-25 #33] 로그인 페이지 실사용 미리보기 4종 갤러리·확대 모달·상세 사용 가이드 개편 (`?v=20261225a`)
 - **생성/변경 파일**: `static/previews/{dashboard,route-map,camera-hud,automation}.png`(신규), `src/{handlers.rs,main.rs}`, `static/{index.html,styles.css,app.js}`, `README.md`
 - **내용**:

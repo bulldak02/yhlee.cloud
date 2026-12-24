@@ -181,6 +181,13 @@ HTTPS로 제공한다. `C:\Users\PC\docker_http\conf\httpd.conf`로 디렉터리
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소 등 민감 정보는 이 문서에 절대 기록하지 않는다.
 
+### [2026-12-25 #101] 전 서비스 회원가입(웹메일·SSO / 배달 / 오락실) 이름·전화번호·개인정보 수집 이용 동의 필수화 (`?v=20261225b`)
+- **변경 파일**: `webmail/{app/app.py,app/templates/{base,signup,admin}.html,app/static/style.css,README.md}`, `delivery-earnings/{src/{models,db,handlers,mail}.rs,static/{index.html,styles.css,app.js},README.md}`, `arcade-web/{src/{db,handlers,mail}.rs,static/{index.html,styles.css,app.js},README.md}`
+- **내용**:
+  - **웹메일·SSO (`/signup`, `/admin`)**: 이름(2~30자)·전화번호(9~11자리 정규화)·「개인정보 보호법」 제15조 기준 수집·이용 동의서 및 필수 체크박스 추가, `pending-users.json` 및 승인 후 소유자 전용 프로필 저장소(`/var/mail/user-profiles.json`, `0600`)에 보존하고 계정 삭제·거절 시 지체 없이 파기. 가입 알림 메일과 `/admin` 대기/활성 계정 표에 이름·전화번호 표시.
+  - **배달 수익 대시보드 (`delivery-earnings`)** 및 **오락실 (`arcade-web`)**: `users` SQLite 테이블에 `full_name`·`phone`·`privacy_agreed_at` 자동 마이그레이션, 백엔드 필수 검증(`400`), 가입 알림 메일·승인 확인 페이지·관리자 모달 표시 연동(오락실 프라이빗 로그인 외형 유지).
+- **검증**: `py_compile`/`node --check`/`cargo test --release`, 3개 컨테이너 재배포, 실 HTTPS 폼 렌더링(`200`), 이름 누락·전화번호 오류·동의 미체크 `400` 차단 6건, `webmail` 검증기 테스트, SQLite 컬럼 마이그레이션 및 `docker builder prune -af`(여유 `36 GiB`) 확인.
+
 ### [2026-12-25 #100] 배달·오목/장기/체스·웹메일·통합 SSO 로그인 화면 실사용 이미지 미리보기 & 사용 가이드 전면 개편 (오락실 비공개 유지)
 - **생성/변경 파일**: `delivery-earnings/{src/{handlers,main}.rs,static/{index.html,styles.css,app.js,previews/*.png},README.md}`, `omok-web/{src/{handlers,main}.rs,static/{index.html,janggi.html,chess.html,styles.css,previews/*.png},README.md}`, `webmail/{app/templates/{base,login}.html,app/static/{style.css,img/preview-webmail.png},README.md}`, `auth-sso/{src/{handlers,main}.rs,static/{index.html,styles.css,app.js,previews/*.png},README.md}`
 - **내용**:

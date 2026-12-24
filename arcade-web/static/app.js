@@ -417,7 +417,8 @@
 
       const left = document.createElement("div");
       const name = document.createElement("strong");
-      name.textContent = `${u.username} (${u.role === "admin" ? "관리자" : "일반"})`;
+      const profileSuffix = u.full_name ? ` · ${u.full_name}` : "";
+      name.textContent = `${u.username}${profileSuffix} (${u.role === "admin" ? "관리자" : "일반"})`;
       const status = document.createElement("div");
       status.className = "game-sub";
       const stLabel =
@@ -426,7 +427,8 @@
           : u.status === "rejected"
           ? "거절/중지"
           : "승인 대기";
-      status.textContent = `${stLabel} · ${u.created_at}`;
+      const phonePart = u.phone ? ` · 📞 ${u.phone}` : "";
+      status.textContent = `${stLabel}${phonePart} · ${u.created_at}`;
       left.append(name, status);
 
       const right = document.createElement("div");
@@ -476,10 +478,40 @@
     await enterApp(data.user, Number(data.pending_users || 0));
   });
 
+  function formatKrPhoneInput(raw) {
+    const d = String(raw || "").replace(/\D/g, "").slice(0, 11);
+    if (d.startsWith("02")) {
+      if (d.length <= 2) return d;
+      if (d.length <= 5) return `${d.slice(0, 2)}-${d.slice(2)}`;
+      if (d.length <= 9) return `${d.slice(0, 2)}-${d.slice(2, 5)}-${d.slice(5)}`;
+      return `${d.slice(0, 2)}-${d.slice(2, 6)}-${d.slice(6, 10)}`;
+    }
+    if (d.length <= 3) return d;
+    if (d.length <= 6) return `${d.slice(0, 3)}-${d.slice(3)}`;
+    if (d.length <= 10) return `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}`;
+    return `${d.slice(0, 3)}-${d.slice(3, 7)}-${d.slice(7, 11)}`;
+  }
+
+  el("reg-phone")?.addEventListener("input", (ev) => {
+    const formatted = formatKrPhoneInput(ev.target.value);
+    if (ev.target.value !== formatted) ev.target.value = formatted;
+  });
+
   el("register-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    const fullName = el("reg-fullname").value.trim();
+    const phone = el("reg-phone").value.trim();
+    const privacyAgreed = Boolean(el("reg-privacy-agree")?.checked);
     const pw = el("reg-password").value;
     const pw2 = el("reg-password2").value;
+    if (fullName.length < 2 || fullName.length > 30) {
+      setAuthMsg("이름은 2~30자 이내로 입력해 주세요.", "err");
+      return;
+    }
+    if (!privacyAgreed) {
+      setAuthMsg("개인정보 수집 및 이용에 동의해 주셔야 가입 신청이 가능합니다.", "err");
+      return;
+    }
     if (pw !== pw2) {
       setAuthMsg("비밀번호 확인이 일치하지 않습니다.", "err");
       return;
@@ -489,7 +521,10 @@
       method: "POST",
       body: JSON.stringify({
         username: el("reg-username").value.trim(),
+        full_name: fullName,
+        phone,
         password: pw,
+        privacy_agreed: privacyAgreed,
       }),
     });
     if (!res.ok) {

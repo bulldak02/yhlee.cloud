@@ -44,6 +44,13 @@ docker compose up -d --build arcade-web
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 민감 정보(비밀번호, API 키, 토큰)는 이 문서에 기록하지 않는다.
 
+### [2026-12-25 #20] 오락실 가입 신청 시 이름·전화번호·개인정보 수집 이용 동의 필수 수집 (`?v=20261225b` · `app.js?v=11`)
+- **변경 파일**: `src/{db.rs,handlers.rs,mail.rs}`, `static/{index.html,styles.css,app.js}`, `README.md`
+- **내용**:
+  - 기존 프라이빗 로그인 화면 형태는 유지하면서 오락실 가입 폼(`#register-form`)과 `POST /api/auth/register`(`RegisterPayload`)에 이름(2~30자)·전화번호(9~11자리 검증·하이픈 표준화)·개인정보 수집·이용 동의서 및 필수 체크박스를 추가.
+  - `arcade.db` `users` 테이블에 `full_name`, `phone`, `privacy_agreed_at` 컬럼을 자동 추가하고, 가입 신청 알림 메일(`mail.rs`)과 관리자 계정 관리 모달(`#users-modal`)에 이름·전화번호를 표시. (엄격 CSP `style-src 'self'; script-src 'self'` 유지)
+- **검증**: `node --check`, `cargo test --release`·`arcade-web:arm64` 배포, `PRAGMA table_info(users)` 확인, 이름 누락/잘못된 전화번호/동의 미체크 `400` 차단 확인.
+
 ### [2026-12-22 #19] `mailnet` 네트워크 연결 및 OpenDKIM `trusted.hosts` 복구 (가입 신청 알림 메일 미발송 해결)
 - **변경 파일**: `../docker-compose.yml`, `../webmail/sendmail/trusted.hosts`
 - **원인 및 수정**: `webnet`/`ssonet` 분리 이후 `arcade-web`에 `mailnet`이 빠져 `POST /api/auth/register` 시 `SMTP 연결 실패 (sendmail:25): failed to lookup address information: Name or service not known` 오류가 발생하던 문제를 해결. `arcade-web`에 `mailnet`을 재연결하고 `trusted.hosts`에 `arcade-web.mailnet`을 추가(외부 `RELAY` 미부여 유지).

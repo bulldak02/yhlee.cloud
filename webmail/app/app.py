@@ -46,6 +46,7 @@ RSPAMD_CONTROLLER_PASSWORD = os.environ.get("RSPAMD_CONTROLLER_PASSWORD", "")
 DOMAIN      = os.environ.get("MAIL_DOMAIN", "yhlee.cloud")
 USERS_FILE  = os.environ.get("USERS_FILE",  "/var/mail/dovecot-users")
 PENDING_USERS_FILE = os.environ.get("PENDING_USERS_FILE", "/var/mail/pending-users.json")
+USER_PROFILES_FILE = os.environ.get("USER_PROFILES_FILE", "/var/mail/user-profiles.json")
 PUSH_TOKENS_FILE = os.environ.get("PUSH_TOKENS_FILE", "/var/mail/push-tokens.json")
 READ_RECEIPTS_FILE = os.environ.get("READ_RECEIPTS_FILE", "/var/mail/read-receipts.json")
 PUBLIC_WEBMAIL_URL = os.environ.get("PUBLIC_WEBMAIL_URL", f"https://mail.{DOMAIN}").rstrip("/")
@@ -901,21 +902,101 @@ def save_pending_users(pending_users):
         raise
 
 
-def add_pending_user(username, password):
+def read_user_profiles():
+    """승인 완료된 사용자의 프로필(이름·전화번호·개인정보 동의 일시) 읽기"""
+    if not os.path.exists(USER_PROFILES_FILE):
+        return {}
+    try:
+        os.chmod(USER_PROFILES_FILE, 0o600)
+        with open(USER_PROFILES_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else {}
+    except Exception as e:
+        app.logger.warning("사용자 프로필 읽기 오류: %s", e)
+        return {}
+
+
+def save_user_profiles(profiles):
+    """승인된 사용자 프로필을 원자적으로, 소유자 전용(0600)으로 저장한다."""
+    temporary_path = None
+    try:
+        directory = os.path.dirname(USER_PROFILES_FILE) or "."
+        fd, temporary_path = tempfile.mkstemp(
+            prefix=".user-profiles-", suffix=".json", dir=directory, text=True
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                os.chmod(temporary_path, 0o600)
+                fcntl.flock(f, fcntl.LOCK_EX)
+                json.dump(profiles, f, ensure_ascii=False, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+                fcntl.flock(f, fcntl.LOCK_UN)
+            os.replace(temporary_path, USER_PROFILES_FILE)
+            os.chmod(USER_PROFILES_FILE, 0o600)
+        finally:
+            if temporary_path and os.path.exists(temporary_path):
+                os.unlink(temporary_path)
+    except Exception as e:
+        app.logger.error("사용자 프로필 저장 오류: %s", e)
+        raise
+
+
+def validate_full_name(raw_name):
+    """회원 이름 검증 (2~30자, 제어문자/태그 차단)"""
+    name = re.sub(r"\s+", " ", (raw_name or "").strip())
+    if len(name) < 2 or len(name) > 30:
+        return None, "이름은 2~30자 이내로 입력해 주세요."
+    if any(ord(c) < 32 or c in "<>\r\n" for c in name):
+        return None, "이름에 사용할 수 없는 문자가 포함되어 있습니다."
+    return name, None
+
+
+def validate_and_normalize_phone(raw_phone):
+    """한국 전화번호 검증 및 표준 하이픈 포맷(예: 010-1234-5678) 정규화"""
+    cleaned = re.sub(r"[\s\-().]+", "", (raw_phone or "").strip())
+    if not cleaned.isdigit() or not cleaned.startswith("0"):
+        return None, "올바른 전화번호를 입력해 주세요. (예: 010-1234-5678)"
+    if cleaned.startswith("02"):
+        if len(cleaned) == 9:
+            return f"{cleaned[:2]}-{cleaned[2:5]}-{cleaned[5:]}", None
+        if len(cleaned) == 10:
+            return f"{cleaned[:2]}-{cleaned[2:6]}-{cleaned[6:]}", None
+        return None, "올바른 서울 지역번호(02) 전화번호를 입력해 주세요."
+    if len(cleaned) == 10:
+        return f"{cleaned[:3]}-{cleaned[3:6]}-{cleaned[6:]}", None
+    if len(cleaned) == 11:
+        return f"{cleaned[:3]}-{cleaned[3:7]}-{cleaned[7:]}", None
+    return None, "전화번호는 9~11자리 숫자로 입력해 주세요. (예: 010-1234-5678)"
+
+
+def add_pending_user(username, password, full_name="", phone="", privacy_agreed_at=""):
     """가입 신청 (대기 상태로 추가)"""
     hashed = sha512_crypt.hash(password)
     users = read_pending_users()
+    now_str = kst_now_str()
     users[username] = {
         "username": username,
         "email": f"{username}@{DOMAIN}",
+        "full_name": full_name,
+        "phone": phone,
+        "privacy_agreed": True,
+        "privacy_agreed_at": privacy_agreed_at or now_str,
         "password_hash": hashed,
-        "created_at": kst_now_str(),
+        "created_at": now_str,
         "status": "pending",
     }
     save_pending_users(users)
 
 
-def send_signup_notification_email(applicant_username, source="webmail", requester_ip=""):
+def send_signup_notification_email(
+    applicant_username,
+    source="webmail",
+    requester_ip="",
+    full_name="",
+    phone="",
+    privacy_agreed_at="",
+):
     """신규 가입 신청 접수 시 관리자 메일함(yhlee@yhlee.cloud)으로 즉시 알림 메일을 발송한다.
 
     내부 SMTP(sendmail:25)로 전달된 메일은 Dovecot 사서함에 도착하며,
@@ -932,6 +1013,9 @@ def send_signup_notification_email(applicant_username, source="webmail", request
         else "yhlee.cloud 웹메일(mail.yhlee.cloud) 회원가입"
     )
     safe_user = re.sub(r"[\r\n]", "", applicant_username or "")
+    safe_name = re.sub(r"[\r\n]", "", full_name or "미입력")
+    safe_phone = re.sub(r"[\r\n]", "", phone or "미입력")
+    safe_agreed = re.sub(r"[\r\n]", "", privacy_agreed_at or "")
     safe_ip = re.sub(r"[\r\n]", "", requester_ip or "알 수 없음")
     now_str = kst_now_str()
     admin_url = f"{PUBLIC_WEBMAIL_URL}/admin"
@@ -939,7 +1023,7 @@ def send_signup_notification_email(applicant_username, source="webmail", request
     notify = EmailMessage()
     notify["From"] = formataddr(("yhlee.cloud 가입알림", f"noreply@{DOMAIN}"))
     notify["To"] = ADMIN_NOTIFY_EMAIL
-    notify["Subject"] = f"[{service_tag} 가입신청] '{safe_user}' 승인 대기"
+    notify["Subject"] = f"[{service_tag} 가입신청] '{safe_user}' ({safe_name}) 승인 대기"
     notify["Date"] = formatdate(localtime=True)
     notify["Message-ID"] = make_msgid(domain=DOMAIN)
     notify.set_content(
@@ -947,6 +1031,9 @@ def send_signup_notification_email(applicant_username, source="webmail", request
         f"- 신청 경로: {service_desc}\n"
         f"- 신청 아이디: {safe_user}\n"
         f"- 신청 이메일: {safe_user}@{DOMAIN}\n"
+        f"- 신청자 이름: {safe_name}\n"
+        f"- 전화번호: {safe_phone}\n"
+        f"- 개인정보 동의: 동의함 ({safe_agreed or now_str} KST)\n"
         f"- 신청 시각: {now_str} (KST)\n"
         f"- 신청 IP: {safe_ip}\n\n"
         f"관리자 페이지에서 승인 또는 거절해 주세요:\n"
@@ -1273,6 +1360,19 @@ def approve_user(username):
         if os.geteuid() == 0:
             os.chown(spool_file, 1000, 12)
 
+    # 승인 완료된 사용자의 이름·전화번호·동의 일시를 프로필 저장소에 보존
+    try:
+        profiles = read_user_profiles()
+        profiles[username] = {
+            "full_name": user_info.get("full_name", ""),
+            "phone": user_info.get("phone", ""),
+            "privacy_agreed_at": user_info.get("privacy_agreed_at", ""),
+            "approved_at": kst_now_str(),
+        }
+        save_user_profiles(profiles)
+    except Exception as e:
+        app.logger.warning("승인 사용자 프로필 보존 오류 (%s): %s", username, e)
+
     # pending에서 제거
     del users[username]
     save_pending_users(users)
@@ -1329,6 +1429,13 @@ def delete_user(username):
 
     ensure_users_file_permissions()
     _revoke_user_push_tokens(username)
+    try:
+        profiles = read_user_profiles()
+        if username in profiles:
+            profiles.pop(username, None)
+            save_user_profiles(profiles)
+    except Exception as e:
+        app.logger.warning("삭제 사용자 프로필 파기 오류 (%s): %s", username, e)
     for tok, rec in list(AUTH_SESSIONS.items()):
         if rec.get("username") == username:
             AUTH_SESSIONS.pop(tok, None)
@@ -1536,8 +1643,19 @@ def signup():
 
     if request.method == "POST":
         username = request.form.get("username", "").strip().lower()
+        raw_full_name = request.form.get("full_name", "")
+        raw_phone = request.form.get("phone", "")
+        privacy_agree = request.form.get("privacy_agree", "")
         password = request.form.get("password", "")
         password2 = request.form.get("password2", "")
+
+        form_ctx = {
+            "domain": DOMAIN,
+            "signup_source": signup_source,
+            "username_value": username,
+            "full_name_value": raw_full_name.strip(),
+            "phone_value": raw_phone.strip(),
+        }
 
         signup_key = f"signup-ip:{client_ip()}"
         if rate_limit_exceeded(
@@ -1545,45 +1663,81 @@ def signup():
         ):
             app.logger.warning("signup_rate_limited ip=%s", client_ip())
             flash("가입 신청이 너무 많습니다. 잠시 후 다시 시도해 주세요.", "error")
-            return render_template("signup.html", domain=DOMAIN, signup_source=signup_source), 429
+            return render_template("signup.html", **form_ctx), 429
         rate_limit_record([signup_key])
 
         if not is_valid_username(username):
             flash("아이디는 영문 소문자로 시작, 3~20자 (영문, 숫자, ./-/_ 가능)", "error")
-            return render_template("signup.html", domain=DOMAIN, signup_source=signup_source)
+            return render_template("signup.html", **form_ctx)
+
+        full_name, name_err = validate_full_name(raw_full_name)
+        if name_err:
+            flash(name_err, "error")
+            return render_template("signup.html", **form_ctx)
+
+        phone, phone_err = validate_and_normalize_phone(raw_phone)
+        if phone_err:
+            flash(phone_err, "error")
+            return render_template("signup.html", **form_ctx)
+        form_ctx["phone_value"] = phone
+
+        if privacy_agree != "1":
+            flash("개인정보 수집 및 이용에 동의해 주셔야 회원가입을 진행할 수 있습니다.", "error")
+            return render_template("signup.html", **form_ctx)
+
         policy_error = password_policy_error(password)
         if policy_error:
             flash(policy_error, "error")
-            return render_template("signup.html", domain=DOMAIN, signup_source=signup_source)
+            return render_template("signup.html", **form_ctx)
         if password != password2:
             flash("비밀번호가 일치하지 않습니다.", "error")
-            return render_template("signup.html", domain=DOMAIN, signup_source=signup_source)
+            return render_template("signup.html", **form_ctx)
 
         users = read_users()
         if username in users:
             flash("이미 사용 중인 아이디입니다.", "error")
-            return render_template("signup.html", domain=DOMAIN, signup_source=signup_source)
+            return render_template("signup.html", **form_ctx)
 
         pending = read_pending_users()
         if len(pending) >= MAX_PENDING_USERS:
             flash("가입 신청이 너무 많습니다. 관리자에게 문의해 주세요.", "error")
-            return render_template("signup.html", domain=DOMAIN, signup_source=signup_source)
+            return render_template("signup.html", **form_ctx)
         if username in pending:
             flash(f"'{username}' 계정은 이미 가입 신청되어 관리자 승인을 기다리는 중입니다.", "warning")
             return redirect(url_for("login", username=username))
 
         try:
-            add_pending_user(username, password)
+            agreed_at = kst_now_str()
+            add_pending_user(
+                username,
+                password,
+                full_name=full_name,
+                phone=phone,
+                privacy_agreed_at=agreed_at,
+            )
             send_signup_notification_email(
-                username, source=signup_source, requester_ip=client_ip()
+                username,
+                source=signup_source,
+                requester_ip=client_ip(),
+                full_name=full_name,
+                phone=phone,
+                privacy_agreed_at=agreed_at,
             )
             flash(f"{username}@{DOMAIN} 가입 신청이 완료되었습니다! 관리자 승인 후 로그인할 수 있습니다.", "success")
             return redirect(url_for("login", username=username))
         except Exception:
             app.logger.exception("계정 신청 실패")
             flash("계정 신청에 실패했습니다. 잠시 후 다시 시도해 주세요.", "error")
+            return render_template("signup.html", **form_ctx)
 
-    return render_template("signup.html", domain=DOMAIN, signup_source=signup_source)
+    return render_template(
+        "signup.html",
+        domain=DOMAIN,
+        signup_source=signup_source,
+        username_value="",
+        full_name_value="",
+        phone_value="",
+    )
 
 
 # ── 라우트: 메일 ─────────────────────────────────────
@@ -2214,11 +2368,16 @@ def admin_dashboard():
     pending_list.sort(key=lambda x: x.get("created_at", ""), reverse=True)
 
     users_dict = read_users()
+    profiles = read_user_profiles()
     user_list = []
     for u in sorted(users_dict.keys()):
+        prof = profiles.get(u) or {}
         user_list.append({
             "username": u,
             "email": f"{u}@{DOMAIN}",
+            "full_name": prof.get("full_name", ""),
+            "phone": prof.get("phone", ""),
+            "privacy_agreed_at": prof.get("privacy_agreed_at", ""),
             "is_admin": u.lower() in ADMIN_USERS,
         })
 

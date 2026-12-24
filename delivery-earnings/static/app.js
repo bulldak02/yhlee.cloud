@@ -1729,14 +1729,49 @@ function bindAuthEvents() {
     enterApp(data.user);
   });
 
+  function formatKrPhoneInput(raw) {
+    const d = String(raw || "").replace(/\D/g, "").slice(0, 11);
+    if (d.startsWith("02")) {
+      if (d.length <= 2) return d;
+      if (d.length <= 5) return `${d.slice(0, 2)}-${d.slice(2)}`;
+      if (d.length <= 9) return `${d.slice(0, 2)}-${d.slice(2, 5)}-${d.slice(5)}`;
+      return `${d.slice(0, 2)}-${d.slice(2, 6)}-${d.slice(6, 10)}`;
+    }
+    if (d.length <= 3) return d;
+    if (d.length <= 6) return `${d.slice(0, 3)}-${d.slice(3)}`;
+    if (d.length <= 10) return `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}`;
+    return `${d.slice(0, 3)}-${d.slice(3, 7)}-${d.slice(7, 11)}`;
+  }
+
+  el("reg-phone")?.addEventListener("input", (ev) => {
+    const formatted = formatKrPhoneInput(ev.target.value);
+    if (ev.target.value !== formatted) ev.target.value = formatted;
+  });
+
   el("register-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const msgBox = el("reg-msg");
     msgBox.classList.add("hidden");
     msgBox.classList.remove("error");
 
+    const fullName = el("reg-fullname").value.trim();
+    const phone = el("reg-phone").value.trim();
+    const privacyAgreed = Boolean(el("reg-privacy-agree")?.checked);
     const pw = el("reg-password").value;
     const pw2 = el("reg-password2").value;
+
+    if (fullName.length < 2 || fullName.length > 30) {
+      msgBox.textContent = "이름은 2~30자 이내로 입력해 주세요.";
+      msgBox.classList.add("error");
+      msgBox.classList.remove("hidden");
+      return;
+    }
+    if (!privacyAgreed) {
+      msgBox.textContent = "개인정보 수집 및 이용에 동의해 주셔야 가입 신청이 가능합니다.";
+      msgBox.classList.add("error");
+      msgBox.classList.remove("hidden");
+      return;
+    }
     if (pw !== pw2) {
       msgBox.textContent = "비밀번호 확인이 일치하지 않습니다.";
       msgBox.classList.add("error");
@@ -1749,8 +1784,11 @@ function bindAuthEvents() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         username: el("reg-username").value.trim(),
+        full_name: fullName,
+        phone,
         email: el("reg-email").value.trim(),
         password: pw,
+        privacy_agreed: privacyAgreed,
       }),
     });
     const data = await res.json();
@@ -1836,6 +1874,8 @@ async function loadAdminUsers() {
       return `
         <tr>
           <td><strong>${escapeHtml(u.username)}</strong></td>
+          <td>${escapeHtml(u.full_name || "-")}</td>
+          <td>${escapeHtml(u.phone || "-")}</td>
           <td>${escapeHtml(u.email)}</td>
           <td>${escapeHtml(u.role)}</td>
           <td>${statusLabel}</td>

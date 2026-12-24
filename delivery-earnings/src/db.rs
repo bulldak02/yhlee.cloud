@@ -50,6 +50,9 @@ impl Database {
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 username TEXT UNIQUE NOT NULL,
                 email TEXT NOT NULL DEFAULT '',
+                full_name TEXT NOT NULL DEFAULT '',
+                phone TEXT NOT NULL DEFAULT '',
+                privacy_agreed_at TEXT NOT NULL DEFAULT '',
                 password_hash TEXT NOT NULL,
                 role TEXT NOT NULL DEFAULT 'user' CHECK(role IN ('admin', 'user')),
                 status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'approved', 'rejected')),
@@ -176,6 +179,18 @@ impl Database {
             [],
         );
         let _ = conn.execute(
+            "ALTER TABLE users ADD COLUMN full_name TEXT NOT NULL DEFAULT ''",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT ''",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE users ADD COLUMN privacy_agreed_at TEXT NOT NULL DEFAULT ''",
+            [],
+        );
+        let _ = conn.execute(
             "ALTER TABLE users ADD COLUMN vehicle_type TEXT NOT NULL DEFAULT 'motorcycle'",
             [],
         );
@@ -234,6 +249,8 @@ impl Database {
         &self,
         username: &str,
         email: &str,
+        full_name: &str,
+        phone: &str,
         password_hash: &str,
         role: &str,
         status: &str,
@@ -242,11 +259,13 @@ impl Database {
     ) -> SqlResult<UserPublic> {
         let conn = self.conn.lock().expect("db lock poisoned");
         conn.execute(
-            "INSERT INTO users (username, email, password_hash, role, status, approval_token, webhook_token)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO users (username, email, full_name, phone, privacy_agreed_at, password_hash, role, status, approval_token, webhook_token)
+             VALUES (?1, ?2, ?3, ?4, datetime('now', 'localtime'), ?5, ?6, ?7, ?8, ?9)",
             params![
                 username.trim().to_lowercase(),
                 email.trim(),
+                full_name.trim(),
+                phone.trim(),
                 password_hash,
                 role,
                 status,
@@ -262,16 +281,19 @@ impl Database {
     pub fn get_user_by_id(&self, id: i64) -> SqlResult<Option<UserPublic>> {
         let conn = self.conn.lock().expect("db lock poisoned");
         let res = conn.query_row(
-            "SELECT id, username, email, role, status, created_at FROM users WHERE id = ?1",
+            "SELECT id, username, email, full_name, phone, privacy_agreed_at, role, status, created_at FROM users WHERE id = ?1",
             params![id],
             |row| {
                 Ok(UserPublic {
                     id: row.get(0)?,
                     username: row.get(1)?,
                     email: row.get(2)?,
-                    role: row.get(3)?,
-                    status: row.get(4)?,
-                    created_at: row.get(5)?,
+                    full_name: row.get(3)?,
+                    phone: row.get(4)?,
+                    privacy_agreed_at: row.get(5)?,
+                    role: row.get(6)?,
+                    status: row.get(7)?,
+                    created_at: row.get(8)?,
                 })
             },
         );
@@ -285,7 +307,7 @@ impl Database {
     pub fn find_user_for_login(&self, username: &str) -> SqlResult<Option<(UserPublic, String)>> {
         let conn = self.conn.lock().expect("db lock poisoned");
         let res = conn.query_row(
-            "SELECT id, username, email, role, status, created_at, password_hash
+            "SELECT id, username, email, full_name, phone, privacy_agreed_at, role, status, created_at, password_hash
              FROM users WHERE username = ?1",
             params![username.trim().to_lowercase()],
             |row| {
@@ -294,11 +316,14 @@ impl Database {
                         id: row.get(0)?,
                         username: row.get(1)?,
                         email: row.get(2)?,
-                        role: row.get(3)?,
-                        status: row.get(4)?,
-                        created_at: row.get(5)?,
+                        full_name: row.get(3)?,
+                        phone: row.get(4)?,
+                        privacy_agreed_at: row.get(5)?,
+                        role: row.get(6)?,
+                        status: row.get(7)?,
+                        created_at: row.get(8)?,
                     },
-                    row.get::<_, String>(6)?,
+                    row.get::<_, String>(9)?,
                 ))
             },
         );
@@ -332,7 +357,7 @@ impl Database {
             .unwrap_or(0);
         let conn = self.conn.lock().expect("db lock poisoned");
         let res = conn.query_row(
-            "SELECT u.id, u.username, u.email, u.role, u.status, u.created_at
+            "SELECT u.id, u.username, u.email, u.full_name, u.phone, u.privacy_agreed_at, u.role, u.status, u.created_at
              FROM sessions s
              JOIN users u ON u.id = s.user_id
              WHERE s.token = ?1 AND s.expires_at > ?2 AND u.status = 'approved'",
@@ -342,9 +367,12 @@ impl Database {
                     id: row.get(0)?,
                     username: row.get(1)?,
                     email: row.get(2)?,
-                    role: row.get(3)?,
-                    status: row.get(4)?,
-                    created_at: row.get(5)?,
+                    full_name: row.get(3)?,
+                    phone: row.get(4)?,
+                    privacy_agreed_at: row.get(5)?,
+                    role: row.get(6)?,
+                    status: row.get(7)?,
+                    created_at: row.get(8)?,
                 })
             },
         );
@@ -408,16 +436,19 @@ impl Database {
     pub fn list_users(&self) -> SqlResult<Vec<UserPublic>> {
         let conn = self.conn.lock().expect("db lock poisoned");
         let mut stmt = conn.prepare(
-            "SELECT id, username, email, role, status, created_at FROM users ORDER BY id DESC",
+            "SELECT id, username, email, full_name, phone, privacy_agreed_at, role, status, created_at FROM users ORDER BY id DESC",
         )?;
         let rows = stmt.query_map([], |row| {
             Ok(UserPublic {
                 id: row.get(0)?,
                 username: row.get(1)?,
                 email: row.get(2)?,
-                role: row.get(3)?,
-                status: row.get(4)?,
-                created_at: row.get(5)?,
+                full_name: row.get(3)?,
+                phone: row.get(4)?,
+                privacy_agreed_at: row.get(5)?,
+                role: row.get(6)?,
+                status: row.get(7)?,
+                created_at: row.get(8)?,
             })
         })?;
         let mut out = Vec::new();

@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>한글 오락실 런처 — yhlee.cloud</title>
-  <link rel="stylesheet" href="/styles.css?v=20261214">
+  <link rel="stylesheet" href="/styles.css?v=20261225b">
 </head>
 <body>
   <div class="quick-bar-wrap">
@@ -83,12 +83,41 @@
       </form>
 
       <form id="register-form" class="auth-form hidden">
-        <label for="reg-username">아이디 (영문 소문자/숫자/_/- 3~24자)</label>
+        <label for="reg-username">아이디 (영문 소문자/숫자/_/- 3~24자) <span class="req-mark">*</span></label>
         <input type="text" id="reg-username" autocomplete="username" required placeholder="예: player1">
-        <label for="reg-password">비밀번호 (영문+숫자 포함 8자 이상)</label>
+        <div class="auth-row-2">
+          <div>
+            <label for="reg-fullname">이름 <span class="req-mark">*</span></label>
+            <input type="text" id="reg-fullname" autocomplete="name" required minlength="2" maxlength="30" placeholder="예: 홍길동">
+          </div>
+          <div>
+            <label for="reg-phone">전화번호 <span class="req-mark">*</span></label>
+            <input type="tel" id="reg-phone" autocomplete="tel" inputmode="numeric" required maxlength="16" placeholder="010-1234-5678">
+          </div>
+        </div>
+        <label for="reg-password">비밀번호 (영문+숫자 포함 8자 이상) <span class="req-mark">*</span></label>
         <input type="password" id="reg-password" autocomplete="new-password" required placeholder="8자 이상 영문+숫자 조합">
-        <label for="reg-password2">비밀번호 확인</label>
+        <label for="reg-password2">비밀번호 확인 <span class="req-mark">*</span></label>
         <input type="password" id="reg-password2" autocomplete="new-password" required placeholder="비밀번호 다시 입력">
+
+        <div class="privacy-consent-box" aria-label="개인정보 수집 및 이용 동의 안내">
+          <div class="privacy-consent-title">📋 개인정보 수집 및 이용 동의 (필수)</div>
+          <div class="privacy-scroll" tabindex="0">
+            <p><strong>yhlee.cloud</strong>는 「개인정보 보호법」 제15조에 따라 회원 가입 신청 및 계정 관리를 위해 최소한의 개인정보를 수집·이용합니다.</p>
+            <ol>
+              <li><strong>수집·이용 목적</strong>: 회원 가입 본인 확인, 관리자 승인 및 계정 관리, 중요 공지 및 보안 안내</li>
+              <li><strong>수집 항목 (필수)</strong>: 아이디, 비밀번호(암호화 저장), 이름, 전화번호, 신청 IP 및 동의 일시</li>
+              <li><strong>보유 및 이용 기간</strong>: <strong>회원 탈퇴(계정 삭제) 또는 가입 거절 시 지체 없이 파기</strong>합니다.</li>
+              <li><strong>제3자 제공</strong>: 법령에 따른 경우를 제외하고 외부 제3자에게 제공하지 않습니다.</li>
+              <li><strong>동의 거부 권리</strong>: 동의를 거부할 수 있으나, 필수 항목 미동의 시 가입이 제한됩니다.</li>
+            </ol>
+          </div>
+          <label class="privacy-check-label" for="reg-privacy-agree">
+            <input type="checkbox" id="reg-privacy-agree" required>
+            <span><strong>[필수]</strong> 위 개인정보 수집 및 이용에 동의합니다.</span>
+          </label>
+        </div>
+
         <button type="submit" class="btn btn-primary btn-block">오락실 가입 신청</button>
         <p class="auth-helper">가입 신청 후 관리자 승인 시 위 '오락실 전용 로그인'으로 접속합니다.</p>
       </form>
@@ -279,6 +308,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/app.js?v=10"></script>
+  <script src="/app.js?v=11"></script>
 </body>
 </html>

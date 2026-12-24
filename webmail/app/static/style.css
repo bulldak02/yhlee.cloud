@@ -1162,6 +1162,88 @@ a:hover { text-decoration: underline; }
   line-height: 1.5;
 }
 
+/* 회원가입 이름·전화번호·개인정보 수집 이용 동의 */
+.auth-page-signup {
+  padding: 72px 16px 48px;
+}
+.auth-card-signup {
+  width: 500px;
+  max-width: 94vw;
+  padding: 34px 32px;
+}
+.form-row-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.req-mark {
+  color: #e74c3c;
+  font-weight: 700;
+}
+.privacy-consent-box {
+  margin: 14px 0 18px;
+  padding: 14px;
+  background: #f8fafc;
+  border: 1px solid #dce3ec;
+  border-radius: 10px;
+}
+.privacy-consent-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #1e293b;
+  margin-bottom: 8px;
+}
+.privacy-scroll {
+  max-height: 138px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  background: var(--white);
+  border: 1px solid #e5eaf1;
+  border-radius: 8px;
+  font-size: 12px;
+  color: #475569;
+  line-height: 1.55;
+}
+.privacy-scroll p {
+  margin-bottom: 6px;
+}
+.privacy-scroll ol {
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.privacy-check-label {
+  display: flex !important;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 10px;
+  margin-bottom: 0 !important;
+  font-size: 12.5px !important;
+  color: #1e293b !important;
+  font-weight: 500;
+  cursor: pointer;
+  line-height: 1.45;
+}
+.privacy-check-label input[type="checkbox"] {
+  width: 17px !important;
+  height: 17px;
+  margin-top: 2px;
+  padding: 0 !important;
+  accent-color: var(--green);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+@media (max-width: 540px) {
+  .auth-card-signup {
+    padding: 24px 18px;
+  }
+  .form-row-2 {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+}
+
 /* 로그인 페이지 실제 화면 미리보기 + 사용 가이드 (2컬럼) */
 .auth-page-showcase {
   align-items: flex-start;
