@@ -181,6 +181,11 @@ HTTPS로 제공한다. `C:\Users\PC\docker_http\conf\httpd.conf`로 디렉터리
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소 등 민감 정보는 이 문서에 절대 기록하지 않는다.
 
+### [2026-12-24 #97] 배민 마이페이지 자동수집 오차단 버그 수정 + 웹 연동 앱 동기화 직후 자동 새로고침 (`v2.1.17` · `v1.7.17`)
+- **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/LocalAccessibilityService.kt},out/{delivery-ledger-local.apk,version.json},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderAccessibilityService,RiderNotificationService,RetryWorker,MainActivity}.kt},out/{delivery-rider-notifier.apk,version.json},README.md}`
+- **내용**: ① 배민 `마이페이지` 하단의 `"정산내역"` 메뉴 버튼과 백그라운드 React Native 지도 스택 때문에 `parseBaeminMyPage`가 항상 `0건`으로 차단되던 버그를 양쪽 앱 모두 수정(`isStrictSettlementDetailScreen`·`isForegroundMapScreen`)하고, 지도 `오늘 수입` 영구 캐시·`오늘`/`어제` 클릭 추적 및 즉시 재스캔 추가 ② 웹 연동 앱에서 웹훅 동기화가 방금 완료되었을 때 `MainActivity`가 `onResume()`/1초 틱에서 즉시 대시보드를 재조회(`lastServerSyncAtMs`)하도록 보강.
+- **검증**: `local v2.1.17` (`2,082,701 bytes`)·`web v1.7.17` (`2,232,036 bytes`) ZIP·v2/v3 서명 블록 통과, `/app/apk-local`·`/app/apk`·외장 SSD 동시 반영(키스토어 미복사), `delivery-earnings` 헬스체크 `200`, `docker builder prune -af`(내장 SSD 여유 `36 GiB`) 및 `github.com/bulldak02/yhlee.cloud` 푸시 확인.
+
 ### [2026-12-24 #96] 후면단속카메라 내비게이션형 전방 예측 경고 + 웹 지도 보기 모달 (`delivery-earnings` `?v=20261224d` · `v2.1.16` · `v1.7.16`)
 - **변경 파일**: `delivery-earnings/{src/camera_sync.rs,static/{index.html,app.js},README.md}`, `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/RideTrackerService.kt},out/{delivery-ledger-local.apk,version.json},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/RiderRideService.kt},out/{delivery-rider-notifier.apk,version.json},README.md}`
 - **내용**: ① 양쪽 Android 앱의 후면단속 알림을 단순 원형 반경에서 **내비게이션형 전방 코리더(`≤38°`/측면 `≤50~70m`) + 단속 방위각 일치(`≤55°`) + 실제 접근·속도(`≥10km/h`)·통과 잠금 + 과속 시에만 2차 감속 경고**로 전면 교체하고 제보 시 주행 방위각 자동 기록 추가 ② 파주 운정 6개 단속 지점 방위각 보강 및 웹 대시보드 `🗺️ 지도에서 보기` VWorld 인터랙티브 단속 지도 모달 추가.

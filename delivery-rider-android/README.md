@@ -36,6 +36,13 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-24 #34] `v1.7.17` (`versionCode 36`) 배민 마이페이지 자동수집 오차단 버그 수정 + 서버 동기화 직후 홈 자동 새로고침
+- **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/java/cloud/yhlee/rider/{RiderAccessibilityService,RiderNotificationService,RetryWorker,MainActivity}.kt`
+- **내용**:
+  - **배민 마이페이지 오차단 버그 수정 (`RiderAccessibilityService.kt`)**: 로컬 `v2.1.17`과 동일하게 마이페이지 하단 `"정산내역"` 메뉴 버튼과 React Native 백그라운드 지도 스택에 의한 오차단 제거(`isStrictSettlementDetailScreen`, `isForegroundMapScreen`), 지도 `오늘 수입` `SharedPreferences` 영구 캐시, `오늘`/`어제`/`마이페이지`/`배달내역` 클릭 추적 및 즉시 재스캔 추가.
+  - **서버 동기화 직후 홈 대시보드 즉시 자동 갱신 (`RiderAccessibilityService`, `RiderNotificationService`, `RetryWorker`, `MainActivity`)**: 웹훅 전송 성공 시 `RiderAccessibilityService.notifyServerSynced()`로 타임스탬프를 갱신하고, `MainActivity`의 `onResume()`·`rideTicker`(1초 주기)가 새 동기화를 감지하는 즉시 `fetchDashboardAsync(force = true)`를 실행해 앱 복귀 직후 네트워크 응답 지연으로 구 데이터가 남던 현상 해결.
+- **검증**: 실기기 덤프 7종 단위 검증 통과, `--platform=linux/amd64` 기존 `release.keystore` 서명 빌드(`v1.7.17`, `2,232,036 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 반영(키스토어 미복사), `docker builder prune -af`(내장 SSD 여유 `36 GiB`) 확인.
+
 ### [2026-12-24 #33] `v1.7.16` (`versionCode 35`) 후면단속카메라 내비게이션형 전방 예측 경고 + 제보 시 주행 방위각 자동 기록
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/java/cloud/yhlee/rider/RiderRideService.kt`
 - **내용**: 로컬 `v2.1.16`과 동일하게 `RiderRideService.checkRearCameras`를 내비게이션형 전방 예측 엔진(전방 코리더 `≤ 38°`/측면 `≤ 50~70m` + 단속 방위각 `≤ 55°` 일치 + 실제 접근·속도 `≥ 10km/h` + 통과 후 60초 잠금 + 이동 GPS `2s/8m` + 1차 예고·2차 과속 시만 감속 경고)으로 전면 교체하고, `reportCurrentCamera()` 원터치 제보 시 현재 진행 방위각을 자동 저장하도록 개선.

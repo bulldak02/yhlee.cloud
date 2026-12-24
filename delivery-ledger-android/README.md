@@ -34,6 +34,14 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-24 #31] `v2.1.17` (`versionCode 31`) 배민 마이페이지 자동수집 오차단 버그 수정 + 오늘/어제 탭 판별 보강
+- **변경 파일**: `app/build.gradle.kts`, `out/{delivery-ledger-local.apk,version.json}`, `app/src/main/java/cloud/yhlee/ledger/LocalAccessibilityService.kt`
+- **내용**:
+  - **마이페이지 `정산내역` 메뉴 버튼 오차단 수정**: 기존 `parseBaeminMyPage`가 `isSettlementScreen`을 그대로 호출하면서 마이페이지 하단 메뉴 버튼 `"정산내역"`에 매번 차단되던 버그를 해결. 화면 상단 타이틀(`lines.take(5)`)이 `"정산내역"`이거나 실제 정산 상세 항목(`원천징수`·`고용보험`·`실지급액`·`입금계좌` 등)이 있는 경우만 제외(`isStrictSettlementDetailScreen`).
+  - **백그라운드 React Native 지도 스택 오차단 수정**: `마이페이지` 뒤에 남아 있는 `[desc] 지도`/`[desc] NAVER` 때문에 차단되던 문제를 `isForegroundMapScreen`(상단 `0..5`줄 내 지도 존재 시에만 지도 화면으로 판정)으로 수정.
+  - **오늘/어제 탭 안전 판별 강화**: 지도 `오늘 수입` 캐시를 `SharedPreferences`에 영구 저장(앱 업데이트·재시작 시 유지)하고, `TYPE_VIEW_CLICKED`로 `오늘`/`어제`/`마이페이지`/`배달내역` 클릭을 추적해 즉시 재스캔 + 지도→마이페이지 직후(20초 이내) 기본 `오늘` 탭 인식 보강.
+- **검증**: 실기기 덤프 7종 단위 검증 통과, `--platform=linux/amd64` 기존 `release.keystore` 서명 빌드(`v2.1.17`, `2,082,701 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 반영(키스토어 미복사), `docker builder prune -af`(내장 SSD 여유 `36 GiB`) 확인.
+
 ### [2026-12-24 #30] `v2.1.16` (`versionCode 30`) 후면단속카메라 내비게이션형 전방 예측 경고 + 제보 시 주행 방위각 자동 기록
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-ledger-local.apk,version.json}`, `app/src/main/java/cloud/yhlee/ledger/RideTrackerService.kt`
 - **내용**:

@@ -81,6 +81,9 @@ class RiderNotificationService : NotificationListenerService() {
                         else -> "즉시 등록 완료"
                     }
                     db.addLog(category, res.status, "$msg ($appLabel)", occurredAt)
+                    if (!res.duplicate && !res.excludedAsCar) {
+                        RiderAccessibilityService.notifyServerSynced()
+                    }
                 }
                 is WebhookSendResult.RetryableFailure -> {
                     db.enqueue(endpoint, payloadJson, occurredAt, res.message)
@@ -143,6 +146,9 @@ class RiderNotificationService : NotificationListenerService() {
                 is WebhookSendResult.Sent -> {
                     val detail = if (res.duplicate) "중복 미션 무시" else (res.reason ?: "미션 적립 완료")
                     db.addLog("미션알림", res.status, "$appLabel: $detail (+${String.format(Locale.KOREA, "%,d", amount)}원)", occurredAt)
+                    if (!res.duplicate) {
+                        RiderAccessibilityService.notifyServerSynced()
+                    }
                 }
                 is WebhookSendResult.RetryableFailure -> {
                     db.enqueue(ENDPOINT_MISSION, payloadJson, occurredAt, res.message)

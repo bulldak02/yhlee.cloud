@@ -66,6 +66,9 @@ class RiderAccessibilityService : AccessibilityService() {
     private var fastEarningsRetryUntilMs: Long = 0L
     private var lastBaeminTodayMapDate: String = ""
     private var lastBaeminTodayMapPay: Int = 0
+    private var lastBaeminMapSeenAtMs: Long = 0L
+    private var lastBaeminTabClickLabel: String = ""
+    private var lastBaeminTabClickAtMs: Long = 0L
     private var lastClickOrderCode: String = ""
     private val lastSyncedMap = ConcurrentHashMap<String, SyncRecord>()
     private val lastMissionSentAt = ConcurrentHashMap<String, Long>()
@@ -73,6 +76,9 @@ class RiderAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         activeInstance = WeakReference(this)
+        val prefs = getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        lastBaeminTodayMapDate = prefs.getString(KEY_BAEMIN_MAP_DATE, "").orEmpty()
+        lastBaeminTodayMapPay = prefs.getInt(KEY_BAEMIN_MAP_PAY, 0)
     }
 
     override fun onDestroy() {
@@ -119,7 +125,7 @@ class RiderAccessibilityService : AccessibilityService() {
         }
         if (rawLines.isEmpty()) return
         val normalizedLines = rawLines.map { it.removePrefix("[desc] ").trim() }
-        if (rootPkg == PKG_BAEMIN) cacheBaeminMapTodayIncome(normalizedLines)
+        if (rootPkg == PKG_BAEMIN) cacheBaeminMapTodayIncome(normalizedLines, System.currentTimeMillis())
         val cleanLines = normalizedLines.filter { it.isNotEmpty() && !it.contains("_") }
         val screenH = rootRect.bottom.takeIf { it > 0 } ?: 2400
         lastPhaseScanAtMs = System.currentTimeMillis()
@@ -170,6 +176,10 @@ class RiderAccessibilityService : AccessibilityService() {
             return
         }
         val pkg = rootPkg
+
+        if (isClickEvent && pkg == PKG_BAEMIN) {
+            trackBaeminNavClick(event, now)
+        }
 
         if (isClickEvent && rideRunning) {
             if (handleRideButtonClick(pkg, event)) {
@@ -234,7 +244,7 @@ class RiderAccessibilityService : AccessibilityService() {
         if (rawLines.isEmpty()) return
 
         val normalizedLines = rawLines.map { it.removePrefix("[desc] ").trim() }
-        if (pkg == PKG_BAEMIN) cacheBaeminMapTodayIncome(normalizedLines)
+        if (pkg == PKG_BAEMIN) cacheBaeminMapTodayIncome(normalizedLines, now)
         val cleanLines = normalizedLines.filter { it.isNotEmpty() && !it.contains("_") }
         val screenH = rootRect.bottom.takeIf { it > 0 } ?: 2400
 
@@ -257,7 +267,7 @@ class RiderAccessibilityService : AccessibilityService() {
         now: Long,
         allowRetrySchedule: Boolean = true
     ) {
-        val signature = "$pkg|${rawLines.joinToString("|")}"
+        val signature = "$pkg|$lastBaeminTabClickLabel|${rawLines.joinToString("|")}"
         if (signature == lastSignature && now - lastCapturedAtMs < 20_000L) return
 
         lastCapturedAtMs = now
@@ -265,7 +275,7 @@ class RiderAccessibilityService : AccessibilityService() {
 
         val tabMask = if (walkStats.size >= 3) walkStats[2] else 0
         val parsed = when (pkg) {
-            PKG_BAEMIN -> parseBaeminDaily(normalizedLines, tabMask)
+            PKG_BAEMIN -> parseBaeminDaily(normalizedLines, tabMask, now)
             PKG_COUPANG -> parseCoupangDaily(normalizedLines)
             else -> emptyList()
         }
@@ -367,7 +377,8 @@ class RiderAccessibilityService : AccessibilityService() {
         }
         if (rawLines.isEmpty()) return
         val normalizedLines = rawLines.map { it.removePrefix("[desc] ").trim() }
-        if (pkg == PKG_BAEMIN) cacheBaeminMapTodayIncome(normalizedLines)
+        val nowMs = System.currentTimeMillis()
+        if (pkg == PKG_BAEMIN) cacheBaeminMapTodayIncome(normalizedLines, nowMs)
         val cleanLines = normalizedLines.filter { it.isNotEmpty() && !it.contains("_") }
         processEarningsScreen(
             pkg = pkg,
@@ -376,7 +387,7 @@ class RiderAccessibilityService : AccessibilityService() {
             cleanLines = cleanLines,
             ctaCandidates = ctaCandidates,
             walkStats = walkStats,
-            now = System.currentTimeMillis(),
+            now = nowMs,
             allowRetrySchedule = false
         )
     }
@@ -903,6 +914,7 @@ class RiderAccessibilityService : AccessibilityService() {
                     if (!res.duplicate) {
                         val detail = res.reason ?: "동기화 완료"
                         db.addLog("배달화면", res.status, "$appLabel: $detail ($summary)", occurredAt)
+                        notifyServerSynced()
                     }
                 }
                 is WebhookSendResult.RetryableFailure -> {
@@ -964,6 +976,7 @@ class RiderAccessibilityService : AccessibilityService() {
                     if (!res.duplicate) {
                         val detail = res.reason ?: "미션 적립 완료"
                         db.addLog("미션화면", res.status, "$appLabel: $detail ($summary)", occurredAt)
+                        notifyServerSynced()
                     }
                 }
                 is WebhookSendResult.RetryableFailure -> {
@@ -981,7 +994,39 @@ class RiderAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun cacheBaeminMapTodayIncome(lines: List<String>) {
+    private fun trackBaeminNavClick(event: AccessibilityEvent, nowMs: Long) {
+        val clicked = extractClickedText(event).trim()
+        when (clicked) {
+            "오늘", "어제" -> {
+                lastBaeminTabClickLabel = clicked
+                lastBaeminTabClickAtMs = nowMs
+                fastEarningsRetryUntilMs = nowMs + 3_000L
+                scheduleEarningsRescan()
+            }
+            "마이페이지" -> {
+                lastBaeminTabClickLabel = ""
+                lastBaeminMapSeenAtMs = nowMs
+                fastEarningsRetryUntilMs = nowMs + 3_500L
+                scheduleEarningsRescan()
+            }
+            "배달내역" -> {
+                fastEarningsRetryUntilMs = nowMs + 3_500L
+                scheduleEarningsRescan()
+            }
+        }
+    }
+
+    private fun isForegroundMapScreen(lines: List<String>): Boolean {
+        val mapIdx = lines.indexOfFirst { it == "지도" }
+        val naverIdx = lines.indexOfFirst { it == "NAVER" }
+        return mapIdx in 0..5 && naverIdx in 0..5
+    }
+
+    private fun cacheBaeminMapTodayIncome(lines: List<String>, nowMs: Long) {
+        if (isForegroundMapScreen(lines)) {
+            lastBaeminMapSeenAtMs = nowMs
+            lastBaeminTabClickLabel = ""
+        }
         if (!lines.contains("지도") || !lines.contains("NAVER")) return
         val idx = lines.indexOfFirst { it == "오늘 수입" || it.startsWith("오늘 수입 ") }
         if (idx < 0) return
@@ -992,24 +1037,37 @@ class RiderAccessibilityService : AccessibilityService() {
             }
             val pay = WON_REGEX.find(line)?.groupValues?.get(1)?.replace(",", "")?.toIntOrNull()
             if (pay != null && pay > 0) {
-                lastBaeminTodayMapDate = LocalDate.now().toString()
-                lastBaeminTodayMapPay = pay
+                val todayStr = LocalDate.now().toString()
+                if (lastBaeminTodayMapDate != todayStr || lastBaeminTodayMapPay != pay) {
+                    lastBaeminTodayMapDate = todayStr
+                    lastBaeminTodayMapPay = pay
+                    getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                        .edit()
+                        .putString(KEY_BAEMIN_MAP_DATE, todayStr)
+                        .putInt(KEY_BAEMIN_MAP_PAY, pay)
+                        .apply()
+                }
                 return
             }
         }
     }
 
     private fun isEarningsScreenCandidate(lines: List<String>): Boolean {
-        if (lines.contains("지도") && lines.contains("NAVER")) return false
+        if (isForegroundMapScreen(lines)) return false
         return lines.any {
             it == "배달내역" || it == "마이페이지" || it.contains("내 수입") || it.contains("일별 배달 수수료")
         }
     }
 
-    private fun parseBaeminDaily(lines: List<String>, tabSelectMask: Int): List<ParsedScreenEntry> {
+    private fun isStrictSettlementDetailScreen(lines: List<String>): Boolean {
+        if (lines.take(5).any { it == "정산내역" || it == "정산 내역" }) return true
+        return lines.any { l -> STRICT_SETTLEMENT_TOKENS.any { tok -> l.contains(tok) } }
+    }
+
+    private fun parseBaeminDaily(lines: List<String>, tabSelectMask: Int, nowMs: Long): List<ParsedScreenEntry> {
         val fromHistory = parseBaeminHistoryScreen(lines)
         if (fromHistory.isNotEmpty()) return fromHistory
-        return parseBaeminMyPage(lines, tabSelectMask)
+        return parseBaeminMyPage(lines, tabSelectMask, nowMs)
     }
 
     private fun parseBaeminHistoryScreen(lines: List<String>): List<ParsedScreenEntry> {
@@ -1060,14 +1118,14 @@ class RiderAccessibilityService : AccessibilityService() {
 
     /**
      * 배민커넥트 '마이페이지'의 오늘/어제 요약 카드(완료건수 · 수입)를 날짜 혼동 없이 안전하게 수집한다.
-     * - 규칙 A: 상단에 '오늘'만 표시되고 '어제' 탭이 없는 경우 → 오늘
-     * - 규칙 B: Android 접근성 노드 isSelected/isChecked로 '오늘'(1) 또는 '어제'(2) 단일 선택이 확인된 경우
-     * - 규칙 C: 직전 배민 지도 화면에서 본 '오늘 수입' 금액과 같은 날 동일 금액으로 검증된 경우 → 오늘
+     * - 마이페이지 메뉴 버튼 '정산내역'이나 뒤쪽에 남아있는 React Native 지도 스택에 의해 차단되지 않도록 분리 검증
+     * - 오늘/어제 판별: 단일 탭 · isSelected · 직전 탭 클릭 · 지도 '오늘 수입' 일치 · 지도→마이페이지 직후(기본 오늘 탭)
      */
-    private fun parseBaeminMyPage(lines: List<String>, tabSelectMask: Int): List<ParsedScreenEntry> {
-        if (lines.contains("지도") && lines.contains("NAVER")) return emptyList()
-        if (isSettlementScreen(lines)) return emptyList()
-        if (!lines.any { it == "마이페이지" }) return emptyList()
+    private fun parseBaeminMyPage(lines: List<String>, tabSelectMask: Int, nowMs: Long): List<ParsedScreenEntry> {
+        if (isForegroundMapScreen(lines)) return emptyList()
+        if (isStrictSettlementDetailScreen(lines)) return emptyList()
+        val myPageIdx = lines.indexOfFirst { it == "마이페이지" }
+        if (myPageIdx < 0 || myPageIdx > 6) return emptyList()
         if (lines.any { it.contains("운행일") } && lines.any { it.contains("배달료 합계") || it.contains("배달료합계") }) {
             return emptyList()
         }
@@ -1095,14 +1153,20 @@ class RiderAccessibilityService : AccessibilityService() {
         val headerLines = lines.subList(0, startIdx)
         val today = LocalDate.now()
         val todayStr = today.toString()
+        val yesterdayStr = today.minusDays(1).toString()
         val hasTodayLabel = headerLines.any { it == "오늘" }
         val hasYesterdayLabel = headerLines.any { it == "어제" }
+        val recentTabClick = if (nowMs - lastBaeminTabClickAtMs in 0..120_000L) lastBaeminTabClickLabel else ""
+        val recentFromMap = lastBaeminMapSeenAtMs > 0L && (nowMs - lastBaeminMapSeenAtMs) in 0..20_000L
 
         val workDate = when {
             hasTodayLabel && !hasYesterdayLabel -> todayStr
             tabSelectMask == 1 -> todayStr
-            tabSelectMask == 2 -> today.minusDays(1).toString()
+            tabSelectMask == 2 -> yesterdayStr
+            recentTabClick == "어제" -> yesterdayStr
+            recentTabClick == "오늘" -> todayStr
             hasTodayLabel && lastBaeminTodayMapDate == todayStr && lastBaeminTodayMapPay == pay -> todayStr
+            hasTodayLabel && recentFromMap -> todayStr
             else -> return emptyList()
         }
 
@@ -1453,6 +1517,11 @@ class RiderAccessibilityService : AccessibilityService() {
             "지급내역", "지급 내역", "원천징수", "고용보험", "산재보험", "공제합계", "실지급액",
             "지급계좌", "입금계좌"
         )
+        private val STRICT_SETTLEMENT_TOKENS = listOf(
+            "정산상세", "정산 상세", "정산명세", "정산 명세", "정산서",
+            "지급내역", "지급 내역", "원천징수", "고용보험", "산재보험", "공제합계", "실지급액",
+            "지급계좌", "입금계좌"
+        )
         private val MISSION_ACHIEVED_TOKENS = listOf(
             "달성 완료", "달성완료", "지급 완료", "지급완료", "미션 달성", "미션 성공",
             "보상 지급", "지급됨", "획득 완료", "달성", "성공"
@@ -1473,9 +1542,19 @@ class RiderAccessibilityService : AccessibilityService() {
         private const val MAX_FILE_BYTES = 24 * 1024
         private const val PREF_NAME = "rider_diag_prefs"
         private const val KEY_DIAG_ENABLED = "diag_dump_enabled"
+        private const val KEY_BAEMIN_MAP_DATE = "baemin_map_today_date"
+        private const val KEY_BAEMIN_MAP_PAY = "baemin_map_today_pay"
 
         @Volatile
         private var activeInstance: WeakReference<RiderAccessibilityService>? = null
+
+        @Volatile
+        var lastServerSyncAtMs: Long = 0L
+            private set
+
+        fun notifyServerSynced() {
+            lastServerSyncAtMs = System.currentTimeMillis()
+        }
 
         fun requestImmediatePhaseScan() {
             Handler(Looper.getMainLooper()).post {

@@ -97,6 +97,9 @@ class RetryWorker(appContext: Context, params: WorkerParameters) : Worker(appCon
                 }
             }
 
+            if (sentCount > 0) {
+                RiderAccessibilityService.notifyServerSynced()
+            }
             return DrainOutcome(sent = sentCount, remaining = db.pendingCount(), serverOffline = false)
         }
     }

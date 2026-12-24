@@ -84,6 +84,7 @@ class MainActivity : AppCompatActivity() {
     private var calendarMonthData: ApiClient.WebDashboardData? = null
     private var isLoadingDashboard: Boolean = false
     private var lastFetchAtMs: Long = 0L
+    private var seenServerSyncAtMs: Long = 0L
 
     private lateinit var rootScroll: ScrollView
     private lateinit var pageHome: LinearLayout
@@ -159,8 +160,15 @@ class MainActivity : AppCompatActivity() {
     private val rideTicker = object : Runnable {
         override fun run() {
             refreshRideCardUi()
-            if (currentPage == Page.HOME && RiderRideStateBus.isRunning && currentDashData != null) {
-                renderEfficiencyMetrics(currentDashData!!)
+            if (currentPage == Page.HOME && store.isLoggedIn()) {
+                val syncedAt = RiderAccessibilityService.lastServerSyncAtMs
+                if (syncedAt > seenServerSyncAtMs) {
+                    seenServerSyncAtMs = syncedAt
+                    fetchDashboardAsync(force = true)
+                }
+                if (RiderRideStateBus.isRunning && currentDashData != null) {
+                    renderEfficiencyMetrics(currentDashData!!)
+                }
             }
             uiHandler.postDelayed(this, 1000L)
         }
@@ -558,7 +566,10 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         refreshUi()
         if (currentPage == Page.HOME && store.isLoggedIn()) {
-            fetchDashboardAsync(force = (System.currentTimeMillis() - lastFetchAtMs > 15_000L))
+            val syncedAt = RiderAccessibilityService.lastServerSyncAtMs
+            val hasNewSync = syncedAt > seenServerSyncAtMs
+            if (hasNewSync) seenServerSyncAtMs = syncedAt
+            fetchDashboardAsync(force = hasNewSync || (System.currentTimeMillis() - lastFetchAtMs > 15_000L))
         }
         uiHandler.removeCallbacks(rideTicker)
         uiHandler.post(rideTicker)
