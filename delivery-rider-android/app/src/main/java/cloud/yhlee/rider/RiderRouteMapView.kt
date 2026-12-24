@@ -59,6 +59,7 @@ class RiderRouteMapView @JvmOverloads constructor(
     private data class HitBox(val idx: Int, val rect: RectF)
 
     private var trackPoints: List<Pair<Double, Double>> = emptyList()
+    private var breakBefore: BooleanArray = BooleanArray(0)
     private var markers: List<MapMarker> = emptyList()
     private var hitBoxes: ArrayList<HitBox> = ArrayList()
     private var callSec: Long = 0L
@@ -184,13 +185,18 @@ class RiderRouteMapView @JvmOverloads constructor(
         delivSec = deliveringSec
 
         val pts = ArrayList<Pair<Double, Double>>()
+        val brks = ArrayList<Boolean>()
         runCatching {
             val arr = JSONArray(trackJson)
             for (i in 0 until arr.length()) {
                 val p = arr.optJSONArray(i) ?: continue
-                if (p.length() >= 2) pts.add(p.getDouble(0) to p.getDouble(1))
+                if (p.length() >= 2) {
+                    pts.add(p.getDouble(0) to p.getDouble(1))
+                    brks.add(p.length() >= 3 && p.optInt(2, 0) == 1)
+                }
             }
         }
+        val rawBreaks = BooleanArray(brks.size) { brks[it] }
         trackPoints = pts
 
         val mks = ArrayList<MapMarker>()
@@ -247,10 +253,18 @@ class RiderRouteMapView @JvmOverloads constructor(
                 )
             }
         }
-        val (fixedPts, fixedMarkers) = reconstructTruncatedTail(pts, mks)
-        trackPoints = fixedPts
-        markers = fixedMarkers
-        selectedMarkerIdx = if (fixedMarkers.isNotEmpty()) 0 else -1
+        if (rawBreaks.any { it }) {
+            trackPoints = pts
+            breakBefore = rawBreaks
+            markers = mks
+            selectedMarkerIdx = if (mks.isNotEmpty()) 0 else -1
+        } else {
+            val (fixedPts, fixedMarkers) = reconstructTruncatedTail(pts, mks)
+            trackPoints = fixedPts
+            breakBefore = BooleanArray(fixedPts.size)
+            markers = fixedMarkers
+            selectedMarkerIdx = if (fixedMarkers.isNotEmpty()) 0 else -1
+        }
         needsAutoFit = true
         invalidate()
     }
@@ -516,7 +530,8 @@ class RiderRouteMapView @JvmOverloads constructor(
             val path = Path()
             trackPoints.forEachIndexed { idx, (lat, lng) ->
                 val (sx, sy) = toScreen(lat, lng)
-                if (idx == 0) path.moveTo(sx, sy) else path.lineTo(sx, sy)
+                if (idx == 0 || (idx < breakBefore.size && breakBefore[idx])) path.moveTo(sx, sy)
+                else path.lineTo(sx, sy)
             }
             canvas.drawPath(path, routeCasingPaint)
             canvas.drawPath(path, routePaint)
@@ -536,7 +551,8 @@ class RiderRouteMapView @JvmOverloads constructor(
                     val legPath = Path()
                     for (i in fromIdx..toIdx.coerceAtMost(trackPoints.lastIndex)) {
                         val (sx, sy) = toScreen(trackPoints[i].first, trackPoints[i].second)
-                        if (i == fromIdx) legPath.moveTo(sx, sy) else legPath.lineTo(sx, sy)
+                        if (i == fromIdx || (i < breakBefore.size && breakBefore[i])) legPath.moveTo(sx, sy)
+                        else legPath.lineTo(sx, sy)
                     }
                     canvas.drawPath(legPath, highlightRoutePaint)
                 }

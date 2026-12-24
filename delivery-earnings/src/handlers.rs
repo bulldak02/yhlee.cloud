@@ -2675,6 +2675,61 @@ pub async fn webhook_get_ride(
         .into_response()
 }
 
+pub async fn webhook_get_rides_by_date(
+    State((db, limiter)): State<(Database, RateLimiter)>,
+    headers: HeaderMap,
+    Path(work_date): Path<String>,
+) -> impl IntoResponse {
+    let user_id = match authenticate_webhook_user(&db, &limiter, &headers) {
+        Ok(uid) => uid,
+        Err(resp) => return resp,
+    };
+    let clean_date = work_date.trim().to_string();
+    if chrono::NaiveDate::parse_from_str(&clean_date, "%Y-%m-%d").is_err() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "work_date는 YYYY-MM-DD 형식이어야 합니다." })),
+        )
+            .into_response();
+    }
+    let (mut sessions, _) = match db.list_ride_sessions(user_id, Some(&clean_date), Some(&clean_date)) {
+        Ok(res) => res,
+        Err(err) => return internal_error(err),
+    };
+    if sessions.is_empty() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "해당 날짜의 운행 기록이 없습니다." })),
+        )
+            .into_response();
+    }
+    sessions.sort_by(|a, b| {
+        let sa = if a.started_at.is_empty() { "99:99" } else { a.started_at.as_str() };
+        let sb = if b.started_at.is_empty() { "99:99" } else { b.started_at.as_str() };
+        sa.cmp(sb).then(a.id.cmp(&b.id))
+    });
+    let q = ListQuery {
+        start_date: Some(clean_date.clone()),
+        end_date: Some(clean_date.clone()),
+        platform: None,
+        search: None,
+    };
+    let (day_net, day_deliveries) = match db.get_summary(user_id, &q) {
+        Ok(sum) => (sum.total_net, sum.total_deliveries),
+        Err(_) => (0, 0),
+    };
+    (
+        StatusCode::OK,
+        Json(json!({
+            "work_date": clean_date,
+            "sessions": sessions,
+            "day_net": day_net,
+            "day_deliveries": day_deliveries
+        })),
+    )
+        .into_response()
+}
+
 fn tile_center_lat_lng(z: u32, x: u32, y: u32) -> (f64, f64) {
     let n = (1u64 << z) as f64;
     let lng = ((x as f64 + 0.5) / n) * 360.0 - 180.0;

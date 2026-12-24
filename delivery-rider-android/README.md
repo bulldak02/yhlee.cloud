@@ -36,6 +36,14 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-24 #31] `v1.7.14` (`versionCode 33`) 배민 마이페이지 자동수집·배달내역 재스캔 + 당일 다회 운행 1개 통합 지도·동영상 생성
+- **변경 파일**: `app/build.gradle.kts`, `gradle.properties`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/java/cloud/yhlee/rider/{RiderAccessibilityService,ApiClient,RiderRouteVideoExporter,RiderRouteMapView,MainActivity}.kt`
+- **내용**:
+  - **배민 수익 누락 해결 (`RiderAccessibilityService.kt`)**: 로컬 `v2.1.14`와 동일하게 배민 지도 `오늘 수입` 캐싱 + `마이페이지` 안전 파싱(3중 날짜 검증) + `배달내역` 로딩 지연 시 `650ms` 1회 자동 재스캔(`700ms` 빠른 간격) + 과거 영수증 상세 `isReceiptDetail` 오인 차단 적용.
+  - **당일 다회 운행 1개 통합 지도·동영상 (`ApiClient.kt`, `RiderRouteVideoExporter.kt`, `RiderRouteMapView.kt`, `MainActivity.kt`)**: `GET /api/webhook/rides-by-date/:work_date`(`fetchRidesByDate`, 개별 조회 폴백 포함) + `mergeDailyDetails`(세션 경계 `[lat, lng, 1]` break 플래그·연속 마커 번호·시간/거리 합산) 추가. `운행` 탭 상단 `🎬 오늘 운행 전체 통합` 버튼, 날짜별 통합 카드, 개별 지도 다이얼로그 내 `🔗 전체 N회 통합` 전환 버튼 제공.
+  - **빌드 안정화 (`gradle.properties`)**: `org.gradle.workers.max=2` 추가.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v1.7.14`, `2,226,600 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 동시 반영(키스토어 미복사), `docker builder prune -af` 확인.
+
 ### [2026-12-24 #30] `v1.7.13` (`versionCode 32`) 미니 HUD 투명도 실시간 조절 + 잘못 제보한 후면단속 지점 취소·목록 삭제·동기화 정리
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/java/cloud/yhlee/rider/{SecureStore,RiderFloatingHudService,QueueDbHelper,ApiClient,RiderRideService,MainActivity}.kt`
 - **내용**: 로컬 `v2.1.13`과 동일하게 ① HUD 상단 `◐` 원터치 투명도 순환(`90→70→50→30→100%`) 및 앱 내 `🪟 미니HUD` 길게 누르기/`후면단속 · HUD 설정` 실시간 `SeekBar(25~100%)` 조절 ② HUD `📷` 길게 누르기(`ACTION_UNDO_LAST_CAMERA`)·`↩️ 방금 제보 취소`·`📋 등록 지점 보기 · 삭제`로 폰과 서버(`POST /api/webhook/camera/delete-near`) 동시 삭제 ③ `QueueDbHelper.replaceSharedCameras` 트랜잭션 교체로 웹에서 삭제된 지점의 폰 캐시 자동 정리 적용.

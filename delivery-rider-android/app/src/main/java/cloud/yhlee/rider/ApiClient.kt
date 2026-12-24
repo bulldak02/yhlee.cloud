@@ -457,7 +457,8 @@ object ApiClient {
         val trackJson: String,
         val eventsJson: String,
         val dayNet: Long,
-        val dayDeliveries: Int
+        val dayDeliveries: Int,
+        val mergedCount: Int = 1
     )
 
     fun fetchRideDetail(serverUrl: String, webhookToken: String, rideId: Long): WebRideDetail? {
@@ -491,6 +492,61 @@ object ApiClient {
                 )
             }
         }.getOrNull()
+    }
+
+    fun fetchRidesByDate(
+        serverUrl: String,
+        webhookToken: String,
+        workDate: String,
+        fallbackRideIds: List<Long> = emptyList()
+    ): List<WebRideDetail> {
+        val base = serverUrl.trim().trimEnd('/')
+        if (!base.startsWith("https://") || webhookToken.isBlank() || workDate.isBlank()) return emptyList()
+        val fromBatch = runCatching {
+            val req = Request.Builder()
+                .url("$base/api/webhook/rides-by-date/${workDate.trim()}")
+                .header("Authorization", "Bearer $webhookToken")
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching emptyList()
+                val root = JSONObject(resp.body?.string().orEmpty())
+                val arr = root.optJSONArray("sessions") ?: return@runCatching emptyList()
+                val dayNet = root.optLong("day_net", 0L)
+                val dayDeliveries = root.optInt("day_deliveries", 0)
+                val out = ArrayList<WebRideDetail>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val s = arr.optJSONObject(i) ?: continue
+                    out.add(
+                        WebRideDetail(
+                            id = s.optLong("id", 0L),
+                            workDate = s.optString("work_date", workDate),
+                            startedAt = s.optString("started_at", ""),
+                            endedAt = s.optString("ended_at", ""),
+                            durationSec = s.optLong("duration_sec", 0L),
+                            waitCallSec = s.optLong("wait_call_sec", 0L),
+                            waitCookSec = s.optLong("wait_cook_sec", 0L),
+                            deliveringSec = s.optLong("delivering_sec", 0L),
+                            distanceKm = s.optDouble("distance_km", 0.0),
+                            completedOrders = s.optInt("completed_orders", 0),
+                            trackJson = s.optString("track_json", "[]"),
+                            eventsJson = s.optString("events_json", "[]"),
+                            dayNet = dayNet,
+                            dayDeliveries = dayDeliveries
+                        )
+                    )
+                }
+                out
+            }
+        }.getOrDefault(emptyList())
+        if (fromBatch.isNotEmpty()) return fromBatch
+
+        if (fallbackRideIds.isEmpty()) return emptyList()
+        val fallback = ArrayList<WebRideDetail>(fallbackRideIds.size)
+        for (rid in fallbackRideIds) {
+            fetchRideDetail(serverUrl, webhookToken, rid)?.let { fallback.add(it) }
+        }
+        return fallback
     }
 
     fun fetchTodaySummary(serverUrl: String, webhookToken: String): TodayHudStats? {

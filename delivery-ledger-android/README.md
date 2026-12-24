@@ -34,6 +34,14 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-24 #28] `v2.1.14` (`versionCode 28`) 배민 마이페이지 자동수집·배달내역 재스캔 + 당일 다회 운행 1개 통합 지도·동영상 생성
+- **변경 파일**: `app/build.gradle.kts`, `gradle.properties`, `out/{delivery-ledger-local.apk,version.json}`, `app/src/main/java/cloud/yhlee/ledger/{LocalAccessibilityService,RouteVideoExporter,RideTimelineView,MainActivity}.kt`
+- **내용**:
+  - **배민 수익 누락 해결 (`LocalAccessibilityService.kt`)**: ① 배민 실시간 지도 화면의 `오늘 수입` 금액 캐싱(`cacheBaeminMapTodayIncome`) ② `마이페이지` 요약(`완료건수 · 수입`)을 날짜 모호성 없이 안전하게 파싱(`parseBaeminMyPage`: 단독 `오늘` / `node.isSelected` 탭 마스크 / 당일 지도 `오늘 수입` 일치 검증) ③ `배달내역`/`마이페이지`/`내 수입`이 금액 로딩 전 프레임으로 잡혔을 때 `650ms` 1회 자동 재스캔(`rescanCurrentWindowForEarnings`) + `700ms` 빠른 재시도 창(4초)으로 누락 원천 차단 ④ 배민 과거 배달 상세 영수증(`상세 확인`/`구간배달료`/`배달료기준거리`) 화면에서 `배달중` 오인 방지(`isReceiptDetail`).
+  - **당일 다회 운행 1개 통합 지도·동영상 (`RouteVideoExporter.kt`, `RideTimelineView.kt`, `MainActivity.kt`)**: ① `mergeDailySessions`로 같은 날 여러 운행을 시간순 통합(픽업·전달 번호 1번부터 연속 재부여, 세션 경계 `[lat, lng, 1]` break 플래그로 휴식 구간 점프선·파란선 번짐 차단, 총 운행시간·대기시간·주행거리 합산) ② `운행` 탭 상단 `🎬 오늘 운행 전체 통합 지도 · 동영상` 버튼, 날짜별 `🎬 YYYY-MM-DD 전체 통합` 카드, 개별 동선 다이얼로그 내 `🔗 전체 N회 하나로 통합 보기` 원터치 전환 추가.
+  - **빌드 안정화 (`gradle.properties`)**: ARM Mac `linux/amd64` 에뮬레이션 AAPT2 워커 데드락 방지를 위해 `org.gradle.workers.max=2` 추가.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 동일 키 서명 빌드(`v2.1.14`, `2,078,809 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`) 통과, `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 동시 반영(키스토어 미복사), `docker builder prune -af` 확인.
+
 ### [2026-12-24 #27] `v2.1.13` (`versionCode 27`) 미니 HUD 투명도 실시간 조절 + 잘못 제보한 후면단속 지점 취소·목록 삭제·동기화 정리
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-ledger-local.apk,version.json}`, `app/src/main/java/cloud/yhlee/ledger/{SecureAuthStore,FloatingHudService,LocalLedgerDb,CameraSyncClient,RideTrackerService,MainActivity}.kt`
 - **내용**:

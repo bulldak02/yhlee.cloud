@@ -847,15 +847,63 @@ class MainActivity : AppCompatActivity() {
                     addEmptyCard("선택한 기간에 저장된 운행 기록이 없습니다. 상단 '▶ 운행 시작'으로 자동 기록해 보세요.")
                     return
                 }
+                val groupedByDate = LinkedHashMap<String, MutableList<ApiClient.WebRideItem>>()
                 for (r in d.rides) {
-                    val timeSpan = if (r.startedAt.isNotBlank()) "${r.startedAt}~${r.endedAt}" else ""
-                    addListCard(
-                        title = "${r.workDate} $timeSpan · ${formatDurHM(r.durationSec)}",
-                        rightText = "${String.format(Locale.US, "%.1f", r.distanceKm)}km · 🗺️",
-                        rightColor = "#34D399",
-                        subtitle = "완료 ${r.completedOrders}건 · 콜대기 ${formatDurHM(r.waitCallSec)} · 조리대기 ${formatDurHM(r.waitCookSec)} · 배달중 ${formatDurHM(r.deliveringSec)} (탭→동선 지도)",
-                        onClick = { openWebRideMapDialog(r.id) }
-                    )
+                    groupedByDate.getOrPut(r.workDate) { ArrayList() }.add(r)
+                }
+                val todayStr = LocalDate.now().toString()
+                val todayRides = groupedByDate[todayStr]
+                if (todayRides != null && todayRides.size >= 2) {
+                    val dp = resources.displayMetrics.density
+                    val tDur = todayRides.sumOf { it.durationSec }
+                    val tKm = todayRides.sumOf { it.distanceKm }
+                    val btnTodayMerge = MaterialButton(this).apply {
+                        text = "🎬 오늘 운행 전체 통합 지도 · 동영상 (${todayRides.size}회 · ${formatDurHM(tDur)} · ${String.format(Locale.US, "%.1f", tKm)}km)"
+                        textSize = 12f
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(Color.WHITE)
+                        isAllCaps = false
+                        backgroundTintList = ColorStateList.valueOf(Color.parseColor("#7C3AED"))
+                        cornerRadius = (10 * dp).toInt()
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply { bottomMargin = (8 * dp).toInt() }
+                        setOnClickListener {
+                            openMergedWebRideMapDialog(todayStr, todayRides.map { it.id })
+                        }
+                    }
+                    listContainer.addView(btnTodayMerge)
+                }
+                for ((date, dayRides) in groupedByDate) {
+                    if (dayRides.size >= 2) {
+                        val sortedDay = dayRides.sortedWith(compareBy<ApiClient.WebRideItem>({ it.startedAt.ifBlank { "99:99" } }, { it.id }))
+                        val spanStart = sortedDay.firstOrNull { it.startedAt.isNotBlank() }?.startedAt.orEmpty()
+                        val spanEnd = sortedDay.lastOrNull { it.endedAt.isNotBlank() }?.endedAt.orEmpty()
+                        val dDur = dayRides.sumOf { it.durationSec }
+                        val dKm = dayRides.sumOf { it.distanceKm }
+                        val dOrders = dayRides.sumOf { it.completedOrders }
+                        val dCall = dayRides.sumOf { it.waitCallSec }
+                        val dCook = dayRides.sumOf { it.waitCookSec }
+                        val dDeliv = dayRides.sumOf { it.deliveringSec }
+                        addListCard(
+                            title = "🎬 $date 전체 통합 (${dayRides.size}회 · $spanStart~$spanEnd · ${formatDurHM(dDur)})",
+                            rightText = "${String.format(Locale.US, "%.1f", dKm)}km · 🎬",
+                            rightColor = "#A78BFA",
+                            subtitle = "당일 합산 · 완료 ${dOrders}건 · 콜대기 ${formatDurHM(dCall)} · 조리 ${formatDurHM(dCook)} · 배달 ${formatDurHM(dDeliv)} (탭→통합 동영상)",
+                            onClick = { openMergedWebRideMapDialog(date, dayRides.map { it.id }) }
+                        )
+                    }
+                    for (r in dayRides) {
+                        val timeSpan = if (r.startedAt.isNotBlank()) "${r.startedAt}~${r.endedAt}" else ""
+                        addListCard(
+                            title = "${r.workDate} $timeSpan · ${formatDurHM(r.durationSec)}",
+                            rightText = "${String.format(Locale.US, "%.1f", r.distanceKm)}km · 🗺️",
+                            rightColor = "#34D399",
+                            subtitle = "완료 ${r.completedOrders}건 · 콜대기 ${formatDurHM(r.waitCallSec)} · 조리대기 ${formatDurHM(r.waitCookSec)} · 배달중 ${formatDurHM(r.deliveringSec)} (탭→동선 지도)",
+                            onClick = { openWebRideMapDialog(r.id) }
+                        )
+                    }
                 }
             }
             DashTab.CALENDAR -> Unit
@@ -1111,11 +1159,34 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun openMergedWebRideMapDialog(workDate: String, fallbackRideIds: List<Long>) {
+        toast("$workDate 전체 운행 동선을 통합하는 중...")
+        val url = store.getServerUrl()
+        val tok = store.getWebhookToken()
+        ioExecutor.execute {
+            val list = ApiClient.fetchRidesByDate(url, tok, workDate, fallbackRideIds)
+            runOnUiThread {
+                if (list.isEmpty()) {
+                    toast("통합할 운행 동선 데이터를 불러오지 못했습니다.")
+                    return@runOnUiThread
+                }
+                val merged = RiderRouteVideoExporter.mergeDailyDetails(list)
+                showWebRideMapDialog(merged)
+            }
+        }
+    }
+
     private fun showWebRideMapDialog(d: ApiClient.WebRideDetail) {
         val dp = resources.displayMetrics.density
         val pad = (14 * dp).toInt()
         val durStr = formatDurHM(d.durationSec)
         val dispOrders = if (d.dayDeliveries > 0) d.dayDeliveries else d.completedOrders
+        val sameDayRides = if (d.mergedCount <= 1) {
+            currentDashData?.rides?.filter { it.workDate == d.workDate }.orEmpty()
+        } else {
+            emptyList()
+        }
+        var dialogRef: AlertDialog? = null
 
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1129,8 +1200,9 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#131C31"))
             setPadding((12 * dp).toInt(), (10 * dp).toInt(), (12 * dp).toInt(), (10 * dp).toInt())
         }
+        val mergeTag = if (d.mergedCount > 1) " (${d.mergedCount}회 통합)" else ""
         heroCard.addView(TextView(this).apply {
-            text = "${d.workDate} · ${d.startedAt} ~ ${d.endedAt} · $durStr"
+            text = "${d.workDate}$mergeTag · ${d.startedAt} ~ ${d.endedAt} · $durStr"
             setTextColor(Color.parseColor("#CBD5E1"))
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
@@ -1152,6 +1224,27 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
         })
         box.addView(heroCard)
+
+        if (d.mergedCount <= 1 && sameDayRides.size >= 2) {
+            val btnMergeDay = MaterialButton(this).apply {
+                text = "🔗 ${d.workDate} 전체 ${sameDayRides.size}회 하나로 통합 보기 · 동영상"
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                isAllCaps = false
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#4F46E5"))
+                cornerRadius = (10 * dp).toInt()
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = (8 * dp).toInt() }
+                setOnClickListener {
+                    dialogRef?.dismiss()
+                    openMergedWebRideMapDialog(d.workDate, sameDayRides.map { it.id })
+                }
+            }
+            box.addView(btnMergeDay)
+        }
 
         val mapView = RiderRouteMapView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -1307,7 +1400,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, (6 * dp).toInt(), 0, 0)
         })
 
-        AlertDialog.Builder(this)
+        dialogRef = AlertDialog.Builder(this)
             .setView(box)
             .setPositiveButton("닫기", null)
             .show()

@@ -896,17 +896,58 @@ class MainActivity : AppCompatActivity() {
                 listContainer.addView(makeDialogButton("🧾 세금·보험 자동 차감 설정 (${if (store.isTaxEnabled()) "${String.format(Locale.US, "%.1f", store.getTotalTaxRate())}%" else "꺼짐"})", "#D97706") {
                     showTaxSettingsDialog()
                 })
+                val todayStr = LocalDate.now().toString()
+                val todayRides = db.listRideSessions(todayStr, todayStr, 50)
+                if (todayRides.size >= 2) {
+                    val todayDur = todayRides.sumOf { it.durationSec }
+                    val todayKm = todayRides.sumOf { it.distanceKm }
+                    listContainer.addView(
+                        makeDialogButton(
+                            "🎬 오늘 운행 전체 통합 지도 · 동영상 (${todayRides.size}회 · ${formatDurHM(todayDur)} · ${String.format(Locale.US, "%.1f", todayKm)}km)",
+                            "#7C3AED"
+                        ) {
+                            val merged = RouteVideoExporter.mergeDailySessions(todayRides)
+                            showRideTimelineDialog(merged, isMergedDay = true, mergedCount = todayRides.size)
+                        }
+                    )
+                }
                 if (rides.isEmpty()) {
                     addEmptyNotice("저장된 운행 기록이 없습니다.\n상단 '▶ 운행 시작'을 눌러 주행하면 시급·주행거리·콜/조리대기·경로가 자동 저장됩니다.")
                     return
                 }
+                val groupedByDate = LinkedHashMap<String, MutableList<RideSessionRecord>>()
                 for (r in rides) {
-                    val hm = formatDurHM(r.durationSec)
-                    val title = "${r.workDate} (${r.startedAt}~${r.endedAt}) · $hm"
-                    val right = "${String.format(Locale.US, "%.1f", r.distanceKm)}km"
-                    val sub = "완료 ${r.completedOrders}건 · 콜대기 ${formatDurHM(r.waitCallSec)} · 조리대기 ${formatDurHM(r.waitCookSec)} · 배달 ${formatDurHM(r.deliveringSec)}"
-                    addRowCard(title, right, sub, "#38BDF8") {
-                        showRideTimelineDialog(r)
+                    groupedByDate.getOrPut(r.workDate) { ArrayList() }.add(r)
+                }
+                for ((date, dayRides) in groupedByDate) {
+                    if (dayRides.size >= 2) {
+                        val sortedDay = dayRides.sortedWith(compareBy<RideSessionRecord>({ it.startedAt.ifBlank { "99:99" } }, { it.id }))
+                        val spanStart = sortedDay.firstOrNull { it.startedAt.isNotBlank() }?.startedAt.orEmpty()
+                        val spanEnd = sortedDay.lastOrNull { it.endedAt.isNotBlank() }?.endedAt.orEmpty()
+                        val dDur = dayRides.sumOf { it.durationSec }
+                        val dKm = dayRides.sumOf { it.distanceKm }
+                        val dOrders = dayRides.sumOf { it.completedOrders }
+                        val dCall = dayRides.sumOf { it.waitCallSec }
+                        val dCook = dayRides.sumOf { it.waitCookSec }
+                        val dDeliv = dayRides.sumOf { it.deliveringSec }
+                        addRowCard(
+                            "🎬 $date 전체 통합 (${dayRides.size}회 · $spanStart~$spanEnd · ${formatDurHM(dDur)})",
+                            "${String.format(Locale.US, "%.1f", dKm)}km",
+                            "당일 합산 · 완료 ${dOrders}건 · 콜대기 ${formatDurHM(dCall)} · 조리 ${formatDurHM(dCook)} · 배달 ${formatDurHM(dDeliv)} (탭→통합 동영상)",
+                            "#A78BFA"
+                        ) {
+                            val merged = RouteVideoExporter.mergeDailySessions(dayRides)
+                            showRideTimelineDialog(merged, isMergedDay = true, mergedCount = dayRides.size)
+                        }
+                    }
+                    for (r in dayRides) {
+                        val hm = formatDurHM(r.durationSec)
+                        val title = "${r.workDate} (${r.startedAt}~${r.endedAt}) · $hm"
+                        val right = "${String.format(Locale.US, "%.1f", r.distanceKm)}km"
+                        val sub = "완료 ${r.completedOrders}건 · 콜대기 ${formatDurHM(r.waitCallSec)} · 조리대기 ${formatDurHM(r.waitCookSec)} · 배달 ${formatDurHM(r.deliveringSec)}"
+                        addRowCard(title, right, sub, "#38BDF8") {
+                            showRideTimelineDialog(r)
+                        }
                     }
                 }
             }
@@ -2199,11 +2240,17 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showRideTimelineDialog(session: RideSessionRecord) {
+    private fun showRideTimelineDialog(
+        session: RideSessionRecord,
+        isMergedDay: Boolean = false,
+        mergedCount: Int = 1
+    ) {
         val dp = resources.displayMetrics.density
         val pad = (14 * dp).toInt()
         val daySum = db.getSummary(session.workDate, session.workDate)
         val dispOrders = if (daySum.totalDeliveries > 0) daySum.totalDeliveries else session.completedOrders
+        val sameDayRides = if (!isMergedDay) db.listRideSessions(session.workDate, session.workDate, 50) else emptyList()
+        var dialogRef: AlertDialog? = null
 
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -2218,8 +2265,9 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#131C31"))
             setPadding((12 * dp).toInt(), (10 * dp).toInt(), (12 * dp).toInt(), (10 * dp).toInt())
         }
+        val mergeTag = if (isMergedDay && mergedCount > 1) " (${mergedCount}회 통합)" else ""
         heroCard.addView(TextView(this).apply {
-            text = "${session.workDate} · ${session.startedAt} ~ ${session.endedAt} · ${formatDurHM(session.durationSec)}"
+            text = "${session.workDate}$mergeTag · ${session.startedAt} ~ ${session.endedAt} · ${formatDurHM(session.durationSec)}"
             setTextColor(Color.parseColor("#CBD5E1"))
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
@@ -2241,6 +2289,21 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
         })
         box.addView(heroCard)
+
+        if (!isMergedDay && sameDayRides.size >= 2) {
+            val btnMergeDay = makeDialogButton("🔗 ${session.workDate} 전체 ${sameDayRides.size}회 하나로 통합 보기 · 동영상", "#4F46E5") {
+                dialogRef?.dismiss()
+                val merged = RouteVideoExporter.mergeDailySessions(sameDayRides)
+                showRideTimelineDialog(merged, isMergedDay = true, mergedCount = sameDayRides.size)
+            }
+            btnMergeDay.gravity = Gravity.CENTER
+            btnMergeDay.textSize = 12f
+            btnMergeDay.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (8 * dp).toInt() }
+            box.addView(btnMergeDay)
+        }
 
         val mapView = RideTimelineView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -2327,7 +2390,8 @@ class MainActivity : AppCompatActivity() {
                     dayDeliveries = daySum.totalDeliveries,
                     serverUrl = sUrl,
                     sessionCookie = sCookie,
-                    selectedMarkerIdx = selIdx
+                    selectedMarkerIdx = selIdx,
+                    mergedCount = if (isMergedDay) mergedCount else 1
                 ) { msg ->
                     runOnUiThread { tvExportStatus.text = msg }
                 }
@@ -2358,7 +2422,8 @@ class MainActivity : AppCompatActivity() {
                     dayNetWon = daySum.totalNet,
                     dayDeliveries = daySum.totalDeliveries,
                     serverUrl = sUrl,
-                    sessionCookie = sCookie
+                    sessionCookie = sCookie,
+                    mergedCount = if (isMergedDay) mergedCount else 1
                 ) { msg ->
                     runOnUiThread { tvExportStatus.text = msg }
                 }
@@ -2390,15 +2455,17 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, (6 * dp).toInt(), 0, 0)
         })
 
-        AlertDialog.Builder(this)
+        val builder = AlertDialog.Builder(this)
             .setView(box)
             .setPositiveButton("닫기", null)
-            .setNegativeButton("기록 삭제") { _, _ ->
+        if (!isMergedDay && session.id > 0L) {
+            builder.setNegativeButton("기록 삭제") { _, _ ->
                 db.deleteRideSession(session.id)
                 refreshDashboard()
                 toast("운행 기록을 삭제했습니다.")
             }
-            .show()
+        }
+        dialogRef = builder.show()
     }
 
     private fun saveRouteBitmapToGallery(bitmap: Bitmap, workDate: String, onDone: () -> Unit) {

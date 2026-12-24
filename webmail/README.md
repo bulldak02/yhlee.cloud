@@ -181,6 +181,13 @@ HTTPS로 제공한다. `C:\Users\PC\docker_http\conf\httpd.conf`로 디렉터리
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소 등 민감 정보는 이 문서에 절대 기록하지 않는다.
 
+### [2026-12-24 #94] 배민 완료 수익 자동수집 보강 + 당일 다회 운행 1개 통합 지도·동영상 (`delivery-earnings` `?v=20261224c` · `v2.1.14` · `v1.7.14`)
+- **변경 파일**: `delivery-earnings/{src/{main.rs,handlers.rs},static/{index.html,app.js},README.md}`, `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{LocalAccessibilityService,RouteVideoExporter,RideTimelineView,MainActivity}.kt},gradle.properties,out/{delivery-ledger-local.apk,version.json},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderAccessibilityService,ApiClient,RiderRouteVideoExporter,RiderRouteMapView,MainActivity}.kt},gradle.properties,out/{delivery-rider-notifier.apk,version.json},README.md}`
+- **내용**:
+  - **배민 완료 수익 누락 해결**: 양쪽 Android 앱에 배민 실시간 지도 `오늘 수입` 캐싱 + `마이페이지` 요약(`완료건수 · 수입`) 3중 날짜 검증 파서 + `배달내역` 로딩 지연 시 `650ms` 1회 자동 재스캔(`700ms` 빠른 재시도 창) + 과거 배달 상세 영수증 `배달중` 오인 차단(`isReceiptDetail`) 적용.
+  - **당일 여러 회 운행 1개 통합 지도·동영상**: 웹 대시보드(`mergeRideSessionsForDate` + 테이블 통합 행 + 모달 전환 버튼), 로컬 앱(`mergeDailySessions`), 웹 연동 앱(`GET /api/webhook/rides-by-date/:work_date` + `mergeDailyDetails`) 3곳 모두에서 같은 날 나눠 운행한 기록을 시간순 통합(휴식 구간 `[lat, lng, 1]` 점프선·파란선 번짐 차단, 마커 번호 1번부터 연속 재부여)해 단일 PNG/MP4로 생성 가능하도록 구현.
+- **검증**: `delivery-earnings:arm64` `cargo test --release`·배포(`health=200`, `app.js?v=20261224c`), `local v2.1.14` (`2,078,809 bytes`)·`web v1.7.14` (`2,226,600 bytes`) ZIP·v2/v3 서명 블록 통과, `/app/apk-local`·`/app/apk`·외장 SSD 동시 반영(키스토어 미복사), `docker builder prune -af`(내장 SSD 여유 `34 GiB`) 및 `github.com/bulldak02/yhlee.cloud` 푸시 확인.
+
 ### [2026-12-24 #93] 미니 HUD 투명도 조절 + 후면단속 오제보 취소·삭제·동기화 정리 (`delivery-earnings` · `v2.1.13` · `v1.7.13`)
 - **변경 파일**: `delivery-earnings/{src/{models.rs,db.rs,handlers.rs,main.rs},README.md}`, `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{SecureAuthStore,FloatingHudService,LocalLedgerDb,CameraSyncClient,RideTrackerService,MainActivity}.kt},out/{delivery-ledger-local.apk,version.json},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{SecureStore,RiderFloatingHudService,QueueDbHelper,ApiClient,RiderRideService,MainActivity}.kt},out/{delivery-rider-notifier.apk,version.json},README.md}`
 - **내용**: 양쪽 Android 앱에 미니 HUD 투명도 조절(HUD 상단 `◐` 원터치 순환 + 앱 내 `25~100%` 실시간 슬라이더)과 잘못 제보한 후면단속 지점 취소/목록 삭제(HUD `📷` 길게 누르기·`↩️ 방금 제보 취소`·`📋 등록 지점 보기 · 삭제` → 서버 `POST /api/cameras/delete-near`·`/api/webhook/camera/delete-near` 동시 삭제) 및 공유 DB 동기화 시 웹 삭제 지점 자동 정리(`replaceSharedCameras`)를 통합 적용.

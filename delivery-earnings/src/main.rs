@@ -61,6 +61,7 @@ async fn main() {
         .route("/api/webhook/today-summary", get(handlers::webhook_today_summary))
         .route("/api/webhook/dashboard", get(handlers::webhook_dashboard))
         .route("/api/webhook/ride/:id", get(handlers::webhook_get_ride))
+        .route("/api/webhook/rides-by-date/:work_date", get(handlers::webhook_get_rides_by_date))
         .route("/api/webhook/earning", post(handlers::webhook_create_earning))
         .route("/api/webhook/fuel-entry", post(handlers::webhook_create_fuel_entry))
         .route("/api/webhook/maintenance", post(handlers::webhook_create_maintenance))

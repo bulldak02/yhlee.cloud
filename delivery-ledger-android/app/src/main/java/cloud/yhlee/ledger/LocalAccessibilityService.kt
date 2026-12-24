@@ -58,6 +58,11 @@ class LocalAccessibilityService : AccessibilityService() {
     private var lastSignature: String = ""
     private var lastSeenOrderCode: String = ""
     private var cookWaitOrderCode: String = ""
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingEarningsRetryRunnable: Runnable? = null
+    private var fastEarningsRetryUntilMs: Long = 0L
+    private var lastBaeminTodayMapDate: String = ""
+    private var lastBaeminTodayMapPay: Int = 0
     private var lastClickOrderCode: String = ""
     private val lastSyncedMap = ConcurrentHashMap<String, SyncRecord>()
 
@@ -67,6 +72,8 @@ class LocalAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        pendingEarningsRetryRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingEarningsRetryRunnable = null
         activeInstance = null
         super.onDestroy()
     }
@@ -84,19 +91,19 @@ class LocalAccessibilityService : AccessibilityService() {
         val rootRect = Rect()
         val rawLines = ArrayList<String>(120)
         val ctaCandidates = ArrayList<CtaCandidate>(10)
-        val walkStats = IntArray(2)
+        val walkStats = IntArray(3)
         val mainWindowId = root.windowId
         try {
             root.getBoundsInScreen(rootRect)
             val screenH = rootRect.bottom.takeIf { it > 0 } ?: 2400
-            collectVisibleTextAndCtas(root, rawLines, ctaCandidates, 0, screenH, true, false, false, walkStats)
+            collectVisibleTextAndCtas(root, rawLines, ctaCandidates, 0, screenH, true, false, false, false, walkStats)
             runCatching {
                 for (win in windows) {
                     if (win.id == mainWindowId) continue
                     val wRoot = win.root ?: continue
                     try {
                         if (wRoot.packageName?.toString()?.trim() == rootPkg) {
-                            collectVisibleTextAndCtas(wRoot, rawLines, ctaCandidates, 0, screenH, true, false, false, walkStats)
+                            collectVisibleTextAndCtas(wRoot, rawLines, ctaCandidates, 0, screenH, true, false, false, false, walkStats)
                         }
                     } finally {
                         wRoot.recycle()
@@ -107,7 +114,9 @@ class LocalAccessibilityService : AccessibilityService() {
             root.recycle()
         }
         if (rawLines.isEmpty()) return
-        val cleanLines = rawLines.map { it.removePrefix("[desc] ").trim() }.filter { it.isNotEmpty() && !it.contains("_") }
+        val normalizedLines = rawLines.map { it.removePrefix("[desc] ").trim() }
+        if (rootPkg == PKG_BAEMIN) cacheBaeminMapTodayIncome(normalizedLines)
+        val cleanLines = normalizedLines.filter { it.isNotEmpty() && !it.contains("_") }
         val screenH = rootRect.bottom.takeIf { it > 0 } ?: 2400
         lastPhaseScanAtMs = System.currentTimeMillis()
         detectLiveRidePhase(rootPkg, cleanLines, ctaCandidates, screenH)
@@ -138,7 +147,12 @@ class LocalAccessibilityService : AccessibilityService() {
             isWinState || isFreshStart -> 500L
             else -> 1_100L
         }
-        val needEarningsScan = (now - lastCapturedAtMs >= 3_500L)
+        val earningsIntervalMs = when {
+            now < fastEarningsRetryUntilMs -> 700L
+            isWinState -> 700L
+            else -> 2_500L
+        }
+        val needEarningsScan = (now - lastCapturedAtMs >= earningsIntervalMs)
         val needFastPhaseScan = rideRunning && (now - lastPhaseScanAtMs >= phaseIntervalMs)
         if (!isClickEvent && !needEarningsScan && !needFastPhaseScan) {
             return
@@ -169,7 +183,7 @@ class LocalAccessibilityService : AccessibilityService() {
         val rootRect = Rect()
         val rawLines = ArrayList<String>(120)
         val ctaCandidates = ArrayList<CtaCandidate>(10)
-        val walkStats = IntArray(2) // [0]=visitedNodes, [1]=maxDepth
+        val walkStats = IntArray(3) // [0]=visitedNodes, [1]=maxDepth, [2]=baeminTabSelectMask
         val mainWindowId = root.windowId
         try {
             root.getBoundsInScreen(rootRect)
@@ -183,6 +197,7 @@ class LocalAccessibilityService : AccessibilityService() {
                 ancestorEnabled = true,
                 ancestorClickable = false,
                 ancestorInBaeminCta = false,
+                ancestorSelected = false,
                 stats = walkStats
             )
             // 동일 배달 앱의 보조 창(BottomSheetDialog·팝업·토스트)도 함께 수집
@@ -201,6 +216,7 @@ class LocalAccessibilityService : AccessibilityService() {
                                 ancestorEnabled = true,
                                 ancestorClickable = false,
                                 ancestorInBaeminCta = false,
+                                ancestorSelected = false,
                                 stats = walkStats
                             )
                         }
@@ -215,6 +231,7 @@ class LocalAccessibilityService : AccessibilityService() {
         if (rawLines.isEmpty()) return
 
         val normalizedLines = rawLines.map { it.removePrefix("[desc] ").trim() }
+        if (pkg == PKG_BAEMIN) cacheBaeminMapTodayIncome(normalizedLines)
         // 내부 접근성 ID(예: 배차대기중_상단_마이페이지_버튼, 신규배차_끄기버튼)만 제외하고 쿠팡 [desc] 한글 텍스트는 유지
         val cleanLines = normalizedLines.filter { it.isNotEmpty() && !it.contains("_") }
         val screenH = rootRect.bottom.takeIf { it > 0 } ?: 2400
@@ -226,15 +243,28 @@ class LocalAccessibilityService : AccessibilityService() {
         }
 
         if (!needEarningsScan) return
+        processEarningsScreen(pkg, rawLines, normalizedLines, cleanLines, ctaCandidates, walkStats, now)
+    }
 
+    private fun processEarningsScreen(
+        pkg: String,
+        rawLines: List<String>,
+        normalizedLines: List<String>,
+        cleanLines: List<String>,
+        ctaCandidates: List<CtaCandidate>,
+        walkStats: IntArray,
+        now: Long,
+        allowRetrySchedule: Boolean = true
+    ) {
         val signature = "$pkg|${rawLines.joinToString("|")}"
         if (signature == lastSignature && now - lastCapturedAtMs < 20_000L) return
 
         lastCapturedAtMs = now
         lastSignature = signature
 
+        val tabMask = if (walkStats.size >= 3) walkStats[2] else 0
         val parsedDaily = when (pkg) {
-            PKG_BAEMIN -> parseBaeminDaily(normalizedLines)
+            PKG_BAEMIN -> parseBaeminDaily(normalizedLines, tabMask)
             PKG_COUPANG -> parseCoupangDaily(normalizedLines)
             else -> emptyList()
         }
@@ -242,6 +272,16 @@ class LocalAccessibilityService : AccessibilityService() {
             PKG_BAEMIN -> parseBaeminMissions(normalizedLines)
             PKG_COUPANG -> parseCoupangMissions(normalizedLines)
             else -> emptyList()
+        }
+
+        if (parsedDaily.isNotEmpty()) {
+            fastEarningsRetryUntilMs = 0L
+            pendingEarningsRetryRunnable?.let { mainHandler.removeCallbacks(it) }
+            pendingEarningsRetryRunnable = null
+        } else if (allowRetrySchedule && isEarningsScreenCandidate(normalizedLines)) {
+            // 배달내역/마이페이지/내 수입 화면이 로딩 중일 때(금액 미렌더링) 0.65초 후 1회 재스캔 + 4초간 빠른 간격 유지
+            fastEarningsRetryUntilMs = now + 4_000L
+            scheduleEarningsRescan()
         }
 
         val isMissionScreen = looksLikeMissionScreen(normalizedLines)
@@ -253,8 +293,9 @@ class LocalAccessibilityService : AccessibilityService() {
             val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date(now))
             val snap = RideStateBus.snapshot()
             val diagOrd = extractOrderCode(cleanLines)
+            val tabSuffix = if (tabMask != 0) " · tab=$tabMask" else ""
             val block = buildString {
-                append("=== [$ts] $pkg (배달 ${parsedDaily.size}건 · 미션 ${parsedMissions.size}건 · 상태 ${snap.phase.label} · d=${walkStats[1]}/n=${walkStats[0]}${if (diagOrd.isNotBlank()) " · ord=$diagOrd" else ""}) ===\n")
+                append("=== [$ts] $pkg (배달 ${parsedDaily.size}건 · 미션 ${parsedMissions.size}건 · 상태 ${snap.phase.label} · d=${walkStats[1]}/n=${walkStats[0]}$tabSuffix${if (diagOrd.isNotBlank()) " · ord=$diagOrd" else ""}) ===\n")
                 for (item in parsedDaily) {
                     append("  [배달] ${item.workDate} | ${item.platform} | ${item.deliveryCount}건 | ${item.basePay}원\n")
                 }
@@ -281,6 +322,66 @@ class LocalAccessibilityService : AccessibilityService() {
         if (parsedMissions.isNotEmpty()) {
             saveMissionsLocally(pkg, parsedMissions, now)
         }
+    }
+
+    private fun scheduleEarningsRescan() {
+        pendingEarningsRetryRunnable?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable {
+            pendingEarningsRetryRunnable = null
+            runCatching { rescanCurrentWindowForEarnings() }
+        }
+        pendingEarningsRetryRunnable = r
+        mainHandler.postDelayed(r, 650L)
+    }
+
+    private fun rescanCurrentWindowForEarnings() {
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        if (pm != null && !pm.isInteractive) return
+        val root = rootInActiveWindow ?: return
+        val pkg = root.packageName?.toString()?.trim().orEmpty()
+        if (pkg != PKG_BAEMIN && pkg != PKG_COUPANG) {
+            root.recycle()
+            return
+        }
+        val rootRect = Rect()
+        val rawLines = ArrayList<String>(120)
+        val ctaCandidates = ArrayList<CtaCandidate>(10)
+        val walkStats = IntArray(3)
+        val mainWindowId = root.windowId
+        try {
+            root.getBoundsInScreen(rootRect)
+            val screenH = rootRect.bottom.takeIf { it > 0 } ?: 2400
+            collectVisibleTextAndCtas(root, rawLines, ctaCandidates, 0, screenH, true, false, false, false, walkStats)
+            runCatching {
+                for (win in windows) {
+                    if (win.id == mainWindowId) continue
+                    val wRoot = win.root ?: continue
+                    try {
+                        if (wRoot.packageName?.toString()?.trim() == pkg) {
+                            collectVisibleTextAndCtas(wRoot, rawLines, ctaCandidates, 0, screenH, true, false, false, false, walkStats)
+                        }
+                    } finally {
+                        wRoot.recycle()
+                    }
+                }
+            }
+        } finally {
+            root.recycle()
+        }
+        if (rawLines.isEmpty()) return
+        val normalizedLines = rawLines.map { it.removePrefix("[desc] ").trim() }
+        if (pkg == PKG_BAEMIN) cacheBaeminMapTodayIncome(normalizedLines)
+        val cleanLines = normalizedLines.filter { it.isNotEmpty() && !it.contains("_") }
+        processEarningsScreen(
+            pkg = pkg,
+            rawLines = rawLines,
+            normalizedLines = normalizedLines,
+            cleanLines = cleanLines,
+            ctaCandidates = ctaCandidates,
+            walkStats = walkStats,
+            now = System.currentTimeMillis(),
+            allowRetrySchedule = false
+        )
     }
 
     override fun onInterrupt() {
@@ -487,6 +588,12 @@ class LocalAccessibilityService : AccessibilityService() {
             NON_RIDE_SCREEN_MARKERS.any { marker -> line == marker || line.startsWith("$marker ") || line.contains("일별 배달 수수료") }
         }
         if (isNonRideScreen) return
+
+        // 배민 과거 배달내역 상세 영수증 화면(지도+NAVER+구간배달료/배달료기준거리/상세 확인)에서는 운행 상태를 건드리지 않음
+        val isReceiptDetail = ctas.isEmpty() && cleanLines.any { line ->
+            line == "상세 확인" || line == "구간배달료" || line.startsWith("배달료기준거리") || line == "상세 수입 내역"
+        }
+        if (isReceiptDetail) return
 
         // 수락 전 신규 콜 제안 팝업 및 '배달리스트' 대기 탭(미배정 목록)은 배차 확정 전이므로 현재 상태 유지.
         // 주의: 배민 진행 중 화면 하단 고정 안내문("배차 수락시점부터 배달 완료 시까지...")이 오탐되지 않도록
@@ -876,7 +983,38 @@ class LocalAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun parseBaeminDaily(lines: List<String>): List<ParsedScreenEntry> {
+    private fun cacheBaeminMapTodayIncome(lines: List<String>) {
+        if (!lines.contains("지도") || !lines.contains("NAVER")) return
+        val idx = lines.indexOfFirst { it == "오늘 수입" || it.startsWith("오늘 수입 ") }
+        if (idx < 0) return
+        val window = lines.subList(idx, minOf(lines.size, idx + 5))
+        for (line in window) {
+            if (line.contains("최대") || line.contains("+") || line.contains("프로모션") || line.contains("미션") || line.contains("추가")) {
+                break
+            }
+            val pay = WON_REGEX.find(line)?.groupValues?.get(1)?.replace(",", "")?.toIntOrNull()
+            if (pay != null && pay > 0) {
+                lastBaeminTodayMapDate = LocalDate.now().toString()
+                lastBaeminTodayMapPay = pay
+                return
+            }
+        }
+    }
+
+    private fun isEarningsScreenCandidate(lines: List<String>): Boolean {
+        if (lines.contains("지도") && lines.contains("NAVER")) return false
+        return lines.any {
+            it == "배달내역" || it == "마이페이지" || it.contains("내 수입") || it.contains("일별 배달 수수료")
+        }
+    }
+
+    private fun parseBaeminDaily(lines: List<String>, tabSelectMask: Int): List<ParsedScreenEntry> {
+        val fromHistory = parseBaeminHistoryScreen(lines)
+        if (fromHistory.isNotEmpty()) return fromHistory
+        return parseBaeminMyPage(lines, tabSelectMask)
+    }
+
+    private fun parseBaeminHistoryScreen(lines: List<String>): List<ParsedScreenEntry> {
         if (!lines.any { it.contains("배달내역") }) return emptyList()
         val dateIdx = lines.indexOfFirst { it.contains("운행일") }
         val countIdx = lines.indexOfFirst { it.contains("배달건") }
@@ -918,6 +1056,65 @@ class LocalAccessibilityService : AccessibilityService() {
                 deliveryCount = count,
                 basePay = pay,
                 memo = "배민커넥트 일일 배달내역 (자동수집)"
+            )
+        )
+    }
+
+    /**
+     * 배민커넥트 '마이페이지'의 오늘/어제 요약 카드(완료건수 · 수입)를 날짜 혼동 없이 안전하게 수집한다.
+     * - 규칙 A: 상단에 '오늘'만 표시되고 '어제' 탭이 없는 경우 → 오늘
+     * - 규칙 B: Android 접근성 노드 isSelected/isChecked로 '오늘'(1) 또는 '어제'(2) 단일 선택이 확인된 경우
+     * - 규칙 C: 직전 배민 지도 화면에서 본 '오늘 수입' 금액과 같은 날 동일 금액으로 검증된 경우 → 오늘
+     */
+    private fun parseBaeminMyPage(lines: List<String>, tabSelectMask: Int): List<ParsedScreenEntry> {
+        if (lines.contains("지도") && lines.contains("NAVER")) return emptyList()
+        if (isSettlementScreen(lines)) return emptyList()
+        if (!lines.any { it == "마이페이지" }) return emptyList()
+        if (lines.any { it.contains("운행일") } && lines.any { it.contains("배달료 합계") || it.contains("배달료합계") }) {
+            return emptyList()
+        }
+
+        val countIdx = lines.indexOfFirst { it == "완료건수" || it == "완료 건수" }
+        if (countIdx < 0) return emptyList()
+        val payIdx = lines.indexOfFirst { it == "수입" || it == "오늘 수입" }
+        if (payIdx < 0 || kotlin.math.abs(payIdx - countIdx) > 4) return emptyList()
+
+        val startIdx = minOf(countIdx, payIdx)
+        val windowEnd = minOf(lines.size, maxOf(countIdx, payIdx) + 6)
+        val summaryLines = ArrayList<String>(6)
+        for (i in startIdx until windowEnd) {
+            val l = lines[i]
+            if (l == "배달내역" || l == "친구초대" || l.contains("혜택")) break
+            summaryLines.add(l)
+        }
+
+        val count = summaryLines.firstNotNullOfOrNull { COUNT_REGEX.find(it)?.groupValues?.get(1)?.toIntOrNull() }
+            ?: return emptyList()
+        val pay = summaryLines.firstNotNullOfOrNull { WON_REGEX.find(it)?.groupValues?.get(1)?.replace(",", "")?.toIntOrNull() }
+            ?: return emptyList()
+        if (count <= 0 || pay <= 0) return emptyList()
+
+        val headerLines = lines.subList(0, startIdx)
+        val today = LocalDate.now()
+        val todayStr = today.toString()
+        val hasTodayLabel = headerLines.any { it == "오늘" }
+        val hasYesterdayLabel = headerLines.any { it == "어제" }
+
+        val workDate = when {
+            hasTodayLabel && !hasYesterdayLabel -> todayStr
+            tabSelectMask == 1 -> todayStr
+            tabSelectMask == 2 -> today.minusDays(1).toString()
+            hasTodayLabel && lastBaeminTodayMapDate == todayStr && lastBaeminTodayMapPay == pay -> todayStr
+            else -> return emptyList()
+        }
+
+        return listOf(
+            ParsedScreenEntry(
+                platform = "baemin",
+                workDate = workDate,
+                deliveryCount = count,
+                basePay = pay,
+                memo = "배민커넥트 마이페이지 요약 (자동수집)"
             )
         )
     }
@@ -1126,6 +1323,7 @@ class LocalAccessibilityService : AccessibilityService() {
         ancestorEnabled: Boolean,
         ancestorClickable: Boolean,
         ancestorInBaeminCta: Boolean,
+        ancestorSelected: Boolean,
         stats: IntArray
     ) {
         if (node == null || depth > 64 || stats[0] >= 2500 || outLines.size >= 240) return
@@ -1133,6 +1331,7 @@ class LocalAccessibilityService : AccessibilityService() {
         if (depth > stats[1]) stats[1] = depth
         val enabled = ancestorEnabled && node.isEnabled
         val clickable = ancestorClickable || node.isClickable
+        val selected = ancestorSelected || node.isSelected || node.isChecked
 
         val text = node.text?.toString()?.trim().orEmpty()
         val desc = node.contentDescription?.toString()?.trim().orEmpty()
@@ -1141,6 +1340,13 @@ class LocalAccessibilityService : AccessibilityService() {
             desc == "ai-mode-delivery-status-cta-button" ||
             desc.contains("delivery-status-cta", ignoreCase = true) ||
             desc.contains("delivery_status_cta", ignoreCase = true)
+
+        if (stats.size >= 3 && selected) {
+            when (display) {
+                "오늘" -> stats[2] = stats[2] or 1
+                "어제" -> stats[2] = stats[2] or 2
+            }
+        }
 
         if (text.isNotBlank()) {
             val cleaned = text.replace("\n", " ").replace(Regex("\\s+"), " ").take(120)
@@ -1192,7 +1398,7 @@ class LocalAccessibilityService : AccessibilityService() {
         for (i in 0 until count) {
             val child = node.getChild(i) ?: continue
             try {
-                collectVisibleTextAndCtas(child, outLines, outCtas, depth + 1, screenH, enabled, clickable, inBaeminCta, stats)
+                collectVisibleTextAndCtas(child, outLines, outCtas, depth + 1, screenH, enabled, clickable, inBaeminCta, selected, stats)
             } finally {
                 child.recycle()
             }

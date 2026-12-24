@@ -2548,24 +2548,58 @@ function renderRideTable() {
     tbody.innerHTML = `<tr><td colspan="9" class="empty-cell">등록된 운행 기록이 없습니다. 웹 연동 앱에서 '운행 시작/종료' 또는 상단 '+ 운행 기록'으로 추가하세요.</td></tr>`;
     return;
   }
-  tbody.innerHTML = rows
-    .map((r) => `
-      <tr>
-        <td>${escapeHtml(r.work_date)}</td>
-        <td>${escapeHtml(r.started_at ? `${r.started_at} ~ ${r.ended_at || ""}` : "-")}</td>
-        <td class="num"><strong>${fmtDurationHM(r.duration_sec)}</strong></td>
-        <td class="num">${fmtDurationHM(r.wait_call_sec || 0)}</td>
-        <td class="num">${fmtDurationHM(r.wait_cook_sec || 0)}</td>
-        <td class="num">${Number(r.distance_km || 0).toFixed(1)} km</td>
-        <td class="num">${r.completed_orders || 0}건</td>
-        <td>${escapeHtml(r.memo || "")}</td>
-        <td class="actions-col">
-          <button type="button" class="btn btn-sm btn-ghost" data-ride-map="${r.id}">🗺️ 경로</button>
-          <button type="button" class="btn btn-sm btn-ghost text-negative" data-ride-del="${r.id}">삭제</button>
-        </td>
-      </tr>
-    `)
-    .join("");
+  const byDate = new Map();
+  for (const r of rows) {
+    if (!byDate.has(r.work_date)) byDate.set(r.work_date, []);
+    byDate.get(r.work_date).push(r);
+  }
+  const htmlParts = [];
+  for (const [date, group] of byDate.entries()) {
+    if (group.length >= 2) {
+      const sorted = [...group].sort((a, b) => (a.started_at || "99:99").localeCompare(b.started_at || "99:99") || (a.id - b.id));
+      const firstStart = sorted.find((x) => x.started_at)?.started_at || "";
+      const lastEnd = [...sorted].reverse().find((x) => x.ended_at)?.ended_at || "";
+      const sumDur = sorted.reduce((acc, x) => acc + Number(x.duration_sec || 0), 0);
+      const sumCall = sorted.reduce((acc, x) => acc + Number(x.wait_call_sec || 0), 0);
+      const sumCook = sorted.reduce((acc, x) => acc + Number(x.wait_cook_sec || 0), 0);
+      const sumDist = sorted.reduce((acc, x) => acc + Number(x.distance_km || 0), 0);
+      const sumOrders = sorted.reduce((acc, x) => acc + Number(x.completed_orders || 0), 0);
+      htmlParts.push(`
+        <tr style="background:rgba(124,58,237,0.14);">
+          <td><strong>📅 ${escapeHtml(date)}</strong> <span class="badge" style="background:#7c3aed;color:#fff;margin-left:4px;">${group.length}회 통합</span></td>
+          <td>${escapeHtml(firstStart ? `${firstStart} ~ ${lastEnd}` : "-")}</td>
+          <td class="num"><strong>${fmtDurationHM(sumDur)}</strong></td>
+          <td class="num">${fmtDurationHM(sumCall)}</td>
+          <td class="num">${fmtDurationHM(sumCook)}</td>
+          <td class="num"><strong>${sumDist.toFixed(1)} km</strong></td>
+          <td class="num"><strong>${sumOrders}건</strong></td>
+          <td>당일 전체 운행 통합</td>
+          <td class="actions-col">
+            <button type="button" class="btn btn-sm btn-primary" data-ride-merge-date="${escapeHtml(date)}">🎬 통합 지도·동영상</button>
+          </td>
+        </tr>
+      `);
+    }
+    for (const r of group) {
+      htmlParts.push(`
+        <tr>
+          <td>${escapeHtml(r.work_date)}</td>
+          <td>${escapeHtml(r.started_at ? `${r.started_at} ~ ${r.ended_at || ""}` : "-")}</td>
+          <td class="num"><strong>${fmtDurationHM(r.duration_sec)}</strong></td>
+          <td class="num">${fmtDurationHM(r.wait_call_sec || 0)}</td>
+          <td class="num">${fmtDurationHM(r.wait_cook_sec || 0)}</td>
+          <td class="num">${Number(r.distance_km || 0).toFixed(1)} km</td>
+          <td class="num">${r.completed_orders || 0}건</td>
+          <td>${escapeHtml(r.memo || "")}</td>
+          <td class="actions-col">
+            <button type="button" class="btn btn-sm btn-ghost" data-ride-map="${r.id}">🗺️ 경로</button>
+            <button type="button" class="btn btn-sm btn-ghost text-negative" data-ride-del="${r.id}">삭제</button>
+          </td>
+        </tr>
+      `);
+    }
+  }
+  tbody.innerHTML = htmlParts.join("");
 }
 
 function renderCameraTable() {
@@ -2722,6 +2756,17 @@ function bindRiderProEvents() {
   });
 
   el("ride-tbody")?.addEventListener("click", async (ev) => {
+    const mergeBtn = ev.target.closest("button[data-ride-merge-date]");
+    if (mergeBtn) {
+      const targetDate = mergeBtn.dataset.rideMergeDate;
+      const sameDay = (state.rideSessions || []).filter((x) => x.work_date === targetDate);
+      if (sameDay.length >= 2) {
+        openRideMapModal(mergeRideSessionsForDate(sameDay));
+      } else if (sameDay.length === 1) {
+        openRideMapModal(sameDay[0]);
+      }
+      return;
+    }
     const mapBtn = ev.target.closest("button[data-ride-map]");
     if (mapBtn) {
       const id = parseInt(mapBtn.dataset.rideMap, 10);
@@ -3186,7 +3231,7 @@ function renderRideMapCanvas(targetCtx, targetW, targetH) {
     ctx.beginPath();
     pts.forEach((p, i) => {
       const [sx, sy] = toScreen(p[0], p[1]);
-      if (i === 0) ctx.moveTo(sx, sy);
+      if (i === 0 || p[2] === 1) ctx.moveTo(sx, sy);
       else ctx.lineTo(sx, sy);
     });
     ctx.strokeStyle = "rgba(255,255,255,0.85)";
@@ -3213,7 +3258,7 @@ function renderRideMapCanvas(targetCtx, targetW, targetH) {
         ctx.beginPath();
         for (let i = fromIdx; i <= toIdx && i < pts.length; i++) {
           const [sx, sy] = toScreen(pts[i][0], pts[i][1]);
-          if (i === fromIdx) ctx.moveTo(sx, sy);
+          if (i === fromIdx || pts[i][2] === 1) ctx.moveTo(sx, sy);
           else ctx.lineTo(sx, sy);
         }
         ctx.strokeStyle = "#2563eb";
@@ -3377,6 +3422,14 @@ function bindRideMapEventsOnce() {
   });
   el("btn-map-export-png")?.addEventListener("click", exportRideMapPng);
   el("btn-map-export-video")?.addEventListener("click", exportRideMapVideo);
+  el("btn-map-merge-day")?.addEventListener("click", () => {
+    const cur = mapViewState.session;
+    if (!cur) return;
+    const sameDay = (state.rideSessions || []).filter((x) => x.work_date === cur.work_date);
+    if (sameDay.length >= 2) {
+      openRideMapModal(mergeRideSessionsForDate(sameDay));
+    }
+  });
 
   const startDrag = (clientX, clientY) => {
     mapViewState.dragging = true;
@@ -3458,8 +3511,9 @@ function exportRideMapPng() {
   ctx.font = "700 22px sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
+  const mergeBadge = s.merged_count > 1 ? ` (${s.merged_count}회 통합)` : "";
   ctx.fillText(
-    `배달장부  ·  ${s.work_date}  ·  ${s.started_at || ""} ~ ${s.ended_at || ""}  ·  ${fmtDurationHM(s.duration_sec)}`,
+    `배달장부  ·  ${s.work_date}${mergeBadge}  ·  ${s.started_at || ""} ~ ${s.ended_at || ""}  ·  ${fmtDurationHM(s.duration_sec)}`,
     W / 2,
     52
   );
@@ -3724,10 +3778,13 @@ async function exportRideMapVideo() {
       await Promise.all(tileCoords.slice(i, i + 4).map(([z, tx, ty]) => preloadWebMapTile(z, tx, ty)));
     }
 
-    // 거리·파란 배달 구간 사전 계산
+    // 거리·파란 배달 구간 사전 계산 (세션 경계 점프는 직선 이동선·거리 팽창 차단)
     const cumDist = [0];
     for (let i = 1; i < pts.length; i++) {
-      cumDist.push(cumDist[i - 1] + haversineKmWeb(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]));
+      const segKm = pts[i][2] === 1
+        ? 0.05
+        : haversineKmWeb(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]);
+      cumDist.push(cumDist[i - 1] + segKm);
     }
     const pathKm = Math.max(0.001, cumDist[cumDist.length - 1]);
     const dispTotalKm = Number(s.distance_km || 0) > 0.05 ? Number(s.distance_km) : pathKm;
@@ -3740,16 +3797,17 @@ async function exportRideMapVideo() {
     const isBlue = new Array(pts.length).fill(false);
     const sortedEv = markers.filter((m) => m.t === "pickup" || m.t === "deliver").sort((a, b) => a.idx - b.idx);
     if (!sortedEv.length) {
-      for (let i = 1; i < pts.length; i++) isBlue[i] = true;
+      for (let i = 1; i < pts.length; i++) isBlue[i] = pts[i][2] !== 1;
     } else {
       let carry = 0, ptr = 0;
       for (let i = 0; i < pts.length; i++) {
+        if (i > 0 && pts[i][2] === 1) carry = 0;
         while (ptr < sortedEv.length && sortedEv[ptr].idx <= i) {
           if (sortedEv[ptr].t === "pickup") carry++;
           else carry = Math.max(0, carry - 1);
           ptr++;
         }
-        if (i > 0 && carry > 0) isBlue[i] = true;
+        if (i > 0 && pts[i][2] !== 1 && carry > 0) isBlue[i] = true;
       }
     }
 
@@ -3803,9 +3861,12 @@ async function exportRideMapVideo() {
         ctx.moveTo(s0x, s0y);
         for (let i = 1; i <= maxIdx; i++) {
           const [px, py] = toScr(pts[i][0], pts[i][1]);
-          ctx.lineTo(px, py);
+          if (pts[i][2] === 1) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
         }
-        ctx.lineTo(hx, hy);
+        if (nextIdx > maxIdx && pts[nextIdx][2] !== 1) {
+          ctx.lineTo(hx, hy);
+        }
         ctx.strokeStyle = "rgba(255,255,255,0.9)";
         ctx.lineWidth = 11 * uiS;
         ctx.stroke();
@@ -3816,7 +3877,7 @@ async function exportRideMapVideo() {
         ctx.beginPath();
         let inBlue = false;
         for (let i = 1; i <= maxIdx; i++) {
-          if (isBlue[i]) {
+          if (isBlue[i] && pts[i][2] !== 1) {
             const [ax, ay] = toScr(pts[i - 1][0], pts[i - 1][1]);
             const [bx, by] = toScr(pts[i][0], pts[i][1]);
             if (!inBlue) ctx.moveTo(ax, ay);
@@ -3824,7 +3885,7 @@ async function exportRideMapVideo() {
             inBlue = true;
           } else inBlue = false;
         }
-        if (nextIdx > maxIdx && isBlue[nextIdx]) {
+        if (nextIdx > maxIdx && isBlue[nextIdx] && pts[nextIdx][2] !== 1) {
           const [ax, ay] = toScr(pts[maxIdx][0], pts[maxIdx][1]);
           if (!inBlue) ctx.moveTo(ax, ay);
           ctx.lineTo(hx, hy);
@@ -3919,7 +3980,8 @@ async function exportRideMapVideo() {
       ctx.font = `700 ${Math.round(20 * uiS)}px sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(`배달장부  ·  ${s.work_date}  ·  ${s.started_at || ""}~${s.ended_at || ""}  ·  ${fmtDurationHM(s.duration_sec)}`, W / 2, 63 * uiS);
+      const mergeTag = s.merged_count > 1 ? ` (${s.merged_count}회 통합)` : "";
+      ctx.fillText(`배달장부  ·  ${s.work_date}${mergeTag}  ·  ${s.started_at || ""}~${s.ended_at || ""}  ·  ${fmtDurationHM(s.duration_sec)}`, W / 2, 63 * uiS);
 
       drawRoundedRect(ctx, 120 * uiS, 106 * uiS, W - 240 * uiS, 102 * uiS, 18 * uiS);
       ctx.fillStyle = "rgba(11,17,32,0.94)";
@@ -4131,6 +4193,77 @@ async function exportRideMapVideo() {
   }
 }
 
+function mergeRideSessionsForDate(sessions) {
+  const sorted = [...sessions].sort((a, b) => {
+    const sa = a.started_at || "99:99";
+    const sb = b.started_at || "99:99";
+    return sa.localeCompare(sb) || (Number(a.id || 0) - Number(b.id || 0));
+  });
+  const first = sorted[0];
+  const mergedPts = [];
+  const mergedEvs = [];
+  let pSeq = 0;
+  let dSeq = 0;
+
+  for (const s of sorted) {
+    let rawPts = [];
+    let rawEvs = [];
+    try { rawPts = JSON.parse(s.track_json || "[]"); } catch (_) {}
+    try { rawEvs = JSON.parse(s.events_json || "[]"); } catch (_) {}
+    rawPts = Array.isArray(rawPts)
+      ? rawPts.filter((p) => Array.isArray(p) && p.length >= 2 && typeof p[0] === "number" && typeof p[1] === "number")
+      : [];
+    const parsedMks = parseRideMarkers(rawEvs, rawPts);
+    const fixed = reconstructTruncatedTailWeb(rawPts, parsedMks);
+    const sPts = fixed.pts;
+    const sMks = fixed.markers;
+
+    const ptOffset = mergedPts.length;
+    for (let i = 0; i < sPts.length; i++) {
+      const brk = (i === 0 && ptOffset > 0) || sPts[i][2] === 1 ? 1 : 0;
+      mergedPts.push(brk ? [sPts[i][0], sPts[i][1], 1] : [sPts[i][0], sPts[i][1]]);
+    }
+    for (const m of sMks) {
+      let seq = m.seq || 0;
+      if (m.t === "pickup") { pSeq++; seq = pSeq; }
+      else if (m.t === "deliver") { dSeq++; seq = dSeq; }
+      const shiftedIdx = sPts.length > 0
+        ? ptOffset + Math.max(0, Math.min(sPts.length - 1, m.idx || 0))
+        : Math.max(0, mergedPts.length - 1);
+      mergedEvs.push({
+        t: m.t,
+        lat: m.lat,
+        lng: m.lng,
+        l: m.label || "",
+        plat: m.plat || "",
+        seq,
+        cook: m.cook || 0,
+        tm: m.tm || "",
+        idx: shiftedIdx,
+      });
+    }
+  }
+
+  const firstStart = sorted.find((x) => x.started_at)?.started_at || "";
+  const lastEnd = [...sorted].reverse().find((x) => x.ended_at)?.ended_at || "";
+  return {
+    id: -1,
+    work_date: first.work_date,
+    started_at: firstStart,
+    ended_at: lastEnd,
+    duration_sec: sorted.reduce((acc, x) => acc + Number(x.duration_sec || 0), 0),
+    wait_call_sec: sorted.reduce((acc, x) => acc + Number(x.wait_call_sec || 0), 0),
+    wait_cook_sec: sorted.reduce((acc, x) => acc + Number(x.wait_cook_sec || 0), 0),
+    delivering_sec: sorted.reduce((acc, x) => acc + Number(x.delivering_sec || 0), 0),
+    distance_km: Math.round(sorted.reduce((acc, x) => acc + Number(x.distance_km || 0), 0) * 100) / 100,
+    completed_orders: sorted.reduce((acc, x) => acc + Number(x.completed_orders || 0), 0),
+    track_json: JSON.stringify(mergedPts),
+    events_json: JSON.stringify(mergedEvs),
+    memo: `당일 ${sorted.length}회 운행 통합`,
+    merged_count: sorted.length,
+  };
+}
+
 function openRideMapModal(session) {
   bindRideMapEventsOnce();
   let pts = [];
@@ -4139,7 +4272,7 @@ function openRideMapModal(session) {
   try { evs = JSON.parse(session.events_json || "[]"); } catch (_) {}
   pts = Array.isArray(pts) ? pts.filter((p) => Array.isArray(p) && p.length >= 2 && typeof p[0] === "number" && typeof p[1] === "number") : [];
   const parsedMarkers = parseRideMarkers(evs, pts);
-  const fixed = reconstructTruncatedTailWeb(pts, parsedMarkers);
+  const fixed = session.merged_count > 1 ? { pts, markers: parsedMarkers } : reconstructTruncatedTailWeb(pts, parsedMarkers);
   pts = fixed.pts;
   const markers = fixed.markers;
 
@@ -4161,9 +4294,21 @@ function openRideMapModal(session) {
   mapViewState.dayNet = dayNet;
   mapViewState.dayCount = dayCount;
 
-  el("ride-map-title").textContent = `🗺️ ${session.work_date} 운행 동선 지도`;
+  const mergeTag = session.merged_count > 1 ? ` (${session.merged_count}회 통합)` : "";
+  el("ride-map-title").textContent = `🗺️ ${session.work_date}${mergeTag} 운행 동선 지도`;
   el("ride-map-hero-top").textContent =
-    `${session.work_date}  ·  ${session.started_at || "--:--"} ~ ${session.ended_at || "--:--"}  ·  ${fmtDurationHM(session.duration_sec)}`;
+    `${session.work_date}${mergeTag}  ·  ${session.started_at || "--:--"} ~ ${session.ended_at || "--:--"}  ·  ${fmtDurationHM(session.duration_sec)}`;
+
+  const mergeBtn = el("btn-map-merge-day");
+  if (mergeBtn) {
+    const sameDayCount = (state.rideSessions || []).filter((x) => x.work_date === session.work_date).length;
+    if (!(session.merged_count > 1) && sameDayCount >= 2) {
+      mergeBtn.textContent = `🔗 ${session.work_date} 전체 ${sameDayCount}회 통합`;
+      mergeBtn.classList.remove("hidden");
+    } else {
+      mergeBtn.classList.add("hidden");
+    }
+  }
 
   const heroMain = el("ride-map-hero-main");
   heroMain.textContent = "";

@@ -23,6 +23,7 @@ import okhttp3.ConnectionSpec
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -76,6 +77,90 @@ object RouteVideoExporter {
         .build()
 
     /**
+     * 같은 날짜의 여러 운행 세션을 시간순으로 하나의 통합 세션으로 합친다.
+     * - 세션별 구버전 꼬리 잘림 복원을 먼저 수행한 뒤, 세션 경계 첫 점에 break 플래그([lat, lng, 1])를 기록해
+     *   휴식/종료 구간 사이 직선 점프선과 파란 배달선 번짐을 원천 차단한다.
+     * - 픽업·전달 마커 번호(seq)는 하루 전체 기준 1번부터 연속 재부여한다.
+     */
+    fun mergeDailySessions(sessions: List<RideSessionRecord>): RideSessionRecord {
+        require(sessions.isNotEmpty()) { "합칠 운행 기록이 없습니다." }
+        val sorted = sessions.sortedWith(compareBy<RideSessionRecord>({ it.startedAt.ifBlank { "99:99" } }, { it.id }))
+        if (sorted.size == 1) return sorted.first()
+
+        val mergedPtsArr = JSONArray()
+        val mergedEvsArr = JSONArray()
+        var ptCount = 0
+        var pSeq = 0
+        var dSeq = 0
+
+        for (s in sorted) {
+            val (rawPts, rawBreaks) = parseTrackPointsWithBreaks(s.trackJson)
+            val rawMarkers = parseMarkers(s.eventsJson, rawPts)
+            val (sPts, sBreaks, sMarkers) = if (rawBreaks.any { it }) {
+                Triple(rawPts, rawBreaks, rawMarkers)
+            } else {
+                val (rp, rm) = reconstructTruncatedTail(rawPts, rawMarkers)
+                Triple(rp, BooleanArray(rp.size), rm)
+            }
+            val ptOffset = ptCount
+            for (i in sPts.indices) {
+                val isBreak = (i == 0 && ptOffset > 0) || (i < sBreaks.size && sBreaks[i])
+                val pArr = JSONArray().apply {
+                    put(sPts[i].first)
+                    put(sPts[i].second)
+                    if (isBreak) put(1)
+                }
+                mergedPtsArr.put(pArr)
+                ptCount++
+            }
+            for (m in sMarkers) {
+                val seq = when (m.type) {
+                    "pickup" -> { pSeq++; pSeq }
+                    "deliver" -> { dSeq++; dSeq }
+                    else -> m.seq
+                }
+                val shiftedIdx = if (sPts.isNotEmpty()) {
+                    ptOffset + m.trackIdx.coerceIn(0, sPts.lastIndex)
+                } else {
+                    (ptCount - 1).coerceAtLeast(0)
+                }
+                mergedEvsArr.put(
+                    JSONObject().apply {
+                        put("t", m.type)
+                        put("lat", m.lat)
+                        put("lng", m.lng)
+                        put("plat", m.plat)
+                        put("seq", seq)
+                        put("cook", m.cookSec)
+                        put("tm", m.timeText)
+                        put("idx", shiftedIdx)
+                    }
+                )
+            }
+        }
+
+        val firstStart = sorted.firstOrNull { it.startedAt.isNotBlank() }?.startedAt.orEmpty()
+        val lastEnd = sorted.lastOrNull { it.endedAt.isNotBlank() }?.endedAt.orEmpty()
+        val totalDist = Math.round(sorted.sumOf { it.distanceKm } * 100.0) / 100.0
+        return RideSessionRecord(
+            id = -1L,
+            workDate = sorted.first().workDate,
+            startedAt = firstStart,
+            endedAt = lastEnd,
+            durationSec = sorted.sumOf { it.durationSec },
+            waitCallSec = sorted.sumOf { it.waitCallSec },
+            waitCookSec = sorted.sumOf { it.waitCookSec },
+            deliveringSec = sorted.sumOf { it.deliveringSec },
+            distanceKm = totalDist,
+            completedOrders = sorted.sumOf { it.completedOrders },
+            trackJson = mergedPtsArr.toString(),
+            eventsJson = mergedEvsArr.toString(),
+            memo = "당일 ${sorted.size}회 운행 통합",
+            createdAt = sorted.last().createdAt
+        )
+    }
+
+    /**
      * Full HD 1080×1560 무손실 PNG 동선 공유 카드를 백그라운드에서 타일 선로딩 후 갤러리(Pictures/배달장부)에 저장한다.
      */
     fun exportImageToGallery(
@@ -86,6 +171,7 @@ object RouteVideoExporter {
         serverUrl: String,
         sessionCookie: String,
         selectedMarkerIdx: Int,
+        mergedCount: Int = 1,
         onProgress: (String) -> Unit
     ): Result<String> {
         val imgW = 1080
@@ -95,11 +181,16 @@ object RouteVideoExporter {
         val footerH = 62
         val totalH = headerH + mapH + barH + footerH
 
-        val rawPts = parseTrackPoints(session.trackJson)
+        val (rawPts, rawBreaks) = parseTrackPointsWithBreaks(session.trackJson)
         val rawMarkers = parseMarkers(session.eventsJson, rawPts)
-        val (pts, markers) = reconstructTruncatedTail(rawPts, rawMarkers)
+        val (pts, breakBefore, markers) = if (mergedCount > 1 || rawBreaks.any { it }) {
+            Triple(rawPts, rawBreaks, rawMarkers)
+        } else {
+            val (rp, rm) = reconstructTruncatedTail(rawPts, rawMarkers)
+            Triple(rp, BooleanArray(rp.size), rm)
+        }
         val totalOrders = if (dayDeliveries > 0) dayDeliveries else maxOf(session.completedOrders, markers.count { it.type == "deliver" })
-        val dispTotalKm = if (session.distanceKm > 0.05) session.distanceKm else computePathKm(pts)
+        val dispTotalKm = if (session.distanceKm > 0.05) session.distanceKm else computePathKm(pts, breakBefore)
         val (ovLat, ovLng, ovZoom) = if (pts.isNotEmpty() || markers.isNotEmpty()) {
             computeFitBounds(pts, markers, imgW, mapH)
         } else {
@@ -126,7 +217,8 @@ object RouteVideoExporter {
             try {
                 val c = Canvas(bmp)
                 val paints = VideoPaints(1.5f)
-                val headerTop = "${session.workDate} · ${session.startedAt} ~ ${session.endedAt} · ${formatDurHM(session.durationSec)}"
+                val mergeTag = if (mergedCount > 1) " (${mergedCount}회 통합)" else ""
+                val headerTop = "${session.workDate}$mergeTag · ${session.startedAt} ~ ${session.endedAt} · ${formatDurHM(session.durationSec)}"
                 val metaLine = "${String.format(Locale.US, "%.1f", dispTotalKm)}km · 콜대기 ${formatDurHM(session.waitCallSec)} · 조리대기 ${formatDurHM(session.waitCookSec)} · 배달 ${formatDurHM(session.deliveringSec)}"
                 val attrib = if (sawVworld) "출처: 국토교통부 브이월드" else "© OpenStreetMap 기여자"
 
@@ -155,7 +247,7 @@ object RouteVideoExporter {
                 c.save()
                 c.translate(0f, headerH.toFloat())
                 c.clipRect(0f, 0f, imgW.toFloat(), mapH.toFloat())
-                val isBlueSeg = buildBlueLegFlags(pts.size, markers)
+                val isBlueSeg = buildBlueLegFlags(pts.size, markers, breakBefore)
                 drawMapCanvas(
                     canvas = c,
                     paints = paints,
@@ -166,6 +258,7 @@ object RouteVideoExporter {
                     camLng = ovLng,
                     zoom = ovZoom,
                     pts = pts,
+                    breakBefore = breakBefore,
                     isBlueSeg = isBlueSeg,
                     progressFloat = (pts.size - 1).coerceAtLeast(0).toFloat(),
                     markers = markers,
@@ -216,11 +309,17 @@ object RouteVideoExporter {
         dayDeliveries: Int,
         serverUrl: String,
         sessionCookie: String,
+        mergedCount: Int = 1,
         onProgress: (String) -> Unit
     ): Result<String> {
-        val rawPts = parseTrackPoints(session.trackJson)
+        val (rawPts, rawBreaks) = parseTrackPointsWithBreaks(session.trackJson)
         val rawMarkers = parseMarkers(session.eventsJson, rawPts)
-        val (pts, markers) = reconstructTruncatedTail(rawPts, rawMarkers)
+        val (pts, breakBefore, markers) = if (mergedCount > 1 || rawBreaks.any { it }) {
+            Triple(rawPts, rawBreaks, rawMarkers)
+        } else {
+            val (rp, rm) = reconstructTruncatedTail(rawPts, rawMarkers)
+            Triple(rp, BooleanArray(rp.size), rm)
+        }
         if (pts.size < 2) {
             return Result.failure(IllegalStateException("GPS 이동 경로가 2개 이상 기록된 운행에서만 동영상을 만들 수 있습니다."))
         }
@@ -228,11 +327,13 @@ object RouteVideoExporter {
 
         val cumDist = DoubleArray(pts.size)
         for (i in 1 until pts.size) {
-            cumDist[i] = cumDist[i - 1] + haversineKm(pts[i - 1].first, pts[i - 1].second, pts[i].first, pts[i].second)
+            val segKm = if (i < breakBefore.size && breakBefore[i]) 0.05
+            else haversineKm(pts[i - 1].first, pts[i - 1].second, pts[i].first, pts[i].second)
+            cumDist[i] = cumDist[i - 1] + segKm
         }
         val pathTotalKm = cumDist.last().coerceAtLeast(0.001)
-        val dispTotalKm = if (session.distanceKm > 0.05) session.distanceKm else pathTotalKm
-        val isBlueSeg = buildBlueLegFlags(pts.size, markers)
+        val dispTotalKm = if (session.distanceKm > 0.05) session.distanceKm else computePathKm(pts, breakBefore)
+        val isBlueSeg = buildBlueLegFlags(pts.size, markers, breakBefore)
 
         val (ovLat, ovLng, ovZoom) = computeFitBounds(pts, markers, FHD_W, FHD_H - 420)
         val followZoom = (ovZoom + 1).coerceIn(14, 16)
@@ -327,7 +428,8 @@ object RouteVideoExporter {
             }
 
             val paints = VideoPaints(uiScale)
-            val headerTop = "${session.workDate} · ${session.startedAt} ~ ${session.endedAt} · ${formatDurHM(session.durationSec)}"
+            val mergeTag = if (mergedCount > 1) " (${mergedCount}회 통합)" else ""
+            val headerTop = "${session.workDate}$mergeTag · ${session.startedAt} ~ ${session.endedAt} · ${formatDurHM(session.durationSec)}"
             val attribText = if (sawVworld) "출처: 국토교통부 브이월드" else "© OpenStreetMap 기여자"
             val resLabel = if (videoW >= 1080) "1080p" else "720p"
 
@@ -352,7 +454,7 @@ object RouteVideoExporter {
                             f < introFrames -> {
                                 drawVideoFrame(
                                     canvas, paints, tileCache, videoW.toFloat(), videoH.toFloat(), uiScale,
-                                    ovLat, ovLng, ovZoom, pts, isBlueSeg, (pts.size - 1).toFloat(), markers,
+                                    ovLat, ovLng, ovZoom, pts, breakBefore, isBlueSeg, (pts.size - 1).toFloat(), markers,
                                     headerTop, totalOrders, totalOrders, dayNetWon, dayNetWon > 0L,
                                     dispTotalKm, session.durationSec, false, attribText, 0f
                                 )
@@ -386,7 +488,7 @@ object RouteVideoExporter {
 
                                 drawVideoFrame(
                                     canvas, paints, tileCache, videoW.toFloat(), videoH.toFloat(), uiScale,
-                                    smoothCamLat, smoothCamLng, followZoom, pts, isBlueSeg, progF, markers,
+                                    smoothCamLat, smoothCamLng, followZoom, pts, breakBefore, isBlueSeg, progF, markers,
                                     headerTop, curOrders, totalOrders, curPay, dayNetWon > 0L,
                                     curDist, curSec, true, attribText, 0f
                                 )
@@ -399,7 +501,7 @@ object RouteVideoExporter {
                                 val z = if (t < 0.5f) followZoom else ovZoom
                                 drawVideoFrame(
                                     canvas, paints, tileCache, videoW.toFloat(), videoH.toFloat(), uiScale,
-                                    cLat, cLng, z, pts, isBlueSeg, (pts.size - 1).toFloat(), markers,
+                                    cLat, cLng, z, pts, breakBefore, isBlueSeg, (pts.size - 1).toFloat(), markers,
                                     headerTop, totalOrders, totalOrders, dayNetWon, dayNetWon > 0L,
                                     dispTotalKm, session.durationSec, false, attribText, 0f
                                 )
@@ -410,7 +512,7 @@ object RouteVideoExporter {
                                 val outroAlpha = 1f - (1f - rawAlpha) * (1f - rawAlpha) * (1f - rawAlpha)
                                 drawVideoFrame(
                                     canvas, paints, tileCache, videoW.toFloat(), videoH.toFloat(), uiScale,
-                                    ovLat, ovLng, ovZoom, pts, isBlueSeg, (pts.size - 1).toFloat(), markers,
+                                    ovLat, ovLng, ovZoom, pts, breakBefore, isBlueSeg, (pts.size - 1).toFloat(), markers,
                                     headerTop, totalOrders, totalOrders, dayNetWon, dayNetWon > 0L,
                                     dispTotalKm, session.durationSec, false, attribText, outroAlpha,
                                     session.waitCallSec, session.waitCookSec, session.deliveringSec
@@ -487,6 +589,7 @@ object RouteVideoExporter {
         camLng: Double,
         zoom: Int,
         pts: List<Pair<Double, Double>>,
+        breakBefore: BooleanArray,
         isBlueSeg: BooleanArray,
         progressFloat: Float,
         markers: List<EvMarker>,
@@ -517,6 +620,7 @@ object RouteVideoExporter {
             camLng = camLng,
             zoom = zoom,
             pts = pts,
+            breakBefore = breakBefore,
             isBlueSeg = isBlueSeg,
             progressFloat = progressFloat,
             markers = passedMarkers,
@@ -654,6 +758,7 @@ object RouteVideoExporter {
         camLng: Double,
         zoom: Int,
         pts: List<Pair<Double, Double>>,
+        breakBefore: BooleanArray,
         isBlueSeg: BooleanArray,
         progressFloat: Float,
         markers: List<EvMarker>,
@@ -711,16 +816,20 @@ object RouteVideoExporter {
                 fullPath.moveTo(s0x, s0y)
                 for (i in 1..maxIdx) {
                     val (px, py) = toScreen(pts[i].first, pts[i].second)
-                    fullPath.lineTo(px, py)
+                    if (i < breakBefore.size && breakBefore[i]) fullPath.moveTo(px, py)
+                    else fullPath.lineTo(px, py)
                 }
-                fullPath.lineTo(hx, hy)
+                if (nextIdx > maxIdx && !(nextIdx < breakBefore.size && breakBefore[nextIdx])) {
+                    fullPath.lineTo(hx, hy)
+                }
                 canvas.drawPath(fullPath, paints.routeCasing)
                 canvas.drawPath(fullPath, paints.routeGray)
 
                 val bluePath = Path()
                 var inBlue = false
                 for (i in 1..maxIdx) {
-                    if (isBlueSeg[i]) {
+                    val isBreak = i < breakBefore.size && breakBefore[i]
+                    if (isBlueSeg[i] && !isBreak) {
                         val (ax, ay) = toScreen(pts[i - 1].first, pts[i - 1].second)
                         val (bx, by) = toScreen(pts[i].first, pts[i].second)
                         if (!inBlue) bluePath.moveTo(ax, ay)
@@ -728,7 +837,7 @@ object RouteVideoExporter {
                         inBlue = true
                     } else inBlue = false
                 }
-                if (nextIdx > maxIdx && isBlueSeg[nextIdx]) {
+                if (nextIdx > maxIdx && isBlueSeg[nextIdx] && !(nextIdx < breakBefore.size && breakBefore[nextIdx])) {
                     val (ax, ay) = toScreen(pts[maxIdx].first, pts[maxIdx].second)
                     if (!inBlue) bluePath.moveTo(ax, ay)
                     bluePath.lineTo(hx, hy)
@@ -1022,44 +1131,50 @@ object RouteVideoExporter {
         return (lo + frac).toFloat()
     }
 
-    private fun buildBlueLegFlags(ptCount: Int, markers: List<EvMarker>): BooleanArray {
+    private fun buildBlueLegFlags(ptCount: Int, markers: List<EvMarker>, breakBefore: BooleanArray): BooleanArray {
         val blue = BooleanArray(ptCount)
         val sorted = markers.filter { it.type == "pickup" || it.type == "deliver" }.sortedBy { it.trackIdx }
         if (sorted.isEmpty()) {
-            for (i in 1 until ptCount) blue[i] = true
+            for (i in 1 until ptCount) blue[i] = !(i < breakBefore.size && breakBefore[i])
             return blue
         }
         var carrying = 0
         var mPtr = 0
         for (i in 0 until ptCount) {
+            if (i > 0 && i < breakBefore.size && breakBefore[i]) carrying = 0
             while (mPtr < sorted.size && sorted[mPtr].trackIdx <= i) {
                 if (sorted[mPtr].type == "pickup") carrying++
                 else if (sorted[mPtr].type == "deliver") carrying = (carrying - 1).coerceAtLeast(0)
                 mPtr++
             }
-            if (i > 0 && carrying > 0) blue[i] = true
+            if (i > 0 && !(i < breakBefore.size && breakBefore[i]) && carrying > 0) blue[i] = true
         }
         return blue
     }
 
-    private fun computePathKm(pts: List<Pair<Double, Double>>): Double {
+    private fun computePathKm(pts: List<Pair<Double, Double>>, breakBefore: BooleanArray): Double {
         var total = 0.0
         for (i in 1 until pts.size) {
+            if (i < breakBefore.size && breakBefore[i]) continue
             total += haversineKm(pts[i - 1].first, pts[i - 1].second, pts[i].first, pts[i].second)
         }
         return total
     }
 
-    private fun parseTrackPoints(trackJson: String): List<Pair<Double, Double>> {
+    private fun parseTrackPointsWithBreaks(trackJson: String): Pair<List<Pair<Double, Double>>, BooleanArray> {
         val pts = ArrayList<Pair<Double, Double>>()
+        val brks = ArrayList<Boolean>()
         runCatching {
             val arr = JSONArray(trackJson)
             for (i in 0 until arr.length()) {
                 val p = arr.optJSONArray(i) ?: continue
-                if (p.length() >= 2) pts.add(p.getDouble(0) to p.getDouble(1))
+                if (p.length() >= 2) {
+                    pts.add(p.getDouble(0) to p.getDouble(1))
+                    brks.add(p.length() >= 3 && p.optInt(2, 0) == 1)
+                }
             }
         }
-        return pts
+        return pts to BooleanArray(brks.size) { brks[it] }
     }
 
     private fun parseMarkers(eventsJson: String, pts: List<Pair<Double, Double>>): List<EvMarker> {

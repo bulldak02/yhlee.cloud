@@ -34,6 +34,14 @@ cargo run --release
 
 > 전체 서버 스택(`caddy`, `webmail`, `sendmail`, `dovecot`, `rspamd`, `http`, `rocky-dns`)의 통합 인수인계 기록은 `../webmail/README.md`를 함께 참고한다. 민감 정보(비밀번호, API 키, 토큰)는 이 문서에 절대 기록하지 않는다.
 
+### [2026-12-24 #30] 당일 다회 운행 1개 통합 지도·동영상 생성 및 `GET /api/webhook/rides-by-date/:work_date` 추가 (`?v=20261224c`)
+- **변경 파일**: `src/{main.rs,handlers.rs}`, `static/{index.html,app.js}`
+- **내용**:
+  - **웹 대시보드 당일 통합 동선**: 같은 날짜에 2회 이상 나눠 운행한 기록이 있으면 운행 테이블 상단에 `📅 YYYY-MM-DD (N회 통합)` 합산 행(`🎬 통합 지도·동영상`)을 자동 표시하고, 개별 지도 모달 하단에도 `🔗 당일 전체 N회 통합` 원터치 전환 버튼을 추가.
+  - **세션 경계 점프선·파란선 차단 (`[lat, lng, 1]`)**: `mergeRideSessionsForDate`가 세션별 꼬리 잘림 복원 후 시간순으로 경로·이벤트를 합산(픽업·전달 번호 1번부터 연속 재부여)하며, 세션 경계 첫 점에 break 플래그(`1`)를 부여해 휴식 구간 사이 직선 점프선과 파란 배달선 번짐 및 타임랩스 거리 팽창을 차단.
+  - **웹 연동 앱용 일괄 조회 API**: `GET /api/webhook/rides-by-date/:work_date` (`webhook_get_rides_by_date`, Bearer 토큰 인증)를 추가해 특정 날짜의 전체 운행 경로·이벤트 및 공식 `day_net`·`day_deliveries`를 1회 요청으로 반환.
+- **검증**: `node --check static/app.js` 통과, `cargo test --release` 통과, `delivery-earnings:arm64` 배포(`health=200`, live HTML `app.js?v=20261224c`), `/app/apk-local`(`v2.1.14`)·`/app/apk`(`v1.7.14`) 반영 확인.
+
 ### [2026-12-24 #29] 모바일 앱 후면단속카메라 좌표 근접 삭제 API 추가 (`POST /api/cameras/delete-near` · `/api/webhook/camera/delete-near`)
 - **변경 파일**: `src/{models.rs,db.rs,handlers.rs,main.rs}`
 - **내용**: Android 앱(`v2.1.13` / `v1.7.13`)에서 잘못 제보한 후면단속카메라를 취소하거나 목록에서 삭제할 때 서버 공유 DB에서도 본인 제보 또는 관리자 권한으로 55m 반경 내 일치 지점을 동시 삭제할 수 있도록 세션 쿠키용 `POST /api/cameras/delete-near`와 Bearer 토큰용 `POST /api/webhook/camera/delete-near`를 추가.
