@@ -1050,6 +1050,26 @@ impl Database {
         Ok((existing.filter(|s| !s.trim().is_empty()), false))
     }
 
+    pub fn get_setting(&self, key: &str) -> Option<String> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        conn.query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            params![key],
+            |row| row.get::<_, String>(0),
+        )
+        .ok()
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> SqlResult<()> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
     pub fn set_gemini_api_key(&self, api_key: &str) -> SqlResult<()> {
         let conn = self.conn.lock().expect("db lock poisoned");
         conn.execute(
@@ -1816,6 +1836,13 @@ impl Database {
             Some(Err(e)) => Err(e),
             None => Ok(None),
         }
+    }
+
+    pub fn count_rear_cameras(&self) -> usize {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        conn.query_row("SELECT COUNT(*) FROM rear_cameras", [], |row| row.get::<_, i64>(0))
+            .unwrap_or(0)
+            .max(0) as usize
     }
 
     pub fn list_rear_cameras(&self) -> SqlResult<Vec<RearCamera>> {

@@ -1,4 +1,5 @@
 mod auth;
+mod camera_sync;
 mod db;
 mod handlers;
 mod mail;
@@ -42,6 +43,7 @@ async fn csrf_protection_middleware(req: Request, next: Next) -> Response {
 async fn main() {
     let db_path = std::env::var("DATABASE_PATH").unwrap_or_else(|_| "data/earnings.db".to_string());
     let db = Database::open(&db_path).expect("Failed to open SQLite database");
+    camera_sync::spawn_weekly_camera_sync(db.clone());
     let webhook_limiter = RateLimiter::new(60, 60);
     let auth_limiter = RateLimiter::new(10, 60);
     let ocr_limiter = RateLimiter::new(20, 60);
@@ -167,6 +169,8 @@ async fn main() {
             get(handlers::list_rear_cameras).post(handlers::create_rear_camera),
         )
         .route("/api/cameras/import", post(handlers::import_rear_cameras))
+        .route("/api/cameras/auto-sync", post(handlers::auto_sync_rear_cameras))
+        .route("/api/cameras/geocode", get(handlers::geocode_rear_camera))
         .route("/api/cameras/:id", delete(handlers::delete_rear_camera))
         .with_state(db)
         .merge(webhook_routes)

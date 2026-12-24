@@ -34,6 +34,13 @@ cargo run --release
 
 > 전체 서버 스택(`caddy`, `webmail`, `sendmail`, `dovecot`, `rspamd`, `http`, `rocky-dns`)의 통합 인수인계 기록은 `../webmail/README.md`를 함께 참고한다. 민감 정보(비밀번호, API 키, 토큰)는 이 문서에 절대 기록하지 않는다.
 
+### [2026-12-24 #28] 후면단속카메라 공공데이터포털 주간 자동 등록(`camera_sync.rs`) · 브이월드 좌표 검색 · EUC-KR CSV 자동 감지 (`?v=20261224`)
+- **생성·변경 파일**: `src/{camera_sync.rs,models.rs,db.rs,handlers.rs,main.rs}`, `static/{index.html,app.js}`
+- **내용**:
+  - **공공데이터포털 자동 수집 (`src/camera_sync.rs`)**: API 키 없이 경찰청 `전국무인교통단속카메라표준데이터`(`data.go.kr`, `pk=15028200`, 44,933건) 공식 JSON 엔드포인트에서 주정차 CCTV(`REGLT_SE=4/04`·`LMTT_VE=0`)를 제외하고 전국 후면·양방향(`후면`/`양방향`/`↔`/`이륜차`) 단속카메라 및 경기북부(파주·고양) 공개 후면지점을 50m 중복 제거 후 자동 등록. 서버 기동 시 DB가 비어 있거나 마지막 동기화로부터 7일 경과 시 백그라운드 자동 실행(`spawn_weekly_camera_sync`).
+  - **웹 대시보드 원클릭 동기화·지역 전체 추가·브이월드 주소 검색 (`POST /api/cameras/auto-sync`, `GET /api/cameras/geocode`)**: **`🛵 운행·단속`** 탭에 `🔄 공공데이터 자동 동기화`(전국 후면·양방향 또는 선택 지역 과속·신호 전체 최대 600건), 등록 지점 실시간 검색, `+ 지점 등록` 모달 내 브이월드 장소/주소 좌표 자동 입력(`VWORLD_API_KEY` 서버 전용), UTF-8/EUC-KR CSV 자동 판별을 추가(`?v=20261224`, CSP 준수). 등록된 지점은 기존 `/api/cameras`·`/api/webhook/cameras`를 통해 로컬/웹 연동 Android 앱에 자동 동기화됨.
+- **검증**: `node --check`, `cargo test --release`(`camera_sync::tests` 포함) 통과, `delivery-earnings:arm64` 배포 후 기동 자동 동기화 실측(`fetched=44933, matched=316, added=298, skipped=18, total=298`), `health=200`, 미인증 `/api/cameras/auto-sync`·`/api/cameras/geocode` `401`, 라이브 HTML `app.js?v=20261224`, `docker builder prune -af`(`1.788 GB` 회수, 내장 SSD 여유 `38 GiB`) 확인.
+
 ### [2026-12-23 #27] 웹 동선 지도·PNG·동영상 완료건수 공식 수입 기준 우선 일치 (`?v=20261223b`)
 - **변경 파일**: `static/{app.js,index.html}`
 - **내용**: `openRideMapModal`, `exportRideMapPng`, `exportRideMapVideo`에서 기존 `Math.max(dayCount, completed_orders, deliverMarkers)` 대신 당일 공식 수집 건수(`dayRow.delivery_count > 0`)를 최우선으로 사용하도록 변경(`?v=20261223b`). 과거 운행에 접근성 추정 유령 완료(예: 34건 vs 공식 32건)가 섞여 있어도 웹 지도·PNG·동영상 전체에서 공식 건수(`32/32건`)로 정확히 일치해 표시됨.

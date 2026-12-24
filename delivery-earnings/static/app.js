@@ -2530,6 +2530,12 @@ async function fetchRideAndCameras() {
     const data = await camRes.json();
     state.rearCameras = data.cameras || [];
     el("cam-kpi-count").textContent = `${state.rearCameras.length}개`;
+    const statusEl = el("cam-sync-status");
+    if (statusEl) {
+      statusEl.textContent = data.last_sync_summary
+        ? `자동 동기화: ${data.last_sync_summary} · 매주 자동 갱신 및 앱 자동 연동`
+        : "매주 1회 경찰청 공공데이터포털에서 후면·양방향 단속카메라를 자동 등록하며, 모바일 앱 운행 시작 시 자동 동기화됩니다.";
+    }
     renderCameraTable();
   }
 }
@@ -2563,14 +2569,23 @@ function renderRideTable() {
 }
 
 function renderCameraTable() {
-  const rows = state.rearCameras || [];
+  const allRows = state.rearCameras || [];
+  const q = (el("cam-search-input")?.value || "").trim().toLowerCase();
+  const rows = q
+    ? allRows.filter((c) => {
+        const hay = `${c.road_name || ""} ${c.direction || ""} ${c.memo || ""} ${c.reporter_name || ""}`.toLowerCase();
+        return hay.includes(q);
+      })
+    : allRows;
   const tbody = el("cam-tbody");
   if (!rows.length) {
-    tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">등록된 후면단속 지점이 없습니다. '+ 지점 등록' 또는 '공공데이터 CSV'로 추가해 보세요.</td></tr>`;
+    tbody.innerHTML = q
+      ? `<tr><td colspan="7" class="empty-cell">'${escapeHtml(q)}' 검색 결과가 없습니다.</td></tr>`
+      : `<tr><td colspan="7" class="empty-cell">등록된 후면단속 지점이 없습니다. '🔄 공공데이터 자동 동기화' 또는 '+ 지점 등록'을 눌러 추가해 보세요.</td></tr>`;
     return;
   }
   tbody.innerHTML = rows
-    .slice(0, 200)
+    .slice(0, 250)
     .map((c) => `
       <tr>
         <td><strong>${escapeHtml(c.road_name || "후면단속 지점")}</strong></td>
@@ -2609,7 +2624,13 @@ function parseKoreanCameraCsv(csvText) {
     }
     const rawLine = lines[i];
     const isRearOnlyHint = lines.length > 500;
-    if (isRearOnlyHint && !rawLine.includes("후면") && !rawLine.includes("이륜")) {
+    if (
+      isRearOnlyHint &&
+      !rawLine.includes("후면") &&
+      !rawLine.includes("이륜") &&
+      !rawLine.includes("양방향") &&
+      !rawLine.includes("↔")
+    ) {
       continue;
     }
     items.push({
@@ -2776,11 +2797,104 @@ function bindRiderProEvents() {
     fetchRideAndCameras();
   });
 
+  el("cam-search-input")?.addEventListener("input", () => {
+    renderCameraTable();
+  });
+
+  el("btn-cam-auto-sync")?.addEventListener("click", async () => {
+    const btn = el("btn-cam-auto-sync");
+    const mode = el("cam-sync-mode")?.value || "rear_nationwide";
+    const region = (el("cam-sync-region")?.value || "").trim();
+    if (mode === "region_all" && region.length < 2) {
+      showToast("지역 전체 동기화 시 지역명(예: 파주시, 고양시)을 입력하세요.");
+      el("cam-sync-region")?.focus();
+      return;
+    }
+    const orig = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "⏳ 공공데이터 동기화 중...";
+    try {
+      const res = await fetch("/api/cameras/auto-sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Requested-With": "fetch" },
+        body: JSON.stringify({ mode, region }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || "공공데이터 자동 동기화 실패");
+        return;
+      }
+      const st = data.stats || {};
+      showToast(`공공데이터 동기화 완료! 신규 +${st.added || 0}건 (중복 ${st.skipped || 0}건 · 총 ${st.total_in_db || 0}건)`);
+      fetchRideAndCameras();
+    } catch (_) {
+      showToast("공공데이터 서버와 통신 중 오류가 발생했습니다.");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
+  });
+
+  el("btn-cam-geocode")?.addEventListener("click", async () => {
+    const q = (el("cam-geocode-input")?.value || "").trim();
+    const box = el("cam-geocode-results");
+    if (q.length < 2) {
+      showToast("장소명이나 도로명을 2글자 이상 입력하세요.");
+      return;
+    }
+    const btn = el("btn-cam-geocode");
+    btn.disabled = true;
+    btn.textContent = "검색 중...";
+    if (box) box.textContent = "";
+    try {
+      const res = await fetch(`/api/cameras/geocode?q=${encodeURIComponent(q)}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || "좌표 검색 실패");
+        return;
+      }
+      const items = data.items || [];
+      if (!items.length) {
+        showToast("검색된 장소가 없습니다. 시/군명과 함께 입력해 보세요.");
+        return;
+      }
+      if (box) {
+        items.forEach((it) => {
+          const itemBtn = document.createElement("button");
+          itemBtn.type = "button";
+          itemBtn.className = "btn btn-ghost btn-sm";
+          itemBtn.style.textAlign = "left";
+          itemBtn.style.justifyContent = "flex-start";
+          itemBtn.textContent = `📍 ${it.title}${it.address ? ` (${it.address})` : ""}`;
+          itemBtn.addEventListener("click", () => {
+            el("cam-lat").value = Number(it.lat).toFixed(6);
+            el("cam-lng").value = Number(it.lng).toFixed(6);
+            if (!el("cam-road").value.trim()) {
+              el("cam-road").value = it.title;
+            }
+            box.textContent = "";
+            showToast(`좌표가 입력되었습니다 (${Number(it.lat).toFixed(5)}, ${Number(it.lng).toFixed(5)})`);
+          });
+          box.appendChild(itemBtn);
+        });
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "검색";
+    }
+  });
+
   el("cam-csv-input")?.addEventListener("change", async (ev) => {
     const file = ev.target.files?.[0];
     ev.target.value = "";
     if (!file) return;
-    const text = await file.text();
+    const buf = await file.arrayBuffer();
+    let text = "";
+    try {
+      text = new TextDecoder("utf-8", { fatal: true }).decode(buf);
+    } catch (_) {
+      text = new TextDecoder("euc-kr").decode(buf);
+    }
     const items = parseKoreanCameraCsv(text);
     if (!items.length) {
       showToast("위도·경도 컬럼이 포함된 CSV가 아니거나 가져올 후면단속 항목이 없습니다.");

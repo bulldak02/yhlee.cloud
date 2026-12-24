@@ -683,15 +683,24 @@
       <section class="card table-card">
         <div class="card-header">
           <div>
-            <h2>📷 후면단속카메라 공유 DB (배달장부 로컬 앱 연동)</h2>
-            <p class="muted">현재 위치 제보 또는 공공데이터포털(무인교통단속카메라 CSV)을 일괄 등록하면 로컬 앱에서 GPS 음성 경고를 받을 수 있습니다.</p>
+            <h2>📷 후면단속카메라 공유 DB (공공데이터 자동 등록 · 앱 자동 연동)</h2>
+            <p id="cam-sync-status" class="muted">매주 1회 경찰청 공공데이터포털에서 후면·양방향 단속카메라를 자동 등록하며, 모바일 앱 운행 시작 시 자동 동기화됩니다.</p>
           </div>
           <div class="filter-group">
             <button id="btn-cam-geo" class="btn btn-ghost btn-sm" type="button">📍 현재 위치</button>
             <button id="btn-cam-add" class="btn btn-cta btn-sm" type="button">📷 + 지점 등록</button>
-            <label class="btn btn-primary btn-sm" for="cam-csv-input">📂 공공데이터 CSV</label>
+            <label class="btn btn-ghost btn-sm" for="cam-csv-input">📂 CSV 업로드</label>
             <input type="file" id="cam-csv-input" accept=".csv,text/csv" class="hidden" />
           </div>
+        </div>
+        <div class="filter-group" style="margin-bottom:12px;flex-wrap:wrap;gap:8px;">
+          <select id="cam-sync-mode" class="input" style="width:auto;min-width:190px;">
+            <option value="rear_nationwide">전국 후면·양방향 자동 (추천)</option>
+            <option value="region_all">선택 지역 과속·신호 전체</option>
+          </select>
+          <input type="text" id="cam-sync-region" class="input" style="width:200px;" maxlength="20" placeholder="지역명 (예: 파주시, 고양시)" />
+          <button id="btn-cam-auto-sync" class="btn btn-primary btn-sm" type="button">🔄 공공데이터 자동 동기화</button>
+          <input type="text" id="cam-search-input" class="input" style="width:210px;margin-left:auto;" maxlength="40" placeholder="🔍 등록 지점 검색 (파주, 한빛...)" />
         </div>
         <div class="table-wrap">
           <table>
@@ -1372,6 +1381,14 @@
         <button class="icon-btn" data-close-modal="cam-modal">&times;</button>
       </div>
       <form id="cam-form" class="form-grid">
+        <div class="full-width">
+          <span style="display:block;font-size:12px;color:var(--muted);margin-bottom:6px;">🔍 주소·장소명으로 좌표 자동 입력 (브이월드)</span>
+          <div style="display:flex;gap:8px;">
+            <input type="text" id="cam-geocode-input" maxlength="80" placeholder="예: 파주 한빛지하차도, 다율교차로, 고양 덕은초" style="flex:1;" />
+            <button type="button" id="btn-cam-geocode" class="btn btn-primary btn-sm">검색</button>
+          </div>
+          <div id="cam-geocode-results" style="display:flex;flex-direction:column;gap:4px;margin-top:6px;"></div>
+        </div>
         <label>
           <span>위도 (Lat) *</span>
           <input type="number" id="cam-lat" step="0.000001" min="32.5" max="39.2" required placeholder="예: 37.5665" />
@@ -1439,6 +1456,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/app.js?v=20261223b"></script>
+  <script src="/app.js?v=20261224"></script>
 </body>
 </html>

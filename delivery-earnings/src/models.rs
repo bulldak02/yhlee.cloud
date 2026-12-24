@@ -512,3 +512,17 @@ pub struct CreateCameraRequest {
 pub struct BatchCameraImportRequest {
     pub items: Vec<CreateCameraRequest>,
 }
+
+#[derive(Debug, Deserialize)]
+pub struct CameraAutoSyncRequest {
+    #[serde(default)]
+    pub mode: String,
+    #[serde(default)]
+    pub region: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CameraGeocodeQuery {
+    #[serde(default)]
+    pub q: String,
+}

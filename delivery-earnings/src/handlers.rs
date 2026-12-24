@@ -16,13 +16,13 @@ use crate::auth::{
 };
 use crate::db::Database;
 use crate::models::{
-    ApproveQuery, BatchCameraImportRequest, BatchCreateEarningRequest, CreateCameraRequest,
-    CreateEarningRequest, CreateFuelRequest, CreateMaintenanceRequest, CreateRideRequest,
-    CsvImportRequest, CsvImportResponse, FuelSettings, FuelWebhookRequest, FuelWebhookResponse,
-    GoalSettings, ListQuery, LoginRequest, ManualMissionRequest, MissionWebhookRequest,
-    MissionWebhookResponse, OcrScanRequest, Platform, RegisterRequest, ScreenSyncRequest,
-    ScreenSyncResponse, TaxSettings, UserPublic, WebhookNotifyRequest, WebhookNotifyResponse,
-    WebhookTokenResponse,
+    ApproveQuery, BatchCameraImportRequest, BatchCreateEarningRequest, CameraAutoSyncRequest,
+    CameraGeocodeQuery, CreateCameraRequest, CreateEarningRequest, CreateFuelRequest,
+    CreateMaintenanceRequest, CreateRideRequest, CsvImportRequest, CsvImportResponse,
+    FuelSettings, FuelWebhookRequest, FuelWebhookResponse, GoalSettings, ListQuery, LoginRequest,
+    ManualMissionRequest, MissionWebhookRequest, MissionWebhookResponse, OcrScanRequest, Platform,
+    RegisterRequest, ScreenSyncRequest, ScreenSyncResponse, TaxSettings, UserPublic,
+    WebhookNotifyRequest, WebhookNotifyResponse, WebhookTokenResponse,
 };
 use crate::webhook::{
     parse_fuel_webhook_payload, parse_webhook_payload, FuelWebhookOutcome, RateLimiter,
@@ -2180,11 +2180,20 @@ pub async fn list_rear_cameras(
         return resp;
     }
     match db.list_rear_cameras() {
-        Ok(cameras) => (
-            StatusCode::OK,
-            Json(json!({ "cameras": cameras, "count": cameras.len() })),
-        )
-            .into_response(),
+        Ok(cameras) => {
+            let last_sync_at = db.get_setting("camera_last_sync_at").unwrap_or_default();
+            let last_sync_summary = db.get_setting("camera_last_sync_summary").unwrap_or_default();
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "cameras": cameras,
+                    "count": cameras.len(),
+                    "last_sync_at": last_sync_at,
+                    "last_sync_summary": last_sync_summary,
+                })),
+            )
+                .into_response()
+        }
         Err(err) => internal_error(err),
     }
 }
@@ -2249,6 +2258,41 @@ pub async fn import_rear_cameras(
         Json(json!({ "added": added, "skipped": skipped })),
     )
         .into_response()
+}
+
+pub async fn auto_sync_rear_cameras(
+    State(db): State<Database>,
+    headers: HeaderMap,
+    Json(payload): Json<CameraAutoSyncRequest>,
+) -> impl IntoResponse {
+    let user = match require_user(&db, &headers) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    let mode = if payload.mode.trim().is_empty() {
+        "rear_nationwide"
+    } else {
+        payload.mode.trim()
+    };
+    let reporter = format!("공공데이터({})", user.username);
+    match crate::camera_sync::sync_public_cameras(&db, user.id, &reporter, mode, &payload.region).await {
+        Ok(stats) => (StatusCode::OK, Json(json!({ "ok": true, "stats": stats }))).into_response(),
+        Err(msg) => (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response(),
+    }
+}
+
+pub async fn geocode_rear_camera(
+    State(db): State<Database>,
+    headers: HeaderMap,
+    Query(query): Query<CameraGeocodeQuery>,
+) -> impl IntoResponse {
+    if let Err(resp) = require_user(&db, &headers) {
+        return resp;
+    }
+    match crate::camera_sync::geocode_vworld(&query.q).await {
+        Ok(items) => (StatusCode::OK, Json(json!({ "items": items }))).into_response(),
+        Err(msg) => (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response(),
+    }
 }
 
 pub async fn delete_rear_camera(
@@ -2319,11 +2363,20 @@ pub async fn webhook_list_cameras(
         return resp;
     }
     match db.list_rear_cameras() {
-        Ok(cameras) => (
-            StatusCode::OK,
-            Json(json!({ "cameras": cameras, "count": cameras.len() })),
-        )
-            .into_response(),
+        Ok(cameras) => {
+            let last_sync_at = db.get_setting("camera_last_sync_at").unwrap_or_default();
+            let last_sync_summary = db.get_setting("camera_last_sync_summary").unwrap_or_default();
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "cameras": cameras,
+                    "count": cameras.len(),
+                    "last_sync_at": last_sync_at,
+                    "last_sync_summary": last_sync_summary,
+                })),
+            )
+                .into_response()
+        }
         Err(err) => internal_error(err),
     }
 }
