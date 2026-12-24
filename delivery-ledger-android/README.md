@@ -34,6 +34,13 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-24 #32] `v2.1.18` (`versionCode 32`) GitHub Actions 연동 백그라운드 자동 업데이터 + 원탭 설치 배너·알림
+- **변경 파일**: `app/{build.gradle.kts,src/main/{AndroidManifest.xml,res/{xml/file_paths.xml,layout/activity_main.xml},java/cloud/yhlee/ledger/{AppUpdater.kt,AppUpdateWorker.kt,AuthClient.kt,SecureAuthStore.kt,MainActivity.kt}}}`, `out/{delivery-ledger-local.apk,version.json}`
+- **내용**:
+  - **백그라운드 감지·사전 다운로드 (`AppUpdater.kt`, `AppUpdateWorker.kt`)**: `WorkManager` 4시간 주기(`NetworkType.CONNECTED`) 및 앱 복귀 시(30분 스로틀) `delivery.yhlee.cloud/api/app/info`의 `local` 메타데이터를 확인하고, 새 `version_code`가 있으면 백그라운드에서 서명 APK를 자동 다운로드 → ZIP 헤더·SHA-256 무결성 검증 후 알림(`📦 배달장부 로컬 vX.Y.Z 준비됨`) 및 홈 상단 초록 배너를 표시.
+  - **원탭 시스템 설치 (`FileProvider` + `REQUEST_INSTALL_PACKAGES`)**: 알림 또는 홈 배너 **`⚡ 지금 바로 업데이트`**(또는 설정 내 `🔄 앱 업데이트 확인`) 탭 한 번으로 Android 시스템 업데이터를 실행하며, 최초 1회 출처 허용 후 복귀 시 자동 이어서 설치. 로그인 시 업데이트 조회 전용 토큰(`update_token`)을 암호화 저장해 24시간 세션 쿠키 만료 후에도 7일 오프라인 유예 기간 내 백그라운드 업데이트 확인이 끊기지 않도록 보강(개인 장부 데이터 외부 전송 0% 유지).
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 서명 빌드(`v2.1.18`, `2,245,376 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`)·SHA-256 통과, `delivery-earnings` `/app/apk-local` 및 `/Volumes/m2 ssd/delivery-ledger-apk/` 반영(키스토어 미복사), `docker builder prune -af`(내장 SSD 여유 `37 GiB`) 확인.
+
 ### [2026-12-24 #31] `v2.1.17` (`versionCode 31`) 배민 마이페이지 자동수집 오차단 버그 수정 + 오늘/어제 탭 판별 보강
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-ledger-local.apk,version.json}`, `app/src/main/java/cloud/yhlee/ledger/LocalAccessibilityService.kt`
 - **내용**:

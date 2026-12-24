@@ -34,6 +34,13 @@ cargo run --release
 
 > 전체 서버 스택(`caddy`, `webmail`, `sendmail`, `dovecot`, `rspamd`, `http`, `rocky-dns`)의 통합 인수인계 기록은 `../webmail/README.md`를 함께 참고한다. 민감 정보(비밀번호, API 키, 토큰)는 이 문서에 절대 기록하지 않는다.
 
+### [2026-12-24 #32] GitHub Actions 자동 APK 게시 API(`POST /api/webhook/apk/publish`) + 앱 자동 업데이트 메타데이터(`version_code`·`sha256`) 확장
+- **변경 파일**: `Cargo.toml`, `src/{main.rs,handlers.rs,ocr.rs}`, `../docker-compose.yml`, `../.github/workflows/android-release.yml`, `../scripts/setup-github-apk-secrets.sh`
+- **내용**:
+  - **GitHub Actions 자동 게시 엔드포인트 (`POST /api/webhook/apk/publish`)**: `.env`의 64자리 랜덤 `APK_DEPLOY_TOKEN`(GitHub Encrypted Secrets 공유, 상수 시간 비교·분당 10회 레이트리밋)으로 인증하고, APK 크기(500KB~26MB)·ZIP 매직(`PK\x03\x04`)·v2/v3 서명 블록(`APK Sig Block 42`)·`X-Apk-Sha256` 무결성·버전 다운그레이드 차단을 검증한 뒤 `/app/apk`·`/app/apk-local` 마운트에 임시파일→원자적 `rename`으로 교체(`docker-compose.yml`에서 두 APK 마운트를 `:rw`로 전환, 컨테이너 루트 `read_only: true` 및 `cap_drop: ALL` 유지).
+  - **앱 백그라운드 업데이터 API 보강**: `read_apk_metadata`에 `version_code`·`sha256` 포함, `serve_apk_file`에 `X-Apk-Sha256` 응답 헤더 추가, `GET /api/webhook/app/info`·`GET /api/webhook/app/download/:target` 추가 및 기존 `/api/app/*`가 세션 쿠키·웹훅 Bearer 토큰 모두 허용하도록 확장.
+- **검증**: `cargo test --release`·`delivery-earnings:arm64` 배포(`health=200`, `MOUNT_WRITABLE=OK`), 실HTTPS 게시 테스트(잘못된 토큰 `401`·미서명 페이로드 `400`·실서명 APK `200`), `/api/webhook/app/info`·`/api/app/info`에서 `web 1.7.18 (code 37)`·`local 2.1.18 (code 32)` 64자리 SHA-256 응답 확인.
+
 ### [2026-12-24 #31] 후면단속카메라 VWorld 지도 보기 모달(`🗺️ 지도에서 보기`) + 파주 운정 단속 방위각 보강 (`?v=20261224d`)
 - **변경 파일**: `src/camera_sync.rs`, `static/{index.html,app.js}`
 - **내용**:

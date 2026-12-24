@@ -787,7 +787,7 @@ fn extract_number_before_str(line: &str, needle: &str) -> Option<i64> {
     digits.parse::<i64>().ok()
 }
 
-fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
     let mut out = Vec::with_capacity(input.len() * 3 / 4);
     let mut buf = 0u32;
     let mut bits = 0u8;

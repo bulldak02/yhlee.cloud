@@ -158,6 +158,22 @@ object AuthClient {
         }
     }
 
+    fun fetchUpdateToken(serverUrl: String, sessionCookie: String): String? {
+        val base = serverUrl.trim().trimEnd('/')
+        if (!base.startsWith("https://") || sessionCookie.isBlank()) return null
+        return runCatching {
+            val req = Request.Builder()
+                .url("$base/api/webhook/token")
+                .header("Cookie", sessionCookie)
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                JSONObject(resp.body?.string().orEmpty()).optString("token", "").trim().takeIf { it.isNotBlank() }
+            }
+        }.getOrNull()
+    }
+
     fun logout(serverUrl: String, sessionCookie: String) {
         if (serverUrl.isBlank() || sessionCookie.isBlank()) return
         runCatching {

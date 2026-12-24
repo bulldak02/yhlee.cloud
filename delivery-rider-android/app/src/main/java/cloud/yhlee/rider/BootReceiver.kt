@@ -9,6 +9,7 @@ class BootReceiver : BroadcastReceiver() {
         if (intent?.action == Intent.ACTION_BOOT_COMPLETED) {
             val store = SecureStore(context.applicationContext)
             MailNotifier.applyAlertMode(context.applicationContext, store)
+            AppUpdater.scheduleBackgroundChecks(context.applicationContext)
         }
     }
 }

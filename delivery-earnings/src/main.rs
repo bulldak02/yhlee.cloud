@@ -45,6 +45,7 @@ async fn main() {
     let db = Database::open(&db_path).expect("Failed to open SQLite database");
     camera_sync::spawn_weekly_camera_sync(db.clone());
     let webhook_limiter = RateLimiter::new(60, 60);
+    let apk_publish_limiter = RateLimiter::new(10, 60);
     let auth_limiter = RateLimiter::new(10, 60);
     let ocr_limiter = RateLimiter::new(20, 60);
     let tile_limiter = RateLimiter::new(120, 60);
@@ -65,8 +66,15 @@ async fn main() {
         .route("/api/webhook/earning", post(handlers::webhook_create_earning))
         .route("/api/webhook/fuel-entry", post(handlers::webhook_create_fuel_entry))
         .route("/api/webhook/maintenance", post(handlers::webhook_create_maintenance))
+        .route("/api/webhook/app/info", get(handlers::webhook_app_info))
+        .route("/api/webhook/app/download/:target", get(handlers::webhook_app_download))
         .layer(DefaultBodyLimit::max(512 * 1024))
         .with_state((db.clone(), webhook_limiter));
+
+    let apk_publish_routes = Router::new()
+        .route("/api/webhook/apk/publish", post(handlers::webhook_publish_apk))
+        .layer(DefaultBodyLimit::max(30 * 1024 * 1024))
+        .with_state(apk_publish_limiter);
 
     let auth_rate_limited_routes = Router::new()
         .route("/api/auth/register", post(handlers::auth_register))
@@ -177,6 +185,7 @@ async fn main() {
         .route("/api/cameras/:id", delete(handlers::delete_rear_camera))
         .with_state(db)
         .merge(webhook_routes)
+        .merge(apk_publish_routes)
         .merge(auth_rate_limited_routes)
         .merge(ocr_routes)
         .merge(tile_routes)

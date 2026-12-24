@@ -1,6 +1,8 @@
 {
-  "version": "1.7.17",
-  "version_code": 36,
+  "version": "1.7.18",
+  "version_code": 37,
   "filename": "delivery-rider-notifier.apk",
-  "notes": "배민 마이페이지 자동수집 버그 수정('정산내역' 메뉴 버튼 및 뒤쪽 지도 스택 오차단 제거·오늘/어제 탭 클릭 판별·지도 오늘 수입 영구 캐시) + 서버 동기화 직후 홈 대시보드 자동 새로고침"
+  "sha256": "a2acbb8e5e08f83c2e98bc8c12f5763e9e9d936941ea6c548a502d01df1a50dd",
+  "notes": "GitHub Actions 자동 빌드 연동 + 백그라운드 4시간 자동 업데이트 감지·사전 다운로드·SHA-256 검증·원탭 설치 배너/알림",
+  "published_at": "2026-12-24 21:43:40"
 }

@@ -1,6 +1,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::{
+    body::Bytes,
     extract::{Form, Path, Query, State},
     http::{header, HeaderMap, StatusCode},
     response::{AppendHeaders, Html, IntoResponse, Redirect, Response},
@@ -8,6 +9,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 use crate::auth::{
     escape_html, extract_session_token, extract_sso_state_cookie, hash_password, is_https_request,
@@ -1833,6 +1835,43 @@ const APK_FILENAME: &str = "delivery-rider-notifier.apk";
 const LOCAL_APK_DIR: &str = "/app/apk-local";
 const LOCAL_APK_FILENAME: &str = "delivery-ledger-local.apk";
 
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{:02x}", b);
+    }
+    out
+}
+
+fn has_apk_sig_block_v2(bytes: &[u8]) -> bool {
+    const MAGIC: &[u8] = b"APK Sig Block 42";
+    bytes.windows(MAGIC.len()).any(|w| w == MAGIC)
+}
+
+fn validate_release_apk_bytes(bytes: &[u8]) -> Result<(), &'static str> {
+    if bytes.len() < 500_000 || bytes.len() > 26_000_000 {
+        return Err("APK 크기 범위(500KB~26MB)가 올바르지 않습니다.");
+    }
+    if bytes.len() < 4 || &bytes[0..4] != b"PK\x03\x04" {
+        return Err("올바른 ZIP/APK 파일 헤더가 아닙니다.");
+    }
+    if !has_apk_sig_block_v2(bytes) {
+        return Err("서명된 릴리즈 APK(v2/v3 서명 블록)만 게시할 수 있습니다.");
+    }
+    Ok(())
+}
+
+fn require_user_or_webhook(db: &Database, headers: &HeaderMap) -> Result<i64, axum::response::Response> {
+    if let Some(tok) = extract_bearer_or_header_token(headers) {
+        if let Ok(Some(uid)) = db.find_user_id_by_webhook_token(tok) {
+            return Ok(uid);
+        }
+    }
+    require_user(db, headers).map(|u| u.id)
+}
+
 fn read_apk_metadata(dir: &str, filename: &str, default_notes: &str) -> serde_json::Value {
     let apk_path = std::path::Path::new(dir).join(filename);
     let meta = match std::fs::metadata(&apk_path) {
@@ -1842,6 +1881,8 @@ fn read_apk_metadata(dir: &str, filename: &str, default_notes: &str) -> serde_js
                 "available": false,
                 "filename": filename,
                 "version": "",
+                "version_code": 0,
+                "sha256": "",
                 "size_bytes": 0,
                 "updated_at": "",
                 "notes": "APK 파일이 아직 준비되지 않았습니다."
@@ -1869,6 +1910,21 @@ fn read_apk_metadata(dir: &str, filename: &str, default_notes: &str) -> serde_js
         .and_then(|v| v.get("version").and_then(|x| x.as_str()))
         .unwrap_or("최신")
         .to_string();
+    let version_code = vjson
+        .as_ref()
+        .and_then(|v| v.get("version_code").and_then(|x| x.as_u64()))
+        .unwrap_or(0);
+    let mut sha256 = vjson
+        .as_ref()
+        .and_then(|v| v.get("sha256").and_then(|x| x.as_str()))
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+        sha256 = std::fs::read(&apk_path)
+            .map(|b| sha256_hex(&b))
+            .unwrap_or_default();
+    }
     let notes = vjson
         .as_ref()
         .and_then(|v| v.get("notes").and_then(|x| x.as_str()))
@@ -1879,20 +1935,15 @@ fn read_apk_metadata(dir: &str, filename: &str, default_notes: &str) -> serde_js
         "available": true,
         "filename": filename,
         "version": version,
+        "version_code": version_code,
+        "sha256": sha256,
         "size_bytes": size_bytes,
         "updated_at": updated_at,
         "notes": notes
     })
 }
 
-pub async fn get_android_app_info(
-    State(db): State<Database>,
-    headers: HeaderMap,
-) -> impl IntoResponse {
-    if let Err(resp) = require_user(&db, &headers) {
-        return resp;
-    }
-
+fn build_android_app_info_json() -> serde_json::Value {
     let web = read_apk_metadata(
         APK_DIR,
         APK_FILENAME,
@@ -1903,21 +1954,38 @@ pub async fn get_android_app_info(
         LOCAL_APK_FILENAME,
         "완전 로컬 SQLite DB · 승인 계정 로그인(오프라인 7일) · JSON/CSV 백업·복원 (지인 배포용)",
     );
+    json!({
+        "available": web["available"],
+        "filename": web["filename"],
+        "version": web["version"],
+        "version_code": web["version_code"],
+        "sha256": web["sha256"],
+        "size_bytes": web["size_bytes"],
+        "updated_at": web["updated_at"],
+        "notes": web["notes"],
+        "web": web,
+        "local": local
+    })
+}
 
-    (
-        StatusCode::OK,
-        Json(json!({
-            "available": web["available"],
-            "filename": web["filename"],
-            "version": web["version"],
-            "size_bytes": web["size_bytes"],
-            "updated_at": web["updated_at"],
-            "notes": web["notes"],
-            "web": web,
-            "local": local
-        })),
-    )
-        .into_response()
+pub async fn get_android_app_info(
+    State(db): State<Database>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if let Err(resp) = require_user_or_webhook(&db, &headers) {
+        return resp;
+    }
+    (StatusCode::OK, Json(build_android_app_info_json())).into_response()
+}
+
+pub async fn webhook_app_info(
+    State((db, limiter)): State<(Database, RateLimiter)>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if let Err(resp) = authenticate_webhook_user(&db, &limiter, &headers) {
+        return resp;
+    }
+    (StatusCode::OK, Json(build_android_app_info_json())).into_response()
 }
 
 async fn serve_apk_file(dir: &str, filename: &str) -> axum::response::Response {
@@ -1933,6 +2001,7 @@ async fn serve_apk_file(dir: &str, filename: &str) -> axum::response::Response {
         }
     };
 
+    let sha256 = sha256_hex(&bytes);
     let disp = format!("attachment; filename=\"{}\"", filename);
     (
         StatusCode::OK,
@@ -1941,6 +2010,10 @@ async fn serve_apk_file(dir: &str, filename: &str) -> axum::response::Response {
             (header::CONTENT_DISPOSITION, disp),
             (header::CACHE_CONTROL, "no-store".to_string()),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+            (
+                header::HeaderName::from_static("x-apk-sha256"),
+                sha256,
+            ),
         ],
         bytes,
     )
@@ -1951,7 +2024,7 @@ pub async fn download_android_apk(
     State(db): State<Database>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
-    if let Err(resp) = require_user(&db, &headers) {
+    if let Err(resp) = require_user_or_webhook(&db, &headers) {
         return resp;
     }
     serve_apk_file(APK_DIR, APK_FILENAME).await
@@ -1961,10 +2034,227 @@ pub async fn download_local_android_apk(
     State(db): State<Database>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
-    if let Err(resp) = require_user(&db, &headers) {
+    if let Err(resp) = require_user_or_webhook(&db, &headers) {
         return resp;
     }
     serve_apk_file(LOCAL_APK_DIR, LOCAL_APK_FILENAME).await
+}
+
+pub async fn webhook_app_download(
+    State((db, limiter)): State<(Database, RateLimiter)>,
+    headers: HeaderMap,
+    Path(target): Path<String>,
+) -> impl IntoResponse {
+    if let Err(resp) = authenticate_webhook_user(&db, &limiter, &headers) {
+        return resp;
+    }
+    match target.trim().to_ascii_lowercase().as_str() {
+        "web" | "rider" => serve_apk_file(APK_DIR, APK_FILENAME).await,
+        "local" | "ledger" => serve_apk_file(LOCAL_APK_DIR, LOCAL_APK_FILENAME).await,
+        _ => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "target은 web 또는 local 이어야 합니다." })),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn webhook_publish_apk(
+    State(limiter): State<RateLimiter>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> impl IntoResponse {
+    let client_key = client_ip_key(&headers);
+    if !limiter.allow_with_limit(&format!("apk_publish:{}", client_key), 10) {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "error": "APK 게시 요청이 너무 많습니다. 잠시 후 다시 시도하세요." })),
+        )
+            .into_response();
+    }
+
+    let expected_token = std::env::var("APK_DEPLOY_TOKEN").unwrap_or_default();
+    let expected_trimmed = expected_token.trim();
+    if expected_trimmed.len() < 32 {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "error": "서버에 APK_DEPLOY_TOKEN이 설정되지 않았습니다." })),
+        )
+            .into_response();
+    }
+    let provided_token = extract_bearer_or_header_token(&headers).unwrap_or("");
+    if !crate::webhook::constant_time_eq(expected_trimmed, provided_token) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "유효하지 않은 APK 배포 토큰입니다." })),
+        )
+            .into_response();
+    }
+
+    let header_str = |name: &str| -> String {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string()
+    };
+
+    let target = header_str("x-apk-target").to_ascii_lowercase();
+    let (dir, filename) = match target.as_str() {
+        "web" | "rider" => (APK_DIR, APK_FILENAME),
+        "local" | "ledger" => (LOCAL_APK_DIR, LOCAL_APK_FILENAME),
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "X-Apk-Target 헤더는 web 또는 local 이어야 합니다." })),
+            )
+                .into_response();
+        }
+    };
+
+    let version = header_str("x-apk-version");
+    if version.is_empty()
+        || version.len() > 32
+        || !version
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "X-Apk-Version 형식이 올바르지 않습니다." })),
+        )
+            .into_response();
+    }
+
+    let version_code: u64 = match header_str("x-apk-version-code").parse::<u64>() {
+        Ok(v) if v > 0 && v < 1_000_000 => v,
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "X-Apk-Version-Code는 양의 정수여야 합니다." })),
+            )
+                .into_response();
+        }
+    };
+
+    let expected_sha = header_str("x-apk-sha256").to_ascii_lowercase();
+    if expected_sha.len() != 64 || !expected_sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "X-Apk-Sha256(64자리 hex) 헤더가 필요합니다." })),
+        )
+            .into_response();
+    }
+
+    if let Err(msg) = validate_release_apk_bytes(&body) {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response();
+    }
+
+    let actual_sha = sha256_hex(&body);
+    if !crate::webhook::constant_time_eq(&expected_sha, &actual_sha) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "APK SHA-256 무결성 검증에 실패했습니다." })),
+        )
+            .into_response();
+    }
+
+    let force = header_str("x-apk-force").eq_ignore_ascii_case("true");
+    let version_path = std::path::Path::new(dir).join("version.json");
+    if !force {
+        if let Ok(raw) = tokio::fs::read_to_string(&version_path).await {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                let cur_code = v.get("version_code").and_then(|x| x.as_u64()).unwrap_or(0);
+                if version_code < cur_code {
+                    return (
+                        StatusCode::CONFLICT,
+                        Json(json!({
+                            "error": format!("버전 다운그레이드 차단 (현재 code={} > 요청 code={})", cur_code, version_code)
+                        })),
+                    )
+                        .into_response();
+                }
+            }
+        }
+    }
+
+    let notes_b64 = header_str("x-apk-notes-b64");
+    let notes = if !notes_b64.is_empty() {
+        match crate::ocr::decode_base64(&notes_b64)
+            .ok()
+            .and_then(|b| String::from_utf8(b).ok())
+        {
+            Some(s) if !s.trim().is_empty() => s.trim().chars().take(400).collect::<String>(),
+            _ => format!("GitHub Actions 자동 빌드 v{}", version),
+        }
+    } else {
+        format!("GitHub Actions 자동 빌드 v{}", version)
+    };
+
+    let apk_path = std::path::Path::new(dir).join(filename);
+    let apk_tmp = std::path::Path::new(dir).join(format!(".{}.tmp", filename));
+    if let Err(e) = tokio::fs::write(&apk_tmp, &body).await {
+        eprintln!("APK write error ({}): {}", apk_tmp.display(), e);
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "APK 파일 저장에 실패했습니다." })),
+        )
+            .into_response();
+    }
+    if let Err(e) = tokio::fs::rename(&apk_tmp, &apk_path).await {
+        let _ = tokio::fs::remove_file(&apk_tmp).await;
+        eprintln!("APK rename error ({}): {}", apk_path.display(), e);
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "APK 파일 교체에 실패했습니다." })),
+        )
+            .into_response();
+    }
+
+    let published_at = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    let vjson_str = serde_json::to_string_pretty(&json!({
+        "version": version,
+        "version_code": version_code,
+        "filename": filename,
+        "sha256": actual_sha,
+        "notes": notes,
+        "published_at": published_at
+    }))
+    .unwrap_or_default();
+    let ver_tmp = std::path::Path::new(dir).join(".version.json.tmp");
+    if let Err(e) = tokio::fs::write(&ver_tmp, vjson_str.as_bytes()).await {
+        eprintln!("version.json write error: {}", e);
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "version.json 저장에 실패했습니다." })),
+        )
+            .into_response();
+    }
+    if let Err(e) = tokio::fs::rename(&ver_tmp, &version_path).await {
+        let _ = tokio::fs::remove_file(&ver_tmp).await;
+        eprintln!("version.json rename error: {}", e);
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "version.json 교체에 실패했습니다." })),
+        )
+            .into_response();
+    }
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "status": "published",
+            "target": target,
+            "filename": filename,
+            "version": version,
+            "version_code": version_code,
+            "size_bytes": body.len(),
+            "sha256": actual_sha,
+            "published_at": published_at
+        })),
+    )
+        .into_response()
 }
 
 fn validate_maintenance_req(req: &CreateMaintenanceRequest) -> Result<(), &'static str> {

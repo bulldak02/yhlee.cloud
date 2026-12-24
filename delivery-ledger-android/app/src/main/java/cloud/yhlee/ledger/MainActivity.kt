@@ -64,6 +64,8 @@ class MainActivity : AppCompatActivity() {
     private var currentTab = ListTab.EARNINGS
     private var selectedDay: LocalDate = LocalDate.now()
     private var calendarMonth: YearMonth = YearMonth.now()
+    private var pendingInstallAfterPerm = false
+    private var isCheckingUpdate = false
 
     // Auth views
     private lateinit var authSection: View
@@ -79,6 +81,10 @@ class MainActivity : AppCompatActivity() {
 
     // Dashboard views
     private lateinit var tvUserStatus: TextView
+    private lateinit var cardAppUpdate: MaterialCardView
+    private lateinit var tvAppUpdateTitle: TextView
+    private lateinit var tvAppUpdateNotes: TextView
+    private lateinit var btnAppUpdateInstall: MaterialButton
     private lateinit var tvPeriodLabel: TextView
     private lateinit var tvTotalNet: TextView
     private lateinit var tvNetAfterFuel: TextView
@@ -189,6 +195,7 @@ class MainActivity : AppCompatActivity() {
         bindViews()
         setupListeners()
         syncAuthStateAndRender()
+        AppUpdater.scheduleBackgroundChecks(applicationContext)
         bgExecutor.execute {
             val recoveredMsg = RideTrackerService.recoverInterruptedDraftIfAny(applicationContext)
             if (recoveredMsg != null) {
@@ -198,17 +205,32 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        handleUpdateIntentIfAny(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleUpdateIntentIfAny(intent)
     }
 
     override fun onResume() {
         super.onResume()
+        if (pendingInstallAfterPerm) {
+            pendingInstallAfterPerm = false
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()) {
+                triggerInstallReadyUpdate()
+            }
+        }
         if (store.hasValidOfflineAccess()) {
             refreshDashboard()
+            refreshAppUpdateBanner()
             uiHandler.removeCallbacks(liveRideRefresher)
             uiHandler.post(liveRideRefresher)
             if (store.needsOnlineReverify()) {
                 reverifySessionInBackground()
             }
+            checkForAppUpdateAsync(force = false, userInitiated = false)
         }
     }
 
@@ -230,6 +252,10 @@ class MainActivity : AppCompatActivity() {
         btnAuthSubmit = findViewById(R.id.btnAuthSubmit)
 
         tvUserStatus = findViewById(R.id.tvUserStatus)
+        cardAppUpdate = findViewById(R.id.cardAppUpdate)
+        tvAppUpdateTitle = findViewById(R.id.tvAppUpdateTitle)
+        tvAppUpdateNotes = findViewById(R.id.tvAppUpdateNotes)
+        btnAppUpdateInstall = findViewById(R.id.btnAppUpdateInstall)
         tvPeriodLabel = findViewById(R.id.tvPeriodLabel)
         tvTotalNet = findViewById(R.id.tvTotalNet)
         tvNetAfterFuel = findViewById(R.id.tvNetAfterFuel)
@@ -296,6 +322,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<MaterialButton>(R.id.btnAddFuel).setOnClickListener { showAddExpenseChooser() }
         findViewById<MaterialButton>(R.id.btnBackupHub).setOnClickListener { showBackupHubDialog() }
         findViewById<MaterialButton>(R.id.btnAutoSettings).setOnClickListener { showAutoCollectionDialog() }
+        btnAppUpdateInstall.setOnClickListener { triggerInstallReadyUpdate() }
         findViewById<View>(R.id.goalRow).setOnClickListener { showMonthlyGoalDialog() }
 
         btnFilterToday.setOnClickListener {
@@ -428,6 +455,7 @@ class MainActivity : AppCompatActivity() {
                 when (val res = AuthClient.login(server, username, password)) {
                     is AuthResult.Success -> {
                         store.saveAuth(server, res.username, res.sessionCookie)
+                        AuthClient.fetchUpdateToken(server, res.sessionCookie)?.let { store.saveUpdateToken(it) }
                         BackupManager.writeAutoSnapshot(applicationContext, res.username)
                         runOnUiThread {
                             btnAuthSubmit.isEnabled = true
@@ -1672,6 +1700,20 @@ class MainActivity : AppCompatActivity() {
             }
         )
 
+        val (curVer, _) = AppUpdater.currentVersion(this)
+        val readyUpd = AppUpdater.getReadyUpdate(this)
+        box.addView(
+            makeDialogButton(
+                if (readyUpd != null) "⚡ 새 버전 v${readyUpd.version} 바로 업데이트 (현재 v$curVer)"
+                else "🔄 앱 업데이트 확인 · 다운로드 (현재 v$curVer)",
+                "#059669"
+            ) {
+                dlg?.dismiss()
+                if (readyUpd != null) triggerInstallReadyUpdate()
+                else checkForAppUpdateAsync(force = true, userInitiated = true)
+            }
+        )
+
         dlg = AlertDialog.Builder(this)
             .setView(box)
             .setNegativeButton("닫기", null)
@@ -2516,6 +2558,81 @@ class MainActivity : AppCompatActivity() {
                     toast("✅ $savedPath 에 이미지를 저장했습니다!")
                 } else {
                     toast("❌ 이미지 저장에 실패했습니다.")
+                }
+            }
+        }
+    }
+
+    private fun refreshAppUpdateBanner() {
+        val (curVer, _) = AppUpdater.currentVersion(this)
+        val ready = AppUpdater.getReadyUpdate(this)
+        if (ready != null) {
+            cardAppUpdate.visibility = View.VISIBLE
+            tvAppUpdateTitle.text = "📦 새 버전 v${ready.version} 다운로드 완료 (현재 v$curVer)"
+            tvAppUpdateNotes.text = ready.notes.ifBlank { "터치 한 번으로 기존 로컬 DB를 유지하며 업데이트합니다." }
+        } else {
+            cardAppUpdate.visibility = View.GONE
+        }
+    }
+
+    private fun handleUpdateIntentIfAny(intent: Intent?) {
+        if (intent?.getBooleanExtra(AppUpdater.EXTRA_TRIGGER_INSTALL, false) == true) {
+            intent.removeExtra(AppUpdater.EXTRA_TRIGGER_INSTALL)
+            triggerInstallReadyUpdate()
+        }
+    }
+
+    private fun triggerInstallReadyUpdate() {
+        val ready = AppUpdater.getReadyUpdate(this)
+        if (ready == null) {
+            checkForAppUpdateAsync(force = true, userInitiated = true)
+            return
+        }
+        val launched = AppUpdater.launchInstall(this, ready)
+        if (!launched) {
+            pendingInstallAfterPerm = true
+            toast("처음 한 번만 '이 출처 허용'을 켜주시면 자동으로 업데이트 창이 열립니다.")
+        }
+    }
+
+    private fun checkForAppUpdateAsync(force: Boolean, userInitiated: Boolean) {
+        if (userInitiated) {
+            val existing = AppUpdater.getReadyUpdate(this)
+            if (existing != null) {
+                triggerInstallReadyUpdate()
+                return
+            }
+        }
+        if (isCheckingUpdate) return
+        if (!store.isLoggedIn()) {
+            if (userInitiated) toast("로그인 후 업데이트를 확인할 수 있습니다.")
+            return
+        }
+        isCheckingUpdate = true
+        if (userInitiated) toast("새 버전 확인 중...")
+        bgExecutor.execute {
+            val outcome = AppUpdater.checkAndDownload(applicationContext, force = force)
+            runOnUiThread {
+                isCheckingUpdate = false
+                refreshAppUpdateBanner()
+                when (outcome) {
+                    is UpdateCheckOutcome.Ready -> {
+                        if (userInitiated) {
+                            toast("새 버전 v${outcome.update.version} 준비 완료! 설치 창을 엽니다.")
+                            triggerInstallReadyUpdate()
+                        } else if (outcome.freshlyDownloaded) {
+                            toast("📦 새 버전 v${outcome.update.version} 다운로드 완료! 상단 배너에서 바로 업데이트하세요.")
+                        }
+                    }
+                    is UpdateCheckOutcome.UpToDate -> {
+                        if (userInitiated) toast("최신 버전(v${outcome.currentVersion})을 사용 중입니다.")
+                    }
+                    is UpdateCheckOutcome.Error -> {
+                        if (userInitiated) toast("업데이트 확인 실패: ${outcome.message}")
+                    }
+                    is UpdateCheckOutcome.Skipped -> {
+                        if (userInitiated) toast(outcome.reason)
+                    }
                 }
             }
         }

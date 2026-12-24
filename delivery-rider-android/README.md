@@ -36,6 +36,13 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-24 #35] `v1.7.18` (`versionCode 37`) GitHub Actions 연동 백그라운드 자동 업데이터 + 원탭 설치 배너·알림
+- **변경 파일**: `app/{build.gradle.kts,src/main/{AndroidManifest.xml,res/{xml/file_paths.xml,layout/activity_main.xml},java/cloud/yhlee/rider/{AppUpdater.kt,AppUpdateWorker.kt,BootReceiver.kt,MainActivity.kt}}}`, `out/{delivery-rider-notifier.apk,version.json}`
+- **내용**:
+  - **백그라운드 감지·사전 다운로드 (`AppUpdater.kt`, `AppUpdateWorker.kt`, `BootReceiver.kt`)**: `WorkManager` 4시간 주기(재부팅 후 자동 재등록) 및 앱 복귀 시(30분 스로틀) `GET /api/webhook/app/info`의 `web` 버전을 확인하고, 새 `version_code` 감지 시 백그라운드에서 서명 APK 자동 다운로드 + ZIP 헤더·SHA-256 무결성 검증 완료 후 알림(`📦 배달장부 웹 연동 vX.Y.Z 준비됨`)과 홈 상단 원탭 업데이트 배너 표시.
+  - **설정 허브 수동 확인 + 원탭 설치 (`FileProvider` + `REQUEST_INSTALL_PACKAGES`)**: `⚙️ 설정` 허브에 현재 버전·자동 확인 상태 카드 및 `지금 업데이트 확인 · 다운로드` 버튼 추가, 최초 1회 출처 허용 후 복귀 시 자동 설치 창 실행.
+- **검증**: `--platform=linux/amd64` 기존 `release.keystore` 서명 빌드(`v1.7.18`, `2,244,388 bytes`), `unzip -tq`·v2/v3 서명 블록(`APK Sig Block 42`)·SHA-256 통과, `delivery-earnings` `/app/apk` 및 `/Volumes/m2 ssd/delivery-rider-apk/` 반영(키스토어 미복사), `docker builder prune -af`(내장 SSD 여유 `37 GiB`) 확인.
+
 ### [2026-12-24 #34] `v1.7.17` (`versionCode 36`) 배민 마이페이지 자동수집 오차단 버그 수정 + 서버 동기화 직후 홈 자동 새로고침
 - **변경 파일**: `app/build.gradle.kts`, `out/{delivery-rider-notifier.apk,version.json}`, `app/src/main/java/cloud/yhlee/rider/{RiderAccessibilityService,RiderNotificationService,RetryWorker,MainActivity}.kt`
 - **내용**:

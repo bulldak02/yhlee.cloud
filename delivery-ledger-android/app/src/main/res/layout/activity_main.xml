@@ -234,6 +234,55 @@
                     app:cornerRadius="10dp" />
             </LinearLayout>
 
+            <!-- 새 버전 자동 업데이트 준비 배너 (다운로드 완료 시 자동 표시) -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardAppUpdate"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="9dp"
+                android:visibility="gone"
+                app:cardBackgroundColor="#064E3B"
+                app:cardCornerRadius="12dp"
+                app:strokeColor="#10B981"
+                app:strokeWidth="1.5dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="12dp">
+
+                    <TextView
+                        android:id="@+id/tvAppUpdateTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="📦 새 버전 업데이트 준비 완료"
+                        android:textColor="#ECFDF5"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvAppUpdateNotes"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:textColor="#A7F3D0"
+                        android:textSize="12sp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnAppUpdateInstall"
+                        android:layout_width="match_parent"
+                        android:layout_height="40dp"
+                        android:layout_marginTop="8dp"
+                        android:text="⚡ 지금 바로 업데이트 (원탭 설치)"
+                        android:textColor="#FFFFFF"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        app:backgroundTint="#059669"
+                        app:cornerRadius="10dp" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
             <!-- 4대 핵심 액션 버튼 -->
             <LinearLayout
                 android:layout_width="match_parent"

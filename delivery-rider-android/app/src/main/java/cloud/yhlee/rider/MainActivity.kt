@@ -85,6 +85,8 @@ class MainActivity : AppCompatActivity() {
     private var isLoadingDashboard: Boolean = false
     private var lastFetchAtMs: Long = 0L
     private var seenServerSyncAtMs: Long = 0L
+    private var pendingInstallAfterPerm: Boolean = false
+    private var isCheckingUpdate: Boolean = false
 
     private lateinit var rootScroll: ScrollView
     private lateinit var pageHome: LinearLayout
@@ -97,6 +99,10 @@ class MainActivity : AppCompatActivity() {
 
     // 홈 대시보드 UI
     private lateinit var tvHomeSubtitle: TextView
+    private lateinit var cardAppUpdate: MaterialCardView
+    private lateinit var tvAppUpdateTitle: TextView
+    private lateinit var tvAppUpdateNotes: TextView
+    private lateinit var btnAppUpdateInstall: Button
     private lateinit var webLoginPromptCard: MaterialCardView
     private lateinit var btnFilterToday: Button
     private lateinit var btnFilterYesterday: Button
@@ -142,6 +148,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var txtHomeDeliveryStatus: TextView
     private lateinit var txtHomeDeliverySub: TextView
     private lateinit var txtSettingsCamStatus: TextView
+    private lateinit var txtSettingsUpdateStatus: TextView
+    private lateinit var btnSettingsCheckUpdate: Button
     private lateinit var btnOpenDeliverySettings: Button
     private lateinit var btnOpenSyncLogs: Button
 
@@ -260,6 +268,7 @@ class MainActivity : AppCompatActivity() {
         if (store.isMailConnected()) {
             MailNotifier.applyAlertMode(this, store)
         }
+        AppUpdater.scheduleBackgroundChecks(applicationContext)
         ioExecutor.execute {
             val recoveredMsg = RiderRideService.recoverInterruptedDraftIfAny(applicationContext)
             if (recoveredMsg != null) {
@@ -271,6 +280,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         showPage(Page.HOME)
+        handleUpdateIntentIfAny(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleUpdateIntentIfAny(intent)
     }
 
     private fun bindViews() {
@@ -285,6 +301,10 @@ class MainActivity : AppCompatActivity() {
 
         // 홈 대시보드
         tvHomeSubtitle = findViewById(R.id.tv_home_subtitle)
+        cardAppUpdate = findViewById(R.id.card_app_update)
+        tvAppUpdateTitle = findViewById(R.id.tv_app_update_title)
+        tvAppUpdateNotes = findViewById(R.id.tv_app_update_notes)
+        btnAppUpdateInstall = findViewById(R.id.btn_app_update_install)
         webLoginPromptCard = findViewById(R.id.web_login_prompt_card)
         btnFilterToday = findViewById(R.id.btn_filter_today)
         btnFilterYesterday = findViewById(R.id.btn_filter_yesterday)
@@ -330,6 +350,8 @@ class MainActivity : AppCompatActivity() {
         txtHomeDeliveryStatus = findViewById(R.id.txt_home_delivery_status)
         txtHomeDeliverySub = findViewById(R.id.txt_home_delivery_sub)
         txtSettingsCamStatus = findViewById(R.id.txt_settings_cam_status)
+        txtSettingsUpdateStatus = findViewById(R.id.txt_settings_update_status)
+        btnSettingsCheckUpdate = findViewById(R.id.btn_settings_check_update)
         btnOpenDeliverySettings = findViewById(R.id.btn_open_delivery_settings)
         btnOpenSyncLogs = findViewById(R.id.btn_open_sync_logs)
 
@@ -386,6 +408,8 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btn_open_a11y_settings).setOnClickListener { showPage(Page.A11Y_SETTINGS) }
         btnOpenDeliverySettings.setOnClickListener { showPage(Page.DELIVERY_SETTINGS) }
         findViewById<Button>(R.id.btn_settings_camera_hub).setOnClickListener { showCameraHubDialog() }
+        btnAppUpdateInstall.setOnClickListener { triggerInstallReadyUpdate() }
+        btnSettingsCheckUpdate.setOnClickListener { checkForAppUpdateAsync(force = true, userInitiated = true) }
         btnOpenSyncLogs.setOnClickListener { showPage(Page.SYNC_LOGS) }
         findViewById<Button>(R.id.btn_open_dump_logs).setOnClickListener { showPage(Page.DUMP_LOGS) }
         findViewById<Button>(R.id.btn_a11y_to_dump).setOnClickListener { showPage(Page.DUMP_LOGS) }
@@ -565,11 +589,18 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshUi()
+        if (pendingInstallAfterPerm) {
+            pendingInstallAfterPerm = false
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()) {
+                triggerInstallReadyUpdate()
+            }
+        }
         if (currentPage == Page.HOME && store.isLoggedIn()) {
             val syncedAt = RiderAccessibilityService.lastServerSyncAtMs
             val hasNewSync = syncedAt > seenServerSyncAtMs
             if (hasNewSync) seenServerSyncAtMs = syncedAt
             fetchDashboardAsync(force = hasNewSync || (System.currentTimeMillis() - lastFetchAtMs > 15_000L))
+            checkForAppUpdateAsync(force = false, userInitiated = false)
         }
         uiHandler.removeCallbacks(rideTicker)
         uiHandler.post(rideTicker)
@@ -589,6 +620,7 @@ class MainActivity : AppCompatActivity() {
         refreshDeliveryUi()
         refreshSyncLogsUi()
         refreshCameraSettingsSummary()
+        refreshAppUpdateUi()
         webLoginPromptCard.visibility = if (store.isLoggedIn()) View.GONE else View.VISIBLE
         currentDashData?.let { renderDashboard(it) }
     }
@@ -607,6 +639,89 @@ class MainActivity : AppCompatActivity() {
         val on = store.isCameraAlertEnabled()
         val rad = store.getCameraAlertRadiusM()
         txtSettingsCamStatus.text = "등록 카메라 ${count}개 · TTS 음성경고 ${if (on) "ON (${rad}m)" else "OFF"}"
+    }
+
+    private fun refreshAppUpdateUi() {
+        val (curVer, curCode) = AppUpdater.currentVersion(this)
+        val ready = AppUpdater.getReadyUpdate(this)
+        if (ready != null) {
+            cardAppUpdate.visibility = View.VISIBLE
+            tvAppUpdateTitle.text = "📦 새 버전 v${ready.version} 다운로드 완료 (현재 v$curVer)"
+            tvAppUpdateNotes.text = ready.notes.ifBlank { "터치 한 번으로 기존 데이터 유지하며 바로 업데이트합니다." }
+            txtSettingsUpdateStatus.text = "현재 v$curVer (code $curCode) · 🆕 v${ready.version} 다운로드 완료 (설치 대기)"
+            btnSettingsCheckUpdate.text = "⚡ v${ready.version} 지금 바로 설치"
+        } else {
+            cardAppUpdate.visibility = View.GONE
+            txtSettingsUpdateStatus.text = "현재 v$curVer (code $curCode) · 백그라운드 4시간마다 자동 확인·사전 다운로드"
+            btnSettingsCheckUpdate.text = "지금 업데이트 확인 · 다운로드"
+        }
+    }
+
+    private fun handleUpdateIntentIfAny(intent: Intent?) {
+        if (intent?.getBooleanExtra(AppUpdater.EXTRA_TRIGGER_INSTALL, false) == true) {
+            intent.removeExtra(AppUpdater.EXTRA_TRIGGER_INSTALL)
+            triggerInstallReadyUpdate()
+        }
+    }
+
+    private fun triggerInstallReadyUpdate() {
+        val ready = AppUpdater.getReadyUpdate(this)
+        if (ready == null) {
+            checkForAppUpdateAsync(force = true, userInitiated = true)
+            return
+        }
+        val launched = AppUpdater.launchInstall(this, ready)
+        if (!launched) {
+            pendingInstallAfterPerm = true
+            toast("처음 한 번만 '이 출처 허용'을 켜주시면 자동으로 업데이트 창이 열립니다.")
+        }
+    }
+
+    private fun checkForAppUpdateAsync(force: Boolean, userInitiated: Boolean) {
+        if (userInitiated) {
+            val existing = AppUpdater.getReadyUpdate(this)
+            if (existing != null) {
+                triggerInstallReadyUpdate()
+                return
+            }
+        }
+        if (isCheckingUpdate) return
+        if (!store.isLoggedIn()) {
+            if (userInitiated) toast("웹 계정에 먼저 로그인해 주세요.")
+            return
+        }
+        isCheckingUpdate = true
+        if (userInitiated) {
+            btnSettingsCheckUpdate.isEnabled = false
+            btnSettingsCheckUpdate.text = "업데이트 확인 중..."
+        }
+        ioExecutor.execute {
+            val outcome = AppUpdater.checkAndDownload(applicationContext, force = force)
+            runOnUiThread {
+                isCheckingUpdate = false
+                btnSettingsCheckUpdate.isEnabled = true
+                refreshAppUpdateUi()
+                when (outcome) {
+                    is UpdateCheckOutcome.Ready -> {
+                        if (userInitiated) {
+                            toast("새 버전 v${outcome.update.version} 준비 완료! 설치 창을 엽니다.")
+                            triggerInstallReadyUpdate()
+                        } else if (outcome.freshlyDownloaded) {
+                            toast("📦 새 버전 v${outcome.update.version} 다운로드 완료! 상단 배너에서 바로 업데이트하세요.")
+                        }
+                    }
+                    is UpdateCheckOutcome.UpToDate -> {
+                        if (userInitiated) toast("최신 버전(v${outcome.currentVersion})을 사용 중입니다.")
+                    }
+                    is UpdateCheckOutcome.Error -> {
+                        if (userInitiated) toast("업데이트 확인 실패: ${outcome.message}")
+                    }
+                    is UpdateCheckOutcome.Skipped -> {
+                        if (userInitiated) toast(outcome.reason)
+                    }
+                }
+            }
+        }
     }
 
     // ── 실시간 웹 대시보드 조회 & 렌더링 ─────────────────────

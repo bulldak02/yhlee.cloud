@@ -29,6 +29,13 @@ class SecureAuthStore(context: Context) {
     fun getSessionCookie(): String =
         prefs.getString(KEY_SESSION_COOKIE, "").orEmpty()
 
+    fun getUpdateToken(): String =
+        prefs.getString(KEY_UPDATE_TOKEN, "").orEmpty()
+
+    fun saveUpdateToken(token: String) {
+        prefs.edit().putString(KEY_UPDATE_TOKEN, token.trim()).apply()
+    }
+
     fun getLastVerifiedAtMs(): Long =
         prefs.getLong(KEY_LAST_VERIFIED_MS, 0L)
 
@@ -74,6 +81,7 @@ class SecureAuthStore(context: Context) {
         prefs.edit()
             .remove(KEY_USERNAME)
             .remove(KEY_SESSION_COOKIE)
+            .remove(KEY_UPDATE_TOKEN)
             .remove(KEY_LAST_VERIFIED_MS)
             .apply()
     }
@@ -153,6 +161,7 @@ class SecureAuthStore(context: Context) {
         private const val KEY_SERVER_URL = "server_url"
         private const val KEY_USERNAME = "username"
         private const val KEY_SESSION_COOKIE = "session_cookie"
+        private const val KEY_UPDATE_TOKEN = "update_token"
         private const val KEY_LAST_VERIFIED_MS = "last_verified_ms"
         private const val KEY_VEHICLE_TYPE = "vehicle_type"
         private const val KEY_LAST_BACKUP_TEXT = "last_backup_text"

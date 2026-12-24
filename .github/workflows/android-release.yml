@@ -1,0 +1,338 @@
+name: Android Signed APK Build & Auto-Publish
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'delivery-rider-android/**'
+      - 'delivery-ledger-android/**'
+      - '!delivery-rider-android/README.md'
+      - '!delivery-rider-android/out/**'
+      - '!delivery-ledger-android/README.md'
+      - '!delivery-ledger-android/out/**'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Build target (both / rider / ledger)'
+        required: true
+        default: 'both'
+        type: choice
+        options:
+          - both
+          - rider
+          - ledger
+      force_publish:
+        description: 'Allow republishing same versionCode'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      build_rider: ${{ steps.filter.outputs.build_rider }}
+      build_ledger: ${{ steps.filter.outputs.build_ledger }}
+    steps:
+      - name: Checkout (history for diff)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Detect changed Android apps
+        id: filter
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TARGET="${{ inputs.target }}"
+            if [ "$TARGET" = "both" ] || [ "$TARGET" = "rider" ]; then
+              echo "build_rider=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "build_rider=false" >> "$GITHUB_OUTPUT"
+            fi
+            if [ "$TARGET" = "both" ] || [ "$TARGET" = "ledger" ]; then
+              echo "build_ledger=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "build_ledger=false" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+
+          CHANGED="$(git diff --name-only HEAD~1 HEAD 2>/dev/null || true)"
+          echo "Changed files:"
+          echo "$CHANGED"
+
+          if echo "$CHANGED" | grep -qE '^delivery-rider-android/' && \
+             echo "$CHANGED" | grep -E '^delivery-rider-android/' | grep -qvE '(README\.md|^delivery-rider-android/out/)'; then
+            echo "build_rider=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "build_rider=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if echo "$CHANGED" | grep -qE '^delivery-ledger-android/' && \
+             echo "$CHANGED" | grep -E '^delivery-ledger-android/' | grep -qvE '(README\.md|^delivery-ledger-android/out/)'; then
+            echo "build_ledger=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "build_ledger=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-rider:
+    needs: detect
+    if: needs.detect.outputs.build_rider == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check signing secrets configured
+        id: check_secrets
+        env:
+          KEYSTORE_B64: ${{ secrets.RIDER_KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.RIDER_KEYSTORE_PASS }}
+          APK_DEPLOY_TOKEN: ${{ secrets.APK_DEPLOY_TOKEN }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASS" ] || [ -z "$APK_DEPLOY_TOKEN" ]; then
+            echo "::notice::GitHub Secrets(RIDER_KEYSTORE_B64, RIDER_KEYSTORE_PASS, APK_DEPLOY_TOKEN)가 아직 등록되지 않아 자동 빌드를 건너뜁니다. 등록 후 푸시하거나 Actions에서 Run workflow를 실행하세요."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up JDK 17
+        if: steps.check_secrets.outputs.ready == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.9
+        if: steps.check_secrets.outputs.ready == 'true'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Prepare signing keystore from Secrets
+        if: steps.check_secrets.outputs.ready == 'true'
+        env:
+          KEYSTORE_B64: ${{ secrets.RIDER_KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.RIDER_KEYSTORE_PASS }}
+        run: |
+          set -euo pipefail
+          echo "$KEYSTORE_B64" | base64 -d > delivery-rider-android/release.keystore
+          chmod 600 delivery-rider-android/release.keystore
+
+      - name: Build signed release APK (delivery-rider-android)
+        if: steps.check_secrets.outputs.ready == 'true'
+        working-directory: delivery-rider-android
+        env:
+          KEYSTORE_PASS: ${{ secrets.RIDER_KEYSTORE_PASS }}
+        run: |
+          set -euo pipefail
+          gradle assembleRelease --no-daemon
+
+      - name: Verify APK integrity & publish to delivery.yhlee.cloud
+        if: steps.check_secrets.outputs.ready == 'true'
+        id: publish
+        env:
+          APK_DEPLOY_TOKEN: ${{ secrets.APK_DEPLOY_TOKEN }}
+          PUBLISH_URL: ${{ secrets.APK_PUBLISH_URL }}
+          FORCE_PUBLISH: ${{ inputs.force_publish || 'false' }}
+        run: |
+          set -euo pipefail
+          APK="delivery-rider-android/app/build/outputs/apk/release/app-release.apk"
+          OUT="delivery-rider-notifier.apk"
+          cp "$APK" "$OUT"
+
+          unzip -tq "$OUT"
+          python3 -c '
+          data = open("delivery-rider-notifier.apk", "rb").read()
+          assert data[:4] == b"PK\x03\x04", "Invalid ZIP header"
+          assert b"APK Sig Block 42" in data, "Missing APK v2/v3 signature block"
+          print(f"Verified signed APK: {len(data)} bytes")
+          '
+
+          VERSION="$(grep -E 'versionName\s*=' delivery-rider-android/app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          VCODE="$(grep -E 'versionCode\s*=' delivery-rider-android/app/build.gradle.kts | head -n1 | sed -E 's/[^0-9]*([0-9]+).*/\1/')"
+          SHA256="$(sha256sum "$OUT" | awk '{print $1}')"
+          COMMIT_MSG="$(git log -1 --pretty=%s)"
+          NOTES_B64="$(printf '%s' "$COMMIT_MSG" | base64 -w0)"
+          TARGET_URL="${PUBLISH_URL:-https://delivery.yhlee.cloud/api/webhook/apk/publish}"
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "vcode=$VCODE" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+
+          if [ -z "$APK_DEPLOY_TOKEN" ]; then
+            echo "::error::Missing APK_DEPLOY_TOKEN secret."
+            exit 1
+          fi
+
+          HTTP_CODE="$(curl -sS -o /tmp/pub_resp.json -w '%{http_code}' \
+            -X POST "$TARGET_URL" \
+            -H "Authorization: Bearer $APK_DEPLOY_TOKEN" \
+            -H "Content-Type: application/vnd.android.package-archive" \
+            -H "X-Apk-Target: web" \
+            -H "X-Apk-Version: $VERSION" \
+            -H "X-Apk-Version-Code: $VCODE" \
+            -H "X-Apk-Sha256: $SHA256" \
+            -H "X-Apk-Notes-B64: $NOTES_B64" \
+            -H "X-Apk-Force: $FORCE_PUBLISH" \
+            --data-binary "@$OUT")"
+          cat /tmp/pub_resp.json
+          echo ""
+          if [ "$HTTP_CODE" -ne 200 ] && [ "$HTTP_CODE" -ne 201 ]; then
+            echo "::error::Publish failed with HTTP $HTTP_CODE"
+            exit 1
+          fi
+
+      - name: Upload GitHub Release backup (rider-latest)
+        if: steps.check_secrets.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="rider-v${{ steps.publish.outputs.version }}"
+          NOTES="자동 빌드 v${{ steps.publish.outputs.version }} (code ${{ steps.publish.outputs.vcode }}) · SHA-256: \`${{ steps.publish.outputs.sha256 }}\`"
+          gh release create "$TAG" delivery-rider-notifier.apk \
+            --title "배달장부 웹 연동 v${{ steps.publish.outputs.version }}" \
+            --notes "$NOTES" 2>/dev/null || \
+          gh release upload "$TAG" delivery-rider-notifier.apk --clobber
+
+      - name: Cleanup keystore
+        if: always()
+        run: |
+          rm -f delivery-rider-android/release.keystore delivery-rider-notifier.apk /tmp/pub_resp.json
+
+  build-ledger:
+    needs: detect
+    if: needs.detect.outputs.build_ledger == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check signing secrets configured
+        id: check_secrets
+        env:
+          KEYSTORE_B64: ${{ secrets.LEDGER_KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.LEDGER_KEYSTORE_PASS }}
+          APK_DEPLOY_TOKEN: ${{ secrets.APK_DEPLOY_TOKEN }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASS" ] || [ -z "$APK_DEPLOY_TOKEN" ]; then
+            echo "::notice::GitHub Secrets(LEDGER_KEYSTORE_B64, LEDGER_KEYSTORE_PASS, APK_DEPLOY_TOKEN)가 아직 등록되지 않아 자동 빌드를 건너뜁니다. 등록 후 푸시하거나 Actions에서 Run workflow를 실행하세요."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up JDK 17
+        if: steps.check_secrets.outputs.ready == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.9
+        if: steps.check_secrets.outputs.ready == 'true'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Prepare signing keystore from Secrets
+        if: steps.check_secrets.outputs.ready == 'true'
+        env:
+          KEYSTORE_B64: ${{ secrets.LEDGER_KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.LEDGER_KEYSTORE_PASS }}
+        run: |
+          set -euo pipefail
+          echo "$KEYSTORE_B64" | base64 -d > delivery-ledger-android/release.keystore
+          chmod 600 delivery-ledger-android/release.keystore
+
+      - name: Build signed release APK (delivery-ledger-android)
+        if: steps.check_secrets.outputs.ready == 'true'
+        working-directory: delivery-ledger-android
+        env:
+          KEYSTORE_PASS: ${{ secrets.LEDGER_KEYSTORE_PASS }}
+        run: |
+          set -euo pipefail
+          gradle assembleRelease --no-daemon
+
+      - name: Verify APK integrity & publish to delivery.yhlee.cloud
+        if: steps.check_secrets.outputs.ready == 'true'
+        id: publish
+        env:
+          APK_DEPLOY_TOKEN: ${{ secrets.APK_DEPLOY_TOKEN }}
+          PUBLISH_URL: ${{ secrets.APK_PUBLISH_URL }}
+          FORCE_PUBLISH: ${{ inputs.force_publish || 'false' }}
+        run: |
+          set -euo pipefail
+          APK="delivery-ledger-android/app/build/outputs/apk/release/app-release.apk"
+          OUT="delivery-ledger-local.apk"
+          cp "$APK" "$OUT"
+
+          unzip -tq "$OUT"
+          python3 -c '
+          data = open("delivery-ledger-local.apk", "rb").read()
+          assert data[:4] == b"PK\x03\x04", "Invalid ZIP header"
+          assert b"APK Sig Block 42" in data, "Missing APK v2/v3 signature block"
+          print(f"Verified signed APK: {len(data)} bytes")
+          '
+
+          VERSION="$(grep -E 'versionName\s*=' delivery-ledger-android/app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          VCODE="$(grep -E 'versionCode\s*=' delivery-ledger-android/app/build.gradle.kts | head -n1 | sed -E 's/[^0-9]*([0-9]+).*/\1/')"
+          SHA256="$(sha256sum "$OUT" | awk '{print $1}')"
+          COMMIT_MSG="$(git log -1 --pretty=%s)"
+          NOTES_B64="$(printf '%s' "$COMMIT_MSG" | base64 -w0)"
+          TARGET_URL="${PUBLISH_URL:-https://delivery.yhlee.cloud/api/webhook/apk/publish}"
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "vcode=$VCODE" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+
+          if [ -z "$APK_DEPLOY_TOKEN" ]; then
+            echo "::error::Missing APK_DEPLOY_TOKEN secret."
+            exit 1
+          fi
+
+          HTTP_CODE="$(curl -sS -o /tmp/pub_resp.json -w '%{http_code}' \
+            -X POST "$TARGET_URL" \
+            -H "Authorization: Bearer $APK_DEPLOY_TOKEN" \
+            -H "Content-Type: application/vnd.android.package-archive" \
+            -H "X-Apk-Target: local" \
+            -H "X-Apk-Version: $VERSION" \
+            -H "X-Apk-Version-Code: $VCODE" \
+            -H "X-Apk-Sha256: $SHA256" \
+            -H "X-Apk-Notes-B64: $NOTES_B64" \
+            -H "X-Apk-Force: $FORCE_PUBLISH" \
+            --data-binary "@$OUT")"
+          cat /tmp/pub_resp.json
+          echo ""
+          if [ "$HTTP_CODE" -ne 200 ] && [ "$HTTP_CODE" -ne 201 ]; then
+            echo "::error::Publish failed with HTTP $HTTP_CODE"
+            exit 1
+          fi
+
+      - name: Upload GitHub Release backup (ledger-latest)
+        if: steps.check_secrets.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="ledger-v${{ steps.publish.outputs.version }}"
+          NOTES="자동 빌드 v${{ steps.publish.outputs.version }} (code ${{ steps.publish.outputs.vcode }}) · SHA-256: \`${{ steps.publish.outputs.sha256 }}\`"
+          gh release create "$TAG" delivery-ledger-local.apk \
+            --title "배달장부 로컬 v${{ steps.publish.outputs.version }}" \
+            --notes "$NOTES" 2>/dev/null || \
+          gh release upload "$TAG" delivery-ledger-local.apk --clobber
+
+      - name: Cleanup keystore
+        if: always()
+        run: |
+          rm -f delivery-ledger-android/release.keystore delivery-ledger-local.apk /tmp/pub_resp.json
