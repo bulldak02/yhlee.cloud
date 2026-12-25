@@ -34,6 +34,10 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-26 #39] `v2.1.25` (`versionCode 39`) 쿠팡 신규주문 OFF 토스트(`남은 배달 완료 후 운행을 종료합니다.`) 픽업 오인식 차단
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/LocalAccessibilityService.kt}`
+- **원인 및 수정**: 쿠팡 매장 이동 중 신규 주문을 끄면 하단에 뜨는 스낵바 문구 `"남은 배달 완료 후 운행을 종료합니다."`가 `classifyCtaText`에서 `배달완료` 포함으로 `DELIVER_COMPLETE` CTA로 오인되어 가짜 `픽업 완료 (0초)` 팝업이 뜨던 문제를 수정. `classifyCtaText`에서 서술형 안내 토스트(`남은배달`, `운행`, `종료`, `합니다`, `습니다`, `그만`)를 원천 제외하고, 쿠팡 `픽업` 화면(`고객님께 배달중` 미포함)에서는 `DELIVER_COMPLETE` 진입을 이중 차단.
+
 ### [2026-12-25 #38] `v2.1.24` (`versionCode 38`) 후면카메라 알림 사각지대 해소 & 바로 픽업 팝업 보강
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideTrackerService.kt,LocalAccessibilityService.kt,LocalLedgerDb.kt}}`
 - **원인 및 수정**:

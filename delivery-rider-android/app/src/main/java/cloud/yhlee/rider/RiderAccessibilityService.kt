@@ -881,6 +881,12 @@ class RiderAccessibilityService : AccessibilityService() {
             if (primary != null) {
                 when (primary.kind) {
                     CtaKind.DELIVER_COMPLETE -> {
+                        val isCoupangPickupScreen = pkg == PKG_COUPANG &&
+                            cleanLines.contains("픽업") &&
+                            !cleanJoined.contains("고객님께 배달중") &&
+                            !cleanJoined.contains("배달 완료 사진") &&
+                            !cleanJoined.contains("밀어서 배달 완료")
+                        if (isCoupangPickupScreen) return
                         val isDeliverySubmitScreen =
                             cleanJoined.contains("배달 완료 사진") || cleanJoined.contains("밀어서 배달 완료") ||
                                 cleanJoined.contains("직접 전달했나요")
@@ -1355,7 +1361,9 @@ class RiderAccessibilityService : AccessibilityService() {
             compact.contains("이력") || compact.contains("안내") || compact.contains("시간") ||
             compact.contains("건") || compact.contains("원") || compact.contains("까지") ||
             compact.contains("픽업전") || compact.contains("배달전") || compact.contains("도착전") ||
-            compact.contains("분전") || compact.contains("픽업후") || compact.contains("도착후")
+            compact.contains("분전") || compact.contains("픽업후") || compact.contains("도착후") ||
+            compact.contains("남은배달") || compact.contains("운행") || compact.contains("종료") ||
+            compact.contains("합니다") || compact.contains("습니다") || compact.contains("그만")
         ) return null
 
         return when {

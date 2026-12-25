@@ -36,6 +36,10 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-26 #42] `v1.7.25` (`versionCode 44`) 쿠팡 신규주문 OFF 토스트(`남은 배달 완료 후 운행을 종료합니다.`) 픽업 오인식 차단
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/RiderAccessibilityService.kt}`
+- **내용**: 로컬 `v2.1.25`와 동일하게 `classifyCtaText`에서 스낵바/안내 문구(`남은배달`, `운행`, `종료`, `합니다`, `습니다`, `그만`)를 제외하고 쿠팡 `픽업` 화면에서의 `DELIVER_COMPLETE` 오발동을 이중 차단.
+
 ### [2026-12-25 #41] `v1.7.24` (`versionCode 43`) 후면카메라 알림 사각지대 해소 & 바로 픽업 팝업 보강
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideService.kt,RiderAccessibilityService.kt,QueueDbHelper.kt}}`
 - **내용**: 로컬 `v2.1.24`와 동일하게 후면카메라 방위각 유지 30초→180초, 1차 예고 30m~확장, 지하차도/커브 허용 각도·정확도 완화, `[POPUP] CAM` 진단 로그 추가, 공유 카메라 양방향 중복 보호 및 바로 픽업(`WAIT_COOK` 미경유 즉시 픽업) 팝업 발동을 적용.
