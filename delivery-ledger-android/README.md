@@ -34,6 +34,12 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-25 #38] `v2.1.24` (`versionCode 38`) 후면카메라 알림 사각지대 해소 & 바로 픽업 팝업 보강
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideTrackerService.kt,LocalAccessibilityService.kt,LocalLedgerDb.kt}}`
+- **원인 및 수정**:
+  - **후면카메라 알림 미발동 해소**: ① 신호대기 30초 초과 시 주행 방위각(`heading`)이 소멸하던 제한을 **180초(3분)**로 연장하고 8m/8km/h부터 빠르게 복구 ② 교차로 회전 직후 90m 이내 사각지대를 없애기 위해 1차 예고 구간을 **`30~effectiveRadiusM`**으로 확장(120초 쿨다운 유지) ③ 지하차도·커브 구간 GPS 오차 대응(`accuracy <= 75m`, `relAngle <= 48°`, `camBearing <= 65°`, `speed >= 6km/h`) 및 `[POPUP] CAM` 진단 로그 추가 ④ 반대 방향 카메라가 좌표 근접으로 누락되지 않도록 공유 동기화 중복 기준을 동일 방향·22m로 정교화.
+  - **바로 픽업 팝업 보강**: 매장에 도착해 조리대기(`WAIT_COOK`)를 거치지 않고 곧장 픽업 완료(`DELIVERING` 미픽업 → `고객님께 배달중`/`전달지로 이동해주세요`)한 경우에도 `"픽업 완료 · 바로 픽업"` 3초 팝업이 정상 표시되도록 `allowPickupPopup` 허용.
+
 ### [2026-12-25 #37] `v2.1.23` (`versionCode 37`) 픽업·배달완료·단속카메라 팝업 미표시 근본 수정 (`TYPE_ACCESSIBILITY_OVERLAY`)
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{DeliveryEventPopup.kt,CameraAlertPopup.kt,LocalAccessibilityService.kt,MainActivity.kt}}`
 - **원인 및 수정**:

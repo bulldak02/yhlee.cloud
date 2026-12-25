@@ -181,6 +181,11 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2026-12-25 #107] 후면카메라 알림 사각지대 해소 & 바로 픽업 팝업 보강 (`v2.1.24` · `v1.7.24`)
+- **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideTrackerService.kt,LocalAccessibilityService.kt,LocalLedgerDb.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideService.kt,RiderAccessibilityService.kt,QueueDbHelper.kt}},README.md}`
+- **내용**: ① 후면카메라 주행 방위각 만료 30초→180초(신호대기 후 유지), 교차로 진입 사각지대(90m→30m) 해소, 커브·지하차도 허용 범위(`accuracy<=75m`, `relAngle<=48°`, `camBearing<=65°`, `speed>=6km/h`) 완화 및 `[POPUP] CAM` 덤프 로깅 추가 ② 공유 카메라 동기화 시 반대 방향 카메라 누락 방지 ③ 매장 도착 후 조리대기 없이 곧장 픽업한 경우에도 `픽업 완료 · 바로 픽업` 3.5초 팝업이 뜨도록 보강.
+- **검증**: GitHub `main` 푸시 후 `.github/workflows/android-release.yml` 클라우드 자동 서명 빌드 및 `https://delivery.yhlee.cloud` 자동 게시·무결성 검증.
+
 ### [2026-12-25 #106] 픽업·배달완료·후면카메라 팝업 미표시 근본 수정 (`TYPE_ACCESSIBILITY_OVERLAY`, `v2.1.23` · `v1.7.23`)
 - **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{DeliveryEventPopup.kt,CameraAlertPopup.kt,LocalAccessibilityService.kt,MainActivity.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{DeliveryEventPopup.kt,CameraAlertPopup.kt,RiderAccessibilityService.kt,MainActivity.kt}},README.md}`
 - **내용**: 실운행 덤프에서 `PICKUP`/`DELIVER` 감지는 정확히 성공(`shown=true`)했으나 실제 화면에 팝업이 보이지 않던 원인을 해결. ① `AccessibilityService` 호스트 기반 **`TYPE_ACCESSIBILITY_OVERLAY`** 최우선 사용으로 Android 12+ `HIDE_NON_SYSTEM_OVERLAY_WINDOWS`·비시각적 `applicationContext` 제약 우회(미연결 시 `WindowContext` + `TYPE_APPLICATION_OVERLAY` 폴백) ② `alpha=0f` 사전 애니메이션 투명 고착 제거(`alpha=1f` + `Animation_Toast` 3.5초) ③ 메인 스레드 동기 `addView` 실제 결과(`ok:a11y`/`ok:overlay`/`fail:...`)를 `[POPUP]` 로그 및 미리보기 토스트에 반영 ④ 마이페이지 배너 회전에 따른 동일 파싱 덤프 60초 1회 억제.

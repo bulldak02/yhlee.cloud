@@ -36,6 +36,10 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-25 #41] `v1.7.24` (`versionCode 43`) 후면카메라 알림 사각지대 해소 & 바로 픽업 팝업 보강
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideService.kt,RiderAccessibilityService.kt,QueueDbHelper.kt}}`
+- **내용**: 로컬 `v2.1.24`와 동일하게 후면카메라 방위각 유지 30초→180초, 1차 예고 30m~확장, 지하차도/커브 허용 각도·정확도 완화, `[POPUP] CAM` 진단 로그 추가, 공유 카메라 양방향 중복 보호 및 바로 픽업(`WAIT_COOK` 미경유 즉시 픽업) 팝업 발동을 적용.
+
 ### [2026-12-25 #40] `v1.7.23` (`versionCode 42`) 픽업·배달완료·단속카메라 팝업 미표시 근본 수정 (`TYPE_ACCESSIBILITY_OVERLAY`)
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{DeliveryEventPopup.kt,CameraAlertPopup.kt,RiderAccessibilityService.kt,MainActivity.kt}}`
 - **내용**: 로컬 `v2.1.23`과 동일하게 `AccessibilityService` 기반 `TYPE_ACCESSIBILITY_OVERLAY` 최우선 렌더링(Android 12+ 배달앱 오버레이 숨김 우회), `createWindowContext` 폴백, `alpha=1f` + `Animation_Toast` 즉시 표시(3.5초), 실제 `wm.addView` 결과(`lastShowDetail`) 로깅 및 마이페이지 동일 파싱 덤프 60초 1회 억제를 적용.

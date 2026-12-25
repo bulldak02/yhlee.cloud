@@ -914,7 +914,9 @@ class LocalAccessibilityService : AccessibilityService() {
                         val isDeliverySubmitScreen =
                             cleanJoined.contains("배달 완료 사진") || cleanJoined.contains("밀어서 배달 완료") ||
                                 cleanJoined.contains("직접 전달했나요")
-                        val wasCookWait = RideStateBus.snapshot().phase == RidePhase.WAIT_COOK
+                        val curSnap = RideStateBus.snapshot()
+                        val wasCookWait = curSnap.phase == RidePhase.WAIT_COOK
+                        val wasHeadingToStore = curSnap.phase == RidePhase.DELIVERING && !RideStateBus.hasPickedUpCurrentOrder()
                         val individualCookSec = if (wasCookWait && cookWaitEnteredAtMs > 0L) {
                             ((System.currentTimeMillis() - cookWaitEnteredAtMs) / 1000L).coerceAtLeast(0L)
                         } else {
@@ -933,7 +935,7 @@ class LocalAccessibilityService : AccessibilityService() {
                             fromButtonClick = false,
                             markPickedUp = true,
                             bypassClickHold = wasCookWait || orderChanged,
-                            allowPickupPopup = false
+                            allowPickupPopup = !isDeliverySubmitScreen && (wasCookWait || wasHeadingToStore)
                         )
                         if (!isDeliverySubmitScreen) {
                             handleEventPopupForOutcome(outcome, label, storeName = popupStore, cookWaitOverrideSec = individualCookSec)
@@ -1029,7 +1031,9 @@ class LocalAccessibilityService : AccessibilityService() {
 
         // 2-b) 슬라이드·QR 픽업 직후 '전달지로 이동해주세요' / '고객님께 배달중' 상태 헤더가 뜨는 경우 → 즉시 배달중(DELIVERING)
         if (DELIVERING_STATUS_MARKERS.any { cleanJoined.contains(it) }) {
-            val wasCookWait = RideStateBus.snapshot().phase == RidePhase.WAIT_COOK
+            val curSnap = RideStateBus.snapshot()
+            val wasCookWait = curSnap.phase == RidePhase.WAIT_COOK
+            val wasHeadingToStore = curSnap.phase == RidePhase.DELIVERING && !RideStateBus.hasPickedUpCurrentOrder()
             val individualCookSec = if (wasCookWait && cookWaitEnteredAtMs > 0L) {
                 ((System.currentTimeMillis() - cookWaitEnteredAtMs) / 1000L).coerceAtLeast(0L)
             } else {
@@ -1044,7 +1048,8 @@ class LocalAccessibilityService : AccessibilityService() {
                 platformLabel = label,
                 fromButtonClick = false,
                 markPickedUp = true,
-                bypassClickHold = wasCookWait || orderChanged
+                bypassClickHold = wasCookWait || orderChanged,
+                allowPickupPopup = wasCookWait || wasHeadingToStore
             )
             handleEventPopupForOutcome(outcome, label, storeName = popupStore, cookWaitOverrideSec = individualCookSec)
             if (outcome.changed) {

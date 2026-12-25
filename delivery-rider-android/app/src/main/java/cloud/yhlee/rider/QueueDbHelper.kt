@@ -210,9 +210,10 @@ class QueueDbHelper(context: Context) : SQLiteOpenHelper(context, "rider_queue.d
             for (item in items) {
                 if (item.lat !in 32.5..39.2 || item.lng !in 124.0..132.5) continue
                 var dup = false
+                val dirTrim = item.direction.trim().take(40)
                 wdb.rawQuery(
-                    "SELECT id FROM rear_cameras WHERE ABS(lat - ?) < 0.00045 AND ABS(lng - ?) < 0.00055 LIMIT 1",
-                    arrayOf(item.lat.toString(), item.lng.toString())
+                    "SELECT id FROM rear_cameras WHERE ABS(lat - ?) < 0.00020 AND ABS(lng - ?) < 0.00025 AND direction = ? LIMIT 1",
+                    arrayOf(item.lat.toString(), item.lng.toString(), dirTrim)
                 ).use { c ->
                     dup = c.moveToFirst()
                 }
