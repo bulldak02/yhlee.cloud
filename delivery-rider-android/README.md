@@ -36,6 +36,10 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-25 #40] `v1.7.23` (`versionCode 42`) 픽업·배달완료·단속카메라 팝업 미표시 근본 수정 (`TYPE_ACCESSIBILITY_OVERLAY`)
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{DeliveryEventPopup.kt,CameraAlertPopup.kt,RiderAccessibilityService.kt,MainActivity.kt}}`
+- **내용**: 로컬 `v2.1.23`과 동일하게 `AccessibilityService` 기반 `TYPE_ACCESSIBILITY_OVERLAY` 최우선 렌더링(Android 12+ 배달앱 오버레이 숨김 우회), `createWindowContext` 폴백, `alpha=1f` + `Animation_Toast` 즉시 표시(3.5초), 실제 `wm.addView` 결과(`lastShowDetail`) 로깅 및 마이페이지 동일 파싱 덤프 60초 1회 억제를 적용.
+
 ### [2026-12-25 #39] `v1.7.22` (`versionCode 41`) 배민 수익 파밍·비운행 화면 보호·2단계 전달완료·2콜 개별 조리대기 전면 보강
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/RiderAccessibilityService.kt}`
 - **내용**: 로컬 `v2.1.22`와 동일하게 ① 배민 `배달내역` 과거 `전달완료` 배지로 인한 `배달중`/유령완료 오작동 차단(`isStrictNonRideScreen`) ② 배민 06:00 운행일 경계·`마이페이지` 탭 550ms 레이스 가드 및 기본 `오늘` 탭 정상 파밍 ③ 배민 `배달완료/배달료` 배너 및 지도 `오늘 수입` 실시간 서버 동기화 보강 ④ 배민 2단계 `전달 완료` 확인창·시트 접힘 주문 전환·2콜 개별 조리대기시간 계산 및 배민 대기화면 덤프 60초 1회 억제를 적용.

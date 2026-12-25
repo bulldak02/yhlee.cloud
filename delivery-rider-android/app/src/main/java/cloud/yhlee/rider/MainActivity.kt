@@ -2202,43 +2202,46 @@ class MainActivity : AppCompatActivity() {
                 when {
                     picked.startsWith("🪟") -> showHudOpacityDialog()
                     picked.startsWith("👀") -> {
-                        if (!Settings.canDrawOverlays(this)) {
-                            toast("배민·쿠팡 앱 위에 팝업을 띄우려면 '다른 앱 위에 표시' 권한을 허용해 주세요.")
-                            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-                        } else {
-                            CameraAlertPopup.show(
-                                context = applicationContext,
-                                roadName = "한빛지하차도 (일산방면)",
-                                distanceM = 200,
-                                speedLimit = 50,
-                                currentSpeedKmh = 48,
-                                urgent = false,
-                                durationMs = 2_200L
-                            )
+                        val ok = CameraAlertPopup.show(
+                            context = this,
+                            roadName = "한빛지하차도 (일산방면)",
+                            distanceM = 200,
+                            speedLimit = 50,
+                            currentSpeedKmh = 48,
+                            urgent = false,
+                            durationMs = 2_400L
+                        )
+                        if (!ok) {
+                            toast("팝업 표시 실패 (${CameraAlertPopup.lastShowDetail}) · '다른 앱 위에 표시' 권한을 확인해 주세요.")
+                            if (!Settings.canDrawOverlays(this)) {
+                                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                            }
                         }
                     }
                     picked.startsWith("🍳") -> {
-                        if (!Settings.canDrawOverlays(this)) {
-                            toast("배민·쿠팡 앱 위에 팝업을 띄우려면 '다른 앱 위에 표시' 권한을 허용해 주세요.")
-                            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                        val ok = DeliveryEventPopup.showPickupComplete(
+                            context = this,
+                            platformLabel = "배민",
+                            cookWaitSec = 205L,
+                            storeName = "샘플 피자점",
+                            durationMs = 3_500L
+                        )
+                        if (!ok) {
+                            toast("팝업 표시 실패 (${DeliveryEventPopup.lastShowDetail}) · '다른 앱 위에 표시' 권한을 확인해 주세요.")
+                            if (!Settings.canDrawOverlays(this)) {
+                                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                            }
                         } else {
-                            DeliveryEventPopup.showPickupComplete(
-                                context = applicationContext,
-                                platformLabel = "배민",
-                                cookWaitSec = 205L,
-                                storeName = "샘플 피자점",
-                                durationMs = 3_000L
-                            )
                             uiHandler.postDelayed({
                                 DeliveryEventPopup.showDeliveryComplete(
-                                    context = applicationContext,
+                                    context = this,
                                     platformLabel = "쿠팡",
                                     feeWon = 4390,
                                     completedOrders = 12,
                                     storeName = "샘플 치킨점",
-                                    durationMs = 3_000L
+                                    durationMs = 3_500L
                                 )
-                            }, 3_300L)
+                            }, 3_700L)
                         }
                     }
                     picked.startsWith("↩️") && latestUserCam != null -> {

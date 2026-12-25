@@ -181,6 +181,11 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2026-12-25 #106] 픽업·배달완료·후면카메라 팝업 미표시 근본 수정 (`TYPE_ACCESSIBILITY_OVERLAY`, `v2.1.23` · `v1.7.23`)
+- **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{DeliveryEventPopup.kt,CameraAlertPopup.kt,LocalAccessibilityService.kt,MainActivity.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{DeliveryEventPopup.kt,CameraAlertPopup.kt,RiderAccessibilityService.kt,MainActivity.kt}},README.md}`
+- **내용**: 실운행 덤프에서 `PICKUP`/`DELIVER` 감지는 정확히 성공(`shown=true`)했으나 실제 화면에 팝업이 보이지 않던 원인을 해결. ① `AccessibilityService` 호스트 기반 **`TYPE_ACCESSIBILITY_OVERLAY`** 최우선 사용으로 Android 12+ `HIDE_NON_SYSTEM_OVERLAY_WINDOWS`·비시각적 `applicationContext` 제약 우회(미연결 시 `WindowContext` + `TYPE_APPLICATION_OVERLAY` 폴백) ② `alpha=0f` 사전 애니메이션 투명 고착 제거(`alpha=1f` + `Animation_Toast` 3.5초) ③ 메인 스레드 동기 `addView` 실제 결과(`ok:a11y`/`ok:overlay`/`fail:...`)를 `[POPUP]` 로그 및 미리보기 토스트에 반영 ④ 마이페이지 배너 회전에 따른 동일 파싱 덤프 60초 1회 억제.
+- **검증**: GitHub `main` 푸시 후 `.github/workflows/android-release.yml` 클라우드 자동 서명 빌드 및 `https://delivery.yhlee.cloud` 자동 게시·무결성 검증.
+
 ### [2026-12-25 #105] 배민 수익 파밍·비운행 화면 보호·2단계 전달완료·2콜 개별 조리대기 전면 보강 (`v2.1.22` · `v1.7.22`)
 - **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{LocalAccessibilityService.kt,LocalLedgerDb.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/RiderAccessibilityService.kt},README.md}`
 - **내용**: ① 배민 `배달내역` 과거 완료 행의 `전달완료` 배지가 CTA로 잡혀 `배달중`·유령 완료(+1건)를 유발하던 비운행 보호 구멍을 `isStrictNonRideScreen`으로 원천 차단 ② 배민 06:00 운행일 경계(`baeminBusinessDate`), `마이페이지` 탭 550ms 레이스 가드, `배달내역`·지도 `오늘 수입` 교차검증 및 기본 `오늘` 탭 수집 복구 ③ 배민 `배달완료/배달료` 배너 및 지도 `오늘 수입` 증가분으로 당일 수익 실시간 자동 보강(공식 합계 승격 지원) ④ 배민 1차/2차 `전달 완료` 확인창 분리(1.8초 폴백), 시트 접힘 주문 전환 감지, 2콜 개별 조리대기시간 계산, 배민 대기화면 덤프 60초 1회 억제.

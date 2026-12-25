@@ -34,6 +34,13 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-25 #37] `v2.1.23` (`versionCode 37`) 픽업·배달완료·단속카메라 팝업 미표시 근본 수정 (`TYPE_ACCESSIBILITY_OVERLAY`)
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{DeliveryEventPopup.kt,CameraAlertPopup.kt,LocalAccessibilityService.kt,MainActivity.kt}}`
+- **원인 및 수정**:
+  - **Android 12+ 오버레이 숨김 및 비시각적 컨텍스트 해결**: 기존 `applicationContext` + `TYPE_APPLICATION_OVERLAY` 조합이 배달앱의 `HIDE_NON_SYSTEM_OVERLAY_WINDOWS` 보호 화면이나 비시각적 컨텍스트에서 묵묵히 숨겨지거나 실패해도 `shown=true`를 먼저 반환하던 문제를 해결. `AccessibilityService` 연결 시 **`TYPE_ACCESSIBILITY_OVERLAY`**를 최우선 사용하고 미연결 시 Android 11+ `createWindowContext` 기반 `TYPE_APPLICATION_OVERLAY`로 폴백하며, 추가·제거 시 동일 `WindowManager` 인스턴스를 사용.
+  - **`alpha=0f` 투명 고착 제거**: 루트 오버레이 뷰의 `alpha=0f` 사전 애니메이션을 제거하고 즉시 `alpha=1f` + 네이티브 `Animation_Toast`(3.5초)로 표시, 메인 스레드 동기 실행으로 실제 `wm.addView` 성공 여부와 상세 결과(`ok:a11y` / `ok:overlay` / `fail:...`)를 `[POPUP]` 덤프 및 미리보기에 정확히 기록.
+  - **배민 마이페이지 반복 덤프 억제**: 배너 슬라이드(1/4~4/4)로 동일 일자 파싱 덤프가 3.5초마다 쌓이던 문제를 60초당 1회로 억제.
+
 ### [2026-12-25 #36] `v2.1.22` (`versionCode 36`) 배민 수익 파밍·비운행 화면 보호·2단계 전달완료·2콜 개별 조리대기 전면 보강
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{LocalAccessibilityService.kt,LocalLedgerDb.kt}}`
 - **원인 및 수정**:

@@ -5,29 +5,43 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.TextUtils
+import android.view.Display
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.lang.ref.WeakReference
 
 /**
- * 배민·쿠팡·내비 앱 위 상단에 2초간 띄웠다가 부드럽게 사라지는 후면단속카메라 경고 팝업.
- * - FLAG_NOT_TOUCHABLE | FLAG_NOT_FOCUSABLE: 배달 콜 수락·지도 터치를 전혀 방해하지 않음
- * - 미니 HUD가 꺼져 있어도 '다른 앱 위에 표시' 권한만 있으면 독립 동작
+ * 배민·쿠팡·내비 앱 위 상단에 2.4초간 띄웠다가 사라지는 후면단속카메라 경고 팝업.
+ * - AccessibilityService 연결 시 TYPE_ACCESSIBILITY_OVERLAY 우선 사용(배달앱 오버레이 숨김 우회)
+ * - 미연결 시 Android 11+ WindowContext + TYPE_APPLICATION_OVERLAY 폴백
+ * - 즉시 alpha=1f + Animation_Toast로 렌더링해 투명 고착 방지
  */
 object CameraAlertPopup {
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile
+    private var accessibilityHostRef: WeakReference<Context>? = null
+    @Volatile
     private var activeView: View? = null
+    @Volatile
+    private var activeWm: WindowManager? = null
+    @Volatile
+    var lastShowDetail: String = ""
+        private set
     private var dismissRunnable: Runnable? = null
-    private var forceRemoveRunnable: Runnable? = null
+
+    fun setAccessibilityHost(serviceContext: Context?) {
+        accessibilityHostRef = if (serviceContext != null) WeakReference(serviceContext) else null
+    }
 
     fun isShowing(): Boolean = activeView != null
 
@@ -38,28 +52,44 @@ object CameraAlertPopup {
         speedLimit: Int,
         currentSpeedKmh: Int = 0,
         urgent: Boolean = false,
-        durationMs: Long = 2_200L
+        durationMs: Long = 2_400L
     ): Boolean {
         val appCtx = context.applicationContext
-        if (!Settings.canDrawOverlays(appCtx)) return false
         val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
-        if (pm != null && !pm.isInteractive) return false
-
-        mainHandler.post {
-            showOnMain(appCtx, roadName, distanceM, speedLimit, currentSpeedKmh, urgent, durationMs)
+        if (pm != null && !pm.isInteractive) {
+            lastShowDetail = "skip:screen_off"
+            return false
         }
-        return true
+        if (accessibilityHostRef?.get() == null && !Settings.canDrawOverlays(appCtx)) {
+            lastShowDetail = "skip:no_overlay_perm"
+            return false
+        }
+
+        val showAction = {
+            showOnMain(context, appCtx, roadName, distanceM, speedLimit, currentSpeedKmh, urgent, durationMs)
+        }
+        return if (Looper.myLooper() == Looper.getMainLooper()) {
+            showAction()
+        } else {
+            mainHandler.post { showAction() }
+            true
+        }
     }
 
     fun dismiss(context: Context) {
-        val appCtx = context.applicationContext
-        mainHandler.post {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
             cancelTimers()
-            removeActiveView(appCtx)
+            removeActiveView()
+        } else {
+            mainHandler.post {
+                cancelTimers()
+                removeActiveView()
+            }
         }
     }
 
     private fun showOnMain(
+        callerCtx: Context,
         appCtx: Context,
         roadName: String,
         distanceM: Int,
@@ -67,19 +97,87 @@ object CameraAlertPopup {
         currentSpeedKmh: Int,
         urgent: Boolean,
         durationMs: Long
-    ) {
+    ): Boolean {
         cancelTimers()
-        removeActiveView(appCtx)
+        removeActiveView()
 
-        val wm = appCtx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
-        val card = buildPopupView(appCtx, roadName, distanceM, speedLimit, currentSpeedKmh, urgent)
-
-        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_PHONE
+        val errors = ArrayList<String>(3)
+        val a11yCtx = accessibilityHostRef?.get()
+        if (a11yCtx != null) {
+            val res = tryAddOverlay(
+                uiCtx = a11yCtx,
+                overlayType = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                roadName = roadName,
+                distanceM = distanceM,
+                speedLimit = speedLimit,
+                currentSpeedKmh = currentSpeedKmh,
+                urgent = urgent,
+                durationMs = durationMs,
+                tag = "a11y"
+            )
+            if (res == null) return true
+            errors.add(res)
         }
+
+        if (Settings.canDrawOverlays(appCtx)) {
+            val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            } else {
+                @Suppress("DEPRECATION")
+                WindowManager.LayoutParams.TYPE_PHONE
+            }
+            val winCtx = createOverlayContext(appCtx, callerCtx, overlayType)
+            val res = tryAddOverlay(
+                uiCtx = winCtx,
+                overlayType = overlayType,
+                roadName = roadName,
+                distanceM = distanceM,
+                speedLimit = speedLimit,
+                currentSpeedKmh = currentSpeedKmh,
+                urgent = urgent,
+                durationMs = durationMs,
+                tag = "overlay"
+            )
+            if (res == null) return true
+            errors.add(res)
+        } else if (errors.isEmpty()) {
+            errors.add("no_overlay_perm")
+        }
+
+        lastShowDetail = "fail:${errors.joinToString("|")}"
+        return false
+    }
+
+    private fun createOverlayContext(appCtx: Context, callerCtx: Context, overlayType: Int): Context {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val winCtx = runCatching {
+                val dm = appCtx.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+                val display = dm?.getDisplay(Display.DEFAULT_DISPLAY)
+                if (display != null) {
+                    appCtx.createDisplayContext(display).createWindowContext(overlayType, null)
+                } else {
+                    null
+                }
+            }.getOrNull()
+            if (winCtx != null) return winCtx
+        }
+        return callerCtx
+    }
+
+    private fun tryAddOverlay(
+        uiCtx: Context,
+        overlayType: Int,
+        roadName: String,
+        distanceM: Int,
+        speedLimit: Int,
+        currentSpeedKmh: Int,
+        urgent: Boolean,
+        durationMs: Long,
+        tag: String
+    ): String? {
+        val wm = uiCtx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+            ?: return "$tag:no_wm"
+        val card = buildPopupView(uiCtx, roadName, distanceM, speedLimit, currentSpeedKmh, urgent)
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -90,39 +188,26 @@ object CameraAlertPopup {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = dp(appCtx, 74)
+            y = dp(uiCtx, 88)
+            windowAnimations = android.R.style.Animation_Toast
         }
 
-        val added = runCatching {
+        val err = runCatching {
             wm.addView(card, lp)
-            true
-        }.getOrDefault(false)
-        if (!added) return
+            null
+        }.getOrElse { e ->
+            "$tag:${e.javaClass.simpleName}:${e.message?.take(40).orEmpty()}"
+        }
+        if (err != null) return err
 
         activeView = card
-        val slideOffset = -dp(appCtx, 18).toFloat()
-        card.alpha = 0f
-        card.translationY = slideOffset
-        card.animate()
-            .alpha(1f)
-            .translationY(0f)
-            .setDuration(160L)
-            .start()
+        activeWm = wm
+        lastShowDetail = "ok:$tag"
 
-        val hideRun = Runnable {
-            val target = activeView ?: return@Runnable
-            target.animate()
-                .alpha(0f)
-                .translationY(slideOffset)
-                .setDuration(220L)
-                .withEndAction { removeActiveView(appCtx) }
-                .start()
-            val fallback = Runnable { removeActiveView(appCtx) }
-            forceRemoveRunnable = fallback
-            mainHandler.postDelayed(fallback, 320L)
-        }
+        val hideRun = Runnable { removeActiveView() }
         dismissRunnable = hideRun
         mainHandler.postDelayed(hideRun, durationMs.coerceIn(1_200L, 4_500L))
+        return null
     }
 
     private fun buildPopupView(
@@ -136,17 +221,18 @@ object CameraAlertPopup {
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            visibility = View.VISIBLE
+            alpha = 1f
             setPadding(dp(ctx, 14), dp(ctx, 10), dp(ctx, 18), dp(ctx, 10))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(ctx, 20).toFloat()
-                setColor(Color.parseColor(if (urgent) "#EE7F1D1D" else "#EC0F172A"))
+                setColor(Color.parseColor(if (urgent) "#F57F1D1D" else "#F20F172A"))
                 setStroke(dp(ctx, 2), Color.parseColor(if (urgent) "#F87171" else "#F59E0B"))
             }
-            elevation = dp(ctx, 10).toFloat()
+            elevation = dp(ctx, 12).toFloat()
         }
 
-        // 좌측: 한국 도로 제한속도 표지판 스타일 원형 배지
         val badgeSize = dp(ctx, 48)
         val signView = TextView(ctx).apply {
             text = "${speedLimit.coerceIn(20, 120)}"
@@ -165,7 +251,6 @@ object CameraAlertPopup {
         }
         root.addView(signView)
 
-        // 우측: 거리·경고 타이틀 + 도로명/현재속도
         val textCol = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
@@ -206,18 +291,18 @@ object CameraAlertPopup {
     private fun cancelTimers() {
         dismissRunnable?.let { mainHandler.removeCallbacks(it) }
         dismissRunnable = null
-        forceRemoveRunnable?.let { mainHandler.removeCallbacks(it) }
-        forceRemoveRunnable = null
     }
 
-    private fun removeActiveView(appCtx: Context) {
+    private fun removeActiveView() {
         val v = activeView ?: return
+        val wm = activeWm
         activeView = null
-        runCatching { v.animate().cancel() }
-        val wm = appCtx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
-        runCatching {
-            if (v.isAttachedToWindow) wm.removeViewImmediate(v)
-            else wm.removeView(v)
+        activeWm = null
+        if (wm != null) {
+            runCatching {
+                if (v.isAttachedToWindow) wm.removeViewImmediate(v)
+                else wm.removeView(v)
+            }
         }
     }
 

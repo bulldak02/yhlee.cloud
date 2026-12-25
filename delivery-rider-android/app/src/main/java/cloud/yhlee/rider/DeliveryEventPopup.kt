@@ -5,48 +5,70 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.TextUtils
+import android.view.Display
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.lang.ref.WeakReference
 import java.text.NumberFormat
 import java.util.Locale
 
 /**
- * 배민·쿠팡 앱 위 상단에 3초간 띄웠다가 부드럽게 사라지는 픽업완료(조리대기시간) / 배달완료(가격) 팝업.
- * - FLAG_NOT_TOUCHABLE | FLAG_NOT_FOCUSABLE: 배달 앱 터치·슬라이드를 전혀 방해하지 않음
- * - 후면카메라 경고 팝업이 표시 중이면 겹치지 않도록 아래로 자동 배치
+ * 배민·쿠팡 앱 위 상단에 3초간 띄웠다가 사라지는 픽업완료(조리대기시간) / 배달완료(가격) 팝업.
+ * - AccessibilityService 연결 시 TYPE_ACCESSIBILITY_OVERLAY를 최우선 사용해
+ *   Android 12+ HIDE_NON_SYSTEM_OVERLAY_WINDOWS(배달앱 오버레이 숨김)와 non-visual applicationContext 제약을 우회.
+ * - 미연결 시 Android 11+ WindowContext + TYPE_APPLICATION_OVERLAY로 폴백.
+ * - alpha=0f 애니메이션 스턱 방지를 위해 즉시 alpha=1f + Animation_Toast로 렌더링.
  */
 object DeliveryEventPopup {
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile
+    private var accessibilityHostRef: WeakReference<Context>? = null
+    @Volatile
     private var activeView: View? = null
+    @Volatile
+    private var activeWm: WindowManager? = null
     @Volatile
     private var activeIsDelivery: Boolean = false
     @Volatile
     private var activeShownAtMs: Long = 0L
+    @Volatile
+    var lastShowDetail: String = ""
+        private set
     private var dismissRunnable: Runnable? = null
-    private var forceRemoveRunnable: Runnable? = null
+
+    fun setAccessibilityHost(serviceContext: Context?) {
+        accessibilityHostRef = if (serviceContext != null) WeakReference(serviceContext) else null
+    }
 
     fun showPickupComplete(
         context: Context,
         platformLabel: String,
         cookWaitSec: Long,
         storeName: String = "",
-        durationMs: Long = 3_000L
+        durationMs: Long = 3_500L
     ): Boolean {
         val appCtx = context.applicationContext
-        if (!Settings.canDrawOverlays(appCtx)) return false
         val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
-        if (pm != null && !pm.isInteractive) return false
+        if (pm != null && !pm.isInteractive) {
+            lastShowDetail = "skip:screen_off"
+            return false
+        }
         if (activeView != null && activeIsDelivery && System.currentTimeMillis() - activeShownAtMs < 2_800L) {
+            lastShowDetail = "skip:delivery_protected"
+            return false
+        }
+        if (accessibilityHostRef?.get() == null && !Settings.canDrawOverlays(appCtx)) {
+            lastShowDetail = "skip:no_overlay_perm"
             return false
         }
 
@@ -60,23 +82,29 @@ object DeliveryEventPopup {
             "$cleanPlat · 배달중으로 전환되었습니다"
         }
 
-        mainHandler.post {
+        val showAction = {
             showOnMain(
+                callerCtx = context,
                 appCtx = appCtx,
                 badgeText = "픽업",
                 badgeBgHex = "#F59E0B",
                 badgeTextHex = "#0F172A",
-                cardBgHex = "#EE1F1909",
-                borderHex = "#F59E0B",
+                cardBgHex = "#F51F1909",
+                borderHex = "#FBBF24",
                 titleColorHex = "#FDE68A",
-                subColorHex = "#F1F5F9",
+                subColorHex = "#F8FAFC",
                 title = title,
                 subtitle = sub,
                 durationMs = durationMs,
                 isDelivery = false
             )
         }
-        return true
+        return if (Looper.myLooper() == Looper.getMainLooper()) {
+            showAction()
+        } else {
+            mainHandler.post { showAction() }
+            true
+        }
     }
 
     fun showDeliveryComplete(
@@ -85,12 +113,18 @@ object DeliveryEventPopup {
         feeWon: Int,
         completedOrders: Int,
         storeName: String = "",
-        durationMs: Long = 3_000L
+        durationMs: Long = 3_500L
     ): Boolean {
         val appCtx = context.applicationContext
-        if (!Settings.canDrawOverlays(appCtx)) return false
         val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
-        if (pm != null && !pm.isInteractive) return false
+        if (pm != null && !pm.isInteractive) {
+            lastShowDetail = "skip:screen_off"
+            return false
+        }
+        if (accessibilityHostRef?.get() == null && !Settings.canDrawOverlays(appCtx)) {
+            lastShowDetail = "skip:no_overlay_perm"
+            return false
+        }
 
         val wonFmt = NumberFormat.getNumberInstance(Locale.KOREA)
         val title = when {
@@ -107,34 +141,45 @@ object DeliveryEventPopup {
             else -> "$cleanPlat · $countPart"
         }
 
-        mainHandler.post {
+        val showAction = {
             showOnMain(
+                callerCtx = context,
                 appCtx = appCtx,
                 badgeText = "완료",
                 badgeBgHex = "#10B981",
                 badgeTextHex = "#FFFFFF",
-                cardBgHex = "#EE06281E",
+                cardBgHex = "#F506281E",
                 borderHex = "#34D399",
                 titleColorHex = "#A7F3D0",
-                subColorHex = "#E2E8F0",
+                subColorHex = "#F1F5F9",
                 title = title,
                 subtitle = sub,
                 durationMs = durationMs,
                 isDelivery = true
             )
         }
-        return true
+        return if (Looper.myLooper() == Looper.getMainLooper()) {
+            showAction()
+        } else {
+            mainHandler.post { showAction() }
+            true
+        }
     }
 
     fun dismiss(context: Context) {
-        val appCtx = context.applicationContext
-        mainHandler.post {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
             cancelTimers()
-            removeActiveView(appCtx)
+            removeActiveView()
+        } else {
+            mainHandler.post {
+                cancelTimers()
+                removeActiveView()
+            }
         }
     }
 
     private fun showOnMain(
+        callerCtx: Context,
         appCtx: Context,
         badgeText: String,
         badgeBgHex: String,
@@ -147,16 +192,114 @@ object DeliveryEventPopup {
         subtitle: String,
         durationMs: Long,
         isDelivery: Boolean
-    ) {
+    ): Boolean {
         if (!isDelivery && activeView != null && activeIsDelivery && System.currentTimeMillis() - activeShownAtMs < 2_800L) {
-            return
+            lastShowDetail = "skip:delivery_protected"
+            return false
         }
         cancelTimers()
-        removeActiveView(appCtx)
+        removeActiveView()
 
-        val wm = appCtx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
+        val topOffsetDp = if (CameraAlertPopup.isShowing()) 172 else 96
+        val errors = ArrayList<String>(3)
+
+        // 1순위: AccessibilityService 컨텍스트의 TYPE_ACCESSIBILITY_OVERLAY
+        val a11yCtx = accessibilityHostRef?.get()
+        if (a11yCtx != null) {
+            val res = tryAddOverlay(
+                uiCtx = a11yCtx,
+                overlayType = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                topOffsetDp = topOffsetDp,
+                badgeText = badgeText,
+                badgeBgHex = badgeBgHex,
+                badgeTextHex = badgeTextHex,
+                cardBgHex = cardBgHex,
+                borderHex = borderHex,
+                titleColorHex = titleColorHex,
+                subColorHex = subColorHex,
+                title = title,
+                subtitle = subtitle,
+                durationMs = durationMs,
+                isDelivery = isDelivery,
+                tag = "a11y"
+            )
+            if (res == null) return true
+            errors.add(res)
+        }
+
+        // 2순위: TYPE_APPLICATION_OVERLAY (Android 11+ Visual WindowContext 우선)
+        if (Settings.canDrawOverlays(appCtx)) {
+            val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            } else {
+                @Suppress("DEPRECATION")
+                WindowManager.LayoutParams.TYPE_PHONE
+            }
+            val winCtx = createOverlayContext(appCtx, callerCtx, overlayType)
+            val res = tryAddOverlay(
+                uiCtx = winCtx,
+                overlayType = overlayType,
+                topOffsetDp = topOffsetDp,
+                badgeText = badgeText,
+                badgeBgHex = badgeBgHex,
+                badgeTextHex = badgeTextHex,
+                cardBgHex = cardBgHex,
+                borderHex = borderHex,
+                titleColorHex = titleColorHex,
+                subColorHex = subColorHex,
+                title = title,
+                subtitle = subtitle,
+                durationMs = durationMs,
+                isDelivery = isDelivery,
+                tag = "overlay"
+            )
+            if (res == null) return true
+            errors.add(res)
+        } else if (errors.isEmpty()) {
+            errors.add("no_overlay_perm")
+        }
+
+        lastShowDetail = "fail:${errors.joinToString("|")}"
+        return false
+    }
+
+    private fun createOverlayContext(appCtx: Context, callerCtx: Context, overlayType: Int): Context {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val winCtx = runCatching {
+                val dm = appCtx.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+                val display = dm?.getDisplay(Display.DEFAULT_DISPLAY)
+                if (display != null) {
+                    appCtx.createDisplayContext(display).createWindowContext(overlayType, null)
+                } else {
+                    null
+                }
+            }.getOrNull()
+            if (winCtx != null) return winCtx
+        }
+        return callerCtx
+    }
+
+    private fun tryAddOverlay(
+        uiCtx: Context,
+        overlayType: Int,
+        topOffsetDp: Int,
+        badgeText: String,
+        badgeBgHex: String,
+        badgeTextHex: String,
+        cardBgHex: String,
+        borderHex: String,
+        titleColorHex: String,
+        subColorHex: String,
+        title: String,
+        subtitle: String,
+        durationMs: Long,
+        isDelivery: Boolean,
+        tag: String
+    ): String? {
+        val wm = uiCtx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+            ?: return "$tag:no_wm"
         val card = buildPopupView(
-            ctx = appCtx,
+            ctx = uiCtx,
             badgeText = badgeText,
             badgeBgHex = badgeBgHex,
             badgeTextHex = badgeTextHex,
@@ -167,14 +310,6 @@ object DeliveryEventPopup {
             title = title,
             subtitle = subtitle
         )
-
-        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_PHONE
-        }
-        val topOffsetDp = if (CameraAlertPopup.isShowing()) 152 else 74
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -185,41 +320,28 @@ object DeliveryEventPopup {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = dp(appCtx, topOffsetDp)
+            y = dp(uiCtx, topOffsetDp)
+            windowAnimations = android.R.style.Animation_Toast
         }
 
-        val added = runCatching {
+        val err = runCatching {
             wm.addView(card, lp)
-            true
-        }.getOrDefault(false)
-        if (!added) return
+            null
+        }.getOrElse { e ->
+            "$tag:${e.javaClass.simpleName}:${e.message?.take(40).orEmpty()}"
+        }
+        if (err != null) return err
 
         activeView = card
+        activeWm = wm
         activeIsDelivery = isDelivery
         activeShownAtMs = System.currentTimeMillis()
-        val slideOffset = -dp(appCtx, 18).toFloat()
-        card.alpha = 0f
-        card.translationY = slideOffset
-        card.animate()
-            .alpha(1f)
-            .translationY(0f)
-            .setDuration(160L)
-            .start()
+        lastShowDetail = "ok:$tag"
 
-        val hideRun = Runnable {
-            val target = activeView ?: return@Runnable
-            target.animate()
-                .alpha(0f)
-                .translationY(slideOffset)
-                .setDuration(220L)
-                .withEndAction { removeActiveView(appCtx) }
-                .start()
-            val fallback = Runnable { removeActiveView(appCtx) }
-            forceRemoveRunnable = fallback
-            mainHandler.postDelayed(fallback, 320L)
-        }
+        val hideRun = Runnable { removeActiveView() }
         dismissRunnable = hideRun
-        mainHandler.postDelayed(hideRun, durationMs.coerceIn(1_500L, 5_000L))
+        mainHandler.postDelayed(hideRun, durationMs.coerceIn(1_500L, 5_500L))
+        return null
     }
 
     private fun buildPopupView(
@@ -237,21 +359,23 @@ object DeliveryEventPopup {
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(ctx, 14), dp(ctx, 11), dp(ctx, 18), dp(ctx, 11))
+            visibility = View.VISIBLE
+            alpha = 1f
+            setPadding(dp(ctx, 15), dp(ctx, 12), dp(ctx, 19), dp(ctx, 12))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(ctx, 20).toFloat()
                 setColor(Color.parseColor(cardBgHex))
                 setStroke(dp(ctx, 2), Color.parseColor(borderHex))
             }
-            elevation = dp(ctx, 10).toFloat()
+            elevation = dp(ctx, 12).toFloat()
         }
 
-        val badgeSize = dp(ctx, 46)
+        val badgeSize = dp(ctx, 48)
         val badgeView = TextView(ctx).apply {
             text = badgeText
             setTextColor(Color.parseColor(badgeTextHex))
-            textSize = 13.5f
+            textSize = 14f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
@@ -275,21 +399,21 @@ object DeliveryEventPopup {
         val titleView = TextView(ctx).apply {
             text = title
             setTextColor(Color.parseColor(titleColorHex))
-            textSize = 15.5f
+            textSize = 16f
             setTypeface(null, Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            maxWidth = dp(ctx, 255)
+            maxWidth = dp(ctx, 260)
         }
         textCol.addView(titleView)
 
         val subView = TextView(ctx).apply {
             text = subtitle
             setTextColor(Color.parseColor(subColorHex))
-            textSize = 12.5f
+            textSize = 13f
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            maxWidth = dp(ctx, 255)
+            maxWidth = dp(ctx, 260)
             setPadding(0, dp(ctx, 2), 0, 0)
         }
         textCol.addView(subView)
@@ -312,19 +436,19 @@ object DeliveryEventPopup {
     private fun cancelTimers() {
         dismissRunnable?.let { mainHandler.removeCallbacks(it) }
         dismissRunnable = null
-        forceRemoveRunnable?.let { mainHandler.removeCallbacks(it) }
-        forceRemoveRunnable = null
     }
 
-    private fun removeActiveView(appCtx: Context) {
+    private fun removeActiveView() {
         val v = activeView ?: return
+        val wm = activeWm
         activeView = null
+        activeWm = null
         activeIsDelivery = false
-        runCatching { v.animate().cancel() }
-        val wm = appCtx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
-        runCatching {
-            if (v.isAttachedToWindow) wm.removeViewImmediate(v)
-            else wm.removeView(v)
+        if (wm != null) {
+            runCatching {
+                if (v.isAttachedToWindow) wm.removeViewImmediate(v)
+                else wm.removeView(v)
+            }
         }
     }
 

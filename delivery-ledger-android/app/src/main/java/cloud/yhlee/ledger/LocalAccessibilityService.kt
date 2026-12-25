@@ -72,6 +72,8 @@ class LocalAccessibilityService : AccessibilityService() {
     private var lastCoupangTodayMapDate: String = ""
     private var lastCoupangTodayMapPay: Int = 0
     private var lastWaitingDiagDumpAtMs: Long = 0L
+    private var lastParsedDiagDumpSig: String = ""
+    private var lastParsedDiagDumpAtMs: Long = 0L
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingEarningsRetryRunnable: Runnable? = null
     private var fastEarningsRetryUntilMs: Long = 0L
@@ -98,6 +100,8 @@ class LocalAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         activeInstance = WeakReference(this)
+        DeliveryEventPopup.setAccessibilityHost(this)
+        CameraAlertPopup.setAccessibilityHost(this)
         val prefs = getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         lastBaeminTodayMapDate = prefs.getString(KEY_BAEMIN_MAP_DATE, "").orEmpty()
         lastBaeminTodayMapPay = prefs.getInt(KEY_BAEMIN_MAP_PAY, 0)
@@ -110,6 +114,8 @@ class LocalAccessibilityService : AccessibilityService() {
         pendingEarningsRetryRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingEarningsRetryRunnable = null
         cancelBaeminDeliverConfirmFallback()
+        DeliveryEventPopup.setAccessibilityHost(null)
+        CameraAlertPopup.setAccessibilityHost(null)
         activeInstance = null
         super.onDestroy()
     }
@@ -347,7 +353,24 @@ class LocalAccessibilityService : AccessibilityService() {
             lastWaitingDiagDumpAtMs = now
         }
 
-        if ((diagOn && !skipRedundantIdleDump) || parsedDaily.isNotEmpty() || parsedMissions.isNotEmpty() || shouldAutoDumpMission) {
+        val parsedDiagSig = if (parsedDaily.isNotEmpty() && parsedMissions.isEmpty()) {
+            parsedDaily.joinToString(",") { "${it.platform}|${it.workDate}|${it.deliveryCount}|${it.basePay}" }
+        } else {
+            ""
+        }
+        val skipRedundantParsedDump = parsedDiagSig.isNotEmpty() &&
+            parsedDiagSig == lastParsedDiagDumpSig &&
+            (now - lastParsedDiagDumpAtMs < 60_000L)
+        if (parsedDiagSig.isNotEmpty() && !skipRedundantParsedDump) {
+            lastParsedDiagDumpSig = parsedDiagSig
+            lastParsedDiagDumpAtMs = now
+        }
+
+        if ((diagOn && !skipRedundantIdleDump && !skipRedundantParsedDump) ||
+            (parsedDaily.isNotEmpty() && !skipRedundantParsedDump) ||
+            parsedMissions.isNotEmpty() ||
+            shouldAutoDumpMission
+        ) {
             val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date(now))
             val snap = RideStateBus.snapshot()
             val diagOrd = extractOrderCode(cleanLines)
@@ -1255,15 +1278,15 @@ class LocalAccessibilityService : AccessibilityService() {
 
     private fun triggerPickupPopupDirect(platformLabel: String, cookWaitSec: Long, storeName: String) {
         val shown = DeliveryEventPopup.showPickupComplete(
-            context = applicationContext,
+            context = this,
             platformLabel = platformLabel,
             cookWaitSec = cookWaitSec,
             storeName = storeName,
-            durationMs = 3_000L
+            durationMs = 3_500L
         )
         if (isDiagModeEnabled(applicationContext)) {
             val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
-            appendDump(applicationContext, "[$ts] [POPUP] PICKUP $platformLabel | cook=${cookWaitSec}s | store=$storeName | shown=$shown\n")
+            appendDump(applicationContext, "[$ts] [POPUP] PICKUP $platformLabel | cook=${cookWaitSec}s | store=$storeName | shown=$shown (${DeliveryEventPopup.lastShowDetail})\n")
         }
     }
 
@@ -1286,16 +1309,16 @@ class LocalAccessibilityService : AccessibilityService() {
             lastDeliveryPopupStore = storeName
             lastDeliveryPopupFeeSig = if (feeWon > 0) "$platformLabel|$completionKey|$feeWon" else ""
             val shown = DeliveryEventPopup.showDeliveryComplete(
-                context = applicationContext,
+                context = this,
                 platformLabel = platformLabel,
                 feeWon = feeWon,
                 completedOrders = outcome.completedOrders,
                 storeName = storeName,
-                durationMs = 3_000L
+                durationMs = 3_500L
             )
             if (isDiagModeEnabled(applicationContext)) {
                 val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
-                appendDump(applicationContext, "[$ts] [POPUP] DELIVER $platformLabel | fee=${feeWon}원 | orders=${outcome.completedOrders} | store=$storeName | shown=$shown\n")
+                appendDump(applicationContext, "[$ts] [POPUP] DELIVER $platformLabel | fee=${feeWon}원 | orders=${outcome.completedOrders} | store=$storeName | shown=$shown (${DeliveryEventPopup.lastShowDetail})\n")
             }
             return
         }
@@ -1311,16 +1334,16 @@ class LocalAccessibilityService : AccessibilityService() {
                 lastDeliveryPopupFeeSig = feeSig
                 val orders = lastDeliveryPopupOrders.coerceAtLeast(RideStateBus.snapshot().completedOrders)
                 val shown = DeliveryEventPopup.showDeliveryComplete(
-                    context = applicationContext,
+                    context = this,
                     platformLabel = platformLabel,
                     feeWon = feeWon,
                     completedOrders = orders,
                     storeName = storeName.ifBlank { lastDeliveryPopupStore },
-                    durationMs = 3_000L
+                    durationMs = 3_500L
                 )
                 if (isDiagModeEnabled(applicationContext)) {
                     val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
-                    appendDump(applicationContext, "[$ts] [POPUP] DELIVER_UPGRADE $platformLabel | fee=${feeWon}원 | orders=$orders | shown=$shown\n")
+                    appendDump(applicationContext, "[$ts] [POPUP] DELIVER_UPGRADE $platformLabel | fee=${feeWon}원 | orders=$orders | shown=$shown (${DeliveryEventPopup.lastShowDetail})\n")
                 }
             }
             return
@@ -1356,12 +1379,12 @@ class LocalAccessibilityService : AccessibilityService() {
                 lastDeliveryPopupHadFee = true
                 val orders = lastDeliveryPopupOrders.coerceAtLeast(RideStateBus.snapshot().completedOrders)
                 DeliveryEventPopup.showDeliveryComplete(
-                    context = applicationContext,
+                    context = this,
                     platformLabel = "쿠팡",
                     feeWon = delta,
                     completedOrders = orders,
                     storeName = lastDeliveryPopupStore,
-                    durationMs = 3_000L
+                    durationMs = 3_500L
                 )
             }
         }
@@ -1671,12 +1694,12 @@ class LocalAccessibilityService : AccessibilityService() {
                         lastDeliveryPopupHadFee = true
                         val orders = lastDeliveryPopupOrders.coerceAtLeast(RideStateBus.snapshot().completedOrders)
                         DeliveryEventPopup.showDeliveryComplete(
-                            context = applicationContext,
+                            context = this,
                             platformLabel = "배민",
                             feeWon = delta,
                             completedOrders = orders,
                             storeName = lastDeliveryPopupStore,
-                            durationMs = 3_000L
+                            durationMs = 3_500L
                         )
                     }
                 }
