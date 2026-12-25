@@ -34,6 +34,13 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-25 #35] `v2.1.21` (`versionCode 35`) 쿠팡·배민 다건 픽업/배달완료 팝업 오발동 및 미표시 근본 수정
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{DeliveryEventPopup.kt,RideStateBus.kt,LocalAccessibilityService.kt}}`
+- **원인 및 수정**:
+  - **1차 배달 완료 시 픽업 완료 오표시 차단**: `RideStateBus`에서 `orderCompleted=true` 또는 사진 촬영/전달 확인 화면에서는 절대 `pickedUpNow`가 발동하지 않도록 엄격화(`prevPhase == WAIT_COOK` 또는 명시적 픽업 클릭만 허용)하고, `DeliveryEventPopup`에서도 배달 완료 팝업 표시 중(2.8초) 픽업 팝업 덮어쓰기를 차단.
+  - **픽업 완료 팝업 누락 해결**: 쿠팡 매장 대기 시 하단 시트가 접혀 있어도(`픽업`+메뉴 목록) `WAIT_COOK`에 진입하도록 보강, 2콜 연속 픽업 시 `orderCode` 변경으로 이전 주문 조리대기 팝업 즉시 발동, 쿠팡 가게명(`픽업`/`주문 내역`) 추출 추가, 운행 중 스캔 주기를 `380ms`(창 전환 `180ms`)로 단축.
+  - **2차 배달 완료 팝업 누락 해결**: 쿠팡 완료 배너 판별 확장(`배달 완료 ... 원` 등), 대기화면 복귀 폴백에도 주문코드 기반 `completionKey` 부여해 25초 이내 연속 완료 차단 해제, 쿠팡 지도 수입(`￦`) 증가분 차액 보강 추가. 진단 로그 회전 대기화면 중복 기록(60초 1회) 억제 및 버퍼 48KB 확장·`[POPUP]` 로그 추가.
+
 ### [2026-12-25 #34] `v2.1.20` (`versionCode 34`) 픽업완료(조리대기시간)·배달완료(배달료) 3초 플로팅 팝업 + 미리보기
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{DeliveryEventPopup.kt,CameraAlertPopup.kt,RideStateBus.kt,LocalAccessibilityService.kt,RideTrackerService.kt,MainActivity.kt}}`
 - **내용**:

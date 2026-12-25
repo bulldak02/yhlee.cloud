@@ -181,6 +181,11 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2026-12-25 #104] 쿠팡·배민 다건 픽업/배달완료 3초 팝업 오발동 및 미표시 근본 수정 (`v2.1.21` · `v1.7.21`)
+- **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{DeliveryEventPopup.kt,RideStateBus.kt,LocalAccessibilityService.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{DeliveryEventPopup.kt,RiderRideStateBus.kt,RiderAccessibilityService.kt}},README.md}`
+- **내용**: ① 다건 배달 완료(`orderCompleted=true`)·사진 촬영/전달 화면에서 픽업 팝업 오발동 원천 차단 및 완료 팝업 2.8초 덮어쓰기 보호 ② 쿠팡 접힌 매장 픽업 시트 `WAIT_COOK` 감지·2콜 연속 픽업 주문코드 전환 감지·쿠팡 가게명 추출·운행 중 `380ms` 빠른 스캔 ③ 2차 연속 배달 완료(25초 이내) 주문코드 `completionKey` 보강·쿠팡 지도 `￦` 수입 증가분 차액 보강 ④ 진단 로그 대기화면 반복 도배 방지(60초 1회)·`48KB` 확장·`[POPUP]` 이벤트 기록.
+- **검증**: GitHub `main` 푸시 후 `.github/workflows/android-release.yml` 클라우드 자동 서명 빌드 및 `https://delivery.yhlee.cloud` 자동 게시·무결성 검증.
+
 ### [2026-12-25 #103] 배달 픽업완료(조리대기시간)·배달완료(배달료) 3초 플로팅 팝업 추가 (`v2.1.20` · `v1.7.20`)
 - **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{DeliveryEventPopup.kt,CameraAlertPopup.kt,RideStateBus.kt,LocalAccessibilityService.kt,RideTrackerService.kt,MainActivity.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{DeliveryEventPopup.kt,CameraAlertPopup.kt,RiderRideStateBus.kt,RiderAccessibilityService.kt,RiderRideService.kt,MainActivity.kt}},README.md}`
 - **내용**: 운행 중 배민·쿠팡에서 픽업 완료 시 측정된 조리대기시간과 가게명을, 배달 완료 시 추출한 배달료(가격)와 누적 완료 건수를 배민·쿠팡 앱 위에 터치 투과(`FLAG_NOT_TOUCHABLE | FLAG_NOT_FOCUSABLE`) 오버레이 팝업으로 **3초간** 띄웠다 자동 제거되도록 구현(후면카메라 팝업과 자동 위치 회피, 버튼 클릭 직후 뜨는 완료 배너·지도 수입 증가분으로 배달료 즉시 보강)하고 양쪽 앱 설정에 미리보기 버튼 추가.

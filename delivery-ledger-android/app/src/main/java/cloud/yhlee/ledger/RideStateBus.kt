@@ -205,7 +205,8 @@ object RideStateBus {
         fromButtonClick: Boolean = false,
         markPickedUp: Boolean = (hintPhase == RidePhase.DELIVERING),
         completionKey: String = "",
-        bypassClickHold: Boolean = false
+        bypassClickHold: Boolean = false,
+        allowPickupPopup: Boolean = false
     ): Boolean = onAccessibilityPhaseHintDetailed(
         hintPhase = hintPhase,
         orderCompleted = orderCompleted,
@@ -213,7 +214,8 @@ object RideStateBus {
         fromButtonClick = fromButtonClick,
         markPickedUp = markPickedUp,
         completionKey = completionKey,
-        bypassClickHold = bypassClickHold
+        bypassClickHold = bypassClickHold,
+        allowPickupPopup = allowPickupPopup
     ).changed
 
     fun onAccessibilityPhaseHintDetailed(
@@ -223,7 +225,8 @@ object RideStateBus {
         fromButtonClick: Boolean = false,
         markPickedUp: Boolean = (hintPhase == RidePhase.DELIVERING),
         completionKey: String = "",
-        bypassClickHold: Boolean = false
+        bypassClickHold: Boolean = false,
+        allowPickupPopup: Boolean = false
     ): PhaseHintOutcome = synchronized(lock) {
         if (!isRunning) return PhaseHintOutcome(false)
         val now = System.currentTimeMillis()
@@ -302,7 +305,13 @@ object RideStateBus {
             }
             changed = true
             if (hintPhase == RidePhase.DELIVERING && markPickedUp) {
-                if (!deliveredNow && now - lastPickupEventMs >= 5_000L) {
+                // 픽업 팝업은 실제 조리대기(WAIT_COOK)에서 전환되거나 명시적 픽업 완료 클릭일 때만 발동
+                // (배달 완료 배너·사진 촬영·2번째 배달 화면 전환에서는 절대 픽업 팝업을 띄우지 않음)
+                val genuinePickup = !orderCompleted && !deliveredNow &&
+                    (prevPhase == RidePhase.WAIT_COOK || allowPickupPopup) &&
+                    (now - lastOrderIncrementMs >= 15_000L) &&
+                    (now - lastPickupEventMs >= 4_000L)
+                if (genuinePickup) {
                     pickedUpNow = true
                     cookWaitSecOut = waitedCook
                     lastPickupEventMs = now
@@ -316,7 +325,11 @@ object RideStateBus {
         } else if (hintPhase == RidePhase.DELIVERING && markPickedUp && !pickedUpCurrentOrder) {
             pickedUpCurrentOrder = true
             activeOrderPlatform = platformLabel
-            if (!deliveredNow && now - lastPickupEventMs >= 5_000L) {
+            val genuinePickup = !orderCompleted && !deliveredNow &&
+                allowPickupPopup &&
+                (now - lastOrderIncrementMs >= 15_000L) &&
+                (now - lastPickupEventMs >= 4_000L)
+            if (genuinePickup) {
                 pickedUpNow = true
                 cookWaitSecOut = 0L
                 lastPickupEventMs = now

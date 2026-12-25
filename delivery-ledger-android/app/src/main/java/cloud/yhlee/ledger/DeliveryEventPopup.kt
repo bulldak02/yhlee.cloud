@@ -28,6 +28,10 @@ object DeliveryEventPopup {
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile
     private var activeView: View? = null
+    @Volatile
+    private var activeIsDelivery: Boolean = false
+    @Volatile
+    private var activeShownAtMs: Long = 0L
     private var dismissRunnable: Runnable? = null
     private var forceRemoveRunnable: Runnable? = null
 
@@ -42,6 +46,9 @@ object DeliveryEventPopup {
         if (!Settings.canDrawOverlays(appCtx)) return false
         val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
         if (pm != null && !pm.isInteractive) return false
+        if (activeView != null && activeIsDelivery && System.currentTimeMillis() - activeShownAtMs < 2_800L) {
+            return false
+        }
 
         val waitText = formatCookWait(cookWaitSec.coerceAtLeast(0L))
         val title = if (cookWaitSec > 0L) "픽업 완료 · 조리대기 $waitText" else "픽업 완료 · 바로 픽업"
@@ -65,7 +72,8 @@ object DeliveryEventPopup {
                 subColorHex = "#F1F5F9",
                 title = title,
                 subtitle = sub,
-                durationMs = durationMs
+                durationMs = durationMs,
+                isDelivery = false
             )
         }
         return true
@@ -111,7 +119,8 @@ object DeliveryEventPopup {
                 subColorHex = "#E2E8F0",
                 title = title,
                 subtitle = sub,
-                durationMs = durationMs
+                durationMs = durationMs,
+                isDelivery = true
             )
         }
         return true
@@ -136,8 +145,12 @@ object DeliveryEventPopup {
         subColorHex: String,
         title: String,
         subtitle: String,
-        durationMs: Long
+        durationMs: Long,
+        isDelivery: Boolean
     ) {
+        if (!isDelivery && activeView != null && activeIsDelivery && System.currentTimeMillis() - activeShownAtMs < 2_800L) {
+            return
+        }
         cancelTimers()
         removeActiveView(appCtx)
 
@@ -182,6 +195,8 @@ object DeliveryEventPopup {
         if (!added) return
 
         activeView = card
+        activeIsDelivery = isDelivery
+        activeShownAtMs = System.currentTimeMillis()
         val slideOffset = -dp(appCtx, 18).toFloat()
         card.alpha = 0f
         card.translationY = slideOffset
@@ -304,6 +319,7 @@ object DeliveryEventPopup {
     private fun removeActiveView(appCtx: Context) {
         val v = activeView ?: return
         activeView = null
+        activeIsDelivery = false
         runCatching { v.animate().cancel() }
         val wm = appCtx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
         runCatching {

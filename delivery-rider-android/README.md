@@ -36,6 +36,10 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-25 #38] `v1.7.21` (`versionCode 40`) 쿠팡·배민 다건 픽업/배달완료 팝업 오발동 및 미표시 근본 수정
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{DeliveryEventPopup.kt,RiderRideStateBus.kt,RiderAccessibilityService.kt}}`
+- **내용**: 로컬 `v2.1.21`과 동일하게 다건 배달 완료 시 `픽업 완료` 오발동 차단, 쿠팡 접힌 매장 픽업 시트·연속 2콜 픽업 감지·`380ms` 빠른 스캔, 2차 연속 배달 완료 `completionKey`·쿠팡 지도 `￦` 차액 보강 및 진단 로그 회전 대기화면 중복 억제(`48KB`·`[POPUP]` 기록)를 적용.
+
 ### [2026-12-25 #37] `v1.7.20` (`versionCode 39`) 픽업완료(조리대기시간)·배달완료(배달료) 3초 플로팅 팝업 + 미리보기
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{DeliveryEventPopup.kt,CameraAlertPopup.kt,RiderRideStateBus.kt,RiderAccessibilityService.kt,RiderRideService.kt,MainActivity.kt}}`
 - **내용**: 로컬 `v2.1.20`과 동일하게 운행 중 픽업 완료 시 **조리대기시간 3초 팝업**, 배달 완료 시 **배달료(가격)·완료 건수 3초 팝업**(`DeliveryEventPopup.kt`)을 배민·쿠팡 앱 위에 터치 방해 없이 띄웠다 사라지게 구현하고 `📷 후면단속 · HUD 설정`에 `🍳 픽업·배달완료 3초 팝업 미리보기` 메뉴를 추가.
