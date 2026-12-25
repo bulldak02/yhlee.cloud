@@ -370,7 +370,9 @@ class LocalLedgerDb(context: Context) : SQLiteOpenHelper(context.applicationCont
             if (oldCount == deliveryCount && oldBase == basePay) {
                 return UpsertOutcome.SKIPPED_SAME
             }
-            if (deliveryCount >= oldCount && basePay >= oldBase) {
+            val isProvisionalOld = oldMemo.contains("오늘수입") || oldMemo.contains("실시간 완료")
+            val isOfficialNew = memo.contains("일일 배달내역") || memo.contains("마이페이지 요약") || memo.contains("일별 배달 수수료")
+            if ((deliveryCount >= oldCount && basePay >= oldBase) || (isProvisionalOld && isOfficialNew)) {
                 val mergedMemo = if (oldPromo > 0 && oldMemo.contains("미션")) oldMemo else memo
                 val cv = ContentValues().apply {
                     put("delivery_count", deliveryCount)

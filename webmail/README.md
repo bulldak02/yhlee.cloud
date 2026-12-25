@@ -181,6 +181,11 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2026-12-25 #105] 배민 수익 파밍·비운행 화면 보호·2단계 전달완료·2콜 개별 조리대기 전면 보강 (`v2.1.22` · `v1.7.22`)
+- **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{LocalAccessibilityService.kt,LocalLedgerDb.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/RiderAccessibilityService.kt},README.md}`
+- **내용**: ① 배민 `배달내역` 과거 완료 행의 `전달완료` 배지가 CTA로 잡혀 `배달중`·유령 완료(+1건)를 유발하던 비운행 보호 구멍을 `isStrictNonRideScreen`으로 원천 차단 ② 배민 06:00 운행일 경계(`baeminBusinessDate`), `마이페이지` 탭 550ms 레이스 가드, `배달내역`·지도 `오늘 수입` 교차검증 및 기본 `오늘` 탭 수집 복구 ③ 배민 `배달완료/배달료` 배너 및 지도 `오늘 수입` 증가분으로 당일 수익 실시간 자동 보강(공식 합계 승격 지원) ④ 배민 1차/2차 `전달 완료` 확인창 분리(1.8초 폴백), 시트 접힘 주문 전환 감지, 2콜 개별 조리대기시간 계산, 배민 대기화면 덤프 60초 1회 억제.
+- **검증**: GitHub `main` 푸시 후 `.github/workflows/android-release.yml` 클라우드 자동 서명 빌드 및 `https://delivery.yhlee.cloud` 자동 게시·무결성 검증.
+
 ### [2026-12-25 #104] 쿠팡·배민 다건 픽업/배달완료 3초 팝업 오발동 및 미표시 근본 수정 (`v2.1.21` · `v1.7.21`)
 - **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{DeliveryEventPopup.kt,RideStateBus.kt,LocalAccessibilityService.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{DeliveryEventPopup.kt,RiderRideStateBus.kt,RiderAccessibilityService.kt}},README.md}`
 - **내용**: ① 다건 배달 완료(`orderCompleted=true`)·사진 촬영/전달 화면에서 픽업 팝업 오발동 원천 차단 및 완료 팝업 2.8초 덮어쓰기 보호 ② 쿠팡 접힌 매장 픽업 시트 `WAIT_COOK` 감지·2콜 연속 픽업 주문코드 전환 감지·쿠팡 가게명 추출·운행 중 `380ms` 빠른 스캔 ③ 2차 연속 배달 완료(25초 이내) 주문코드 `completionKey` 보강·쿠팡 지도 `￦` 수입 증가분 차액 보강 ④ 진단 로그 대기화면 반복 도배 방지(60초 1회)·`48KB` 확장·`[POPUP]` 이벤트 기록.

@@ -34,6 +34,14 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-25 #36] `v2.1.22` (`versionCode 36`) 배민 수익 파밍·비운행 화면 보호·2단계 전달완료·2콜 개별 조리대기 전면 보강
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{LocalAccessibilityService.kt,LocalLedgerDb.kt}}`
+- **원인 및 수정**:
+  - **배민 `배달내역` 오인식 차단**: 과거 완료 주문 행마다 클릭 가능한 `전달완료` 배지가 CTA로 잡혀 비운행 보호(`ctas.isEmpty()`)가 뚫리던 문제를 `isStrictNonRideScreen`으로 `ctas` 유무와 무관하게 최우선 차단(버튼 클릭 감지 포함).
+  - **배민 `마이페이지` 날짜·누락 수정**: 배민 운행일 06:00 경계(`baeminBusinessDate`), 마이페이지 탭 클릭 550ms 레이스 가드, 직전 `배달내역` 명시 날짜·지도 `오늘 수입` 교차검증 및 기본 `오늘` 탭 안전 처리로 누락·날짜 꼬임 제거.
+  - **배민 실시간 수익 자동 보강**: `배달완료/배달료` 결과 배너와 지도 `오늘 수입` 증가분에서 당일 배민 수익을 실시간 자동 저장하고, 추후 `배달내역`/`마이페이지` 공식 합계로 안전하게 업그레이드(`LocalLedgerDb.upsertScreenSync` 임시 메모 자동 승격).
+  - **배민 2단계 `전달 완료` 및 시트 접힘·2콜 조리대기 개선**: 배민 지도 1차 `전달 완료` 클릭에서는 확인 팝업 대기로 유지하고 2차 확인/결과 배너(`배달 이어서 하기` 포함)에서 금액과 함께 확정(1.8초 폴백), 시트 접힘 주문 전환 감지, 2콜 개별 주문 조리대기(`cookWaitEnteredAtMs`) 정확 계산, 배민 콜대기 반복 문구 60초 1회 덤프 억제.
+
 ### [2026-12-25 #35] `v2.1.21` (`versionCode 35`) 쿠팡·배민 다건 픽업/배달완료 팝업 오발동 및 미표시 근본 수정
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{DeliveryEventPopup.kt,RideStateBus.kt,LocalAccessibilityService.kt}}`
 - **원인 및 수정**:

@@ -36,6 +36,10 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-25 #39] `v1.7.22` (`versionCode 41`) 배민 수익 파밍·비운행 화면 보호·2단계 전달완료·2콜 개별 조리대기 전면 보강
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/RiderAccessibilityService.kt}`
+- **내용**: 로컬 `v2.1.22`와 동일하게 ① 배민 `배달내역` 과거 `전달완료` 배지로 인한 `배달중`/유령완료 오작동 차단(`isStrictNonRideScreen`) ② 배민 06:00 운행일 경계·`마이페이지` 탭 550ms 레이스 가드 및 기본 `오늘` 탭 정상 파밍 ③ 배민 `배달완료/배달료` 배너 및 지도 `오늘 수입` 실시간 서버 동기화 보강 ④ 배민 2단계 `전달 완료` 확인창·시트 접힘 주문 전환·2콜 개별 조리대기시간 계산 및 배민 대기화면 덤프 60초 1회 억제를 적용.
+
 ### [2026-12-25 #38] `v1.7.21` (`versionCode 40`) 쿠팡·배민 다건 픽업/배달완료 팝업 오발동 및 미표시 근본 수정
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{DeliveryEventPopup.kt,RiderRideStateBus.kt,RiderAccessibilityService.kt}}`
 - **내용**: 로컬 `v2.1.21`과 동일하게 다건 배달 완료 시 `픽업 완료` 오발동 차단, 쿠팡 접힌 매장 픽업 시트·연속 2콜 픽업 감지·`380ms` 빠른 스캔, 2차 연속 배달 완료 `completionKey`·쿠팡 지도 `￦` 차액 보강 및 진단 로그 회전 대기화면 중복 억제(`48KB`·`[POPUP]` 기록)를 적용.

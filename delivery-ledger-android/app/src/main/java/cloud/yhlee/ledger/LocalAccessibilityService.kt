@@ -12,6 +12,7 @@ import java.io.File
 import java.lang.ref.WeakReference
 import java.text.SimpleDateFormat
 import java.time.LocalDate
+import java.time.LocalTime
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -76,9 +77,21 @@ class LocalAccessibilityService : AccessibilityService() {
     private var fastEarningsRetryUntilMs: Long = 0L
     private var lastBaeminTodayMapDate: String = ""
     private var lastBaeminTodayMapPay: Int = 0
+    private var lastBaeminLiveDate: String = ""
+    private var lastBaeminLiveCount: Int = 0
+    private var lastBaeminLivePay: Int = 0
+    private var lastBaeminHistoryDate: String = ""
+    private var lastBaeminHistoryCount: Int = 0
+    private var lastBaeminHistoryPay: Int = 0
+    private var lastBaeminMyPageTodayCount: Int = 0
+    private var lastBaeminMyPageTodayPay: Int = 0
     private var lastBaeminMapSeenAtMs: Long = 0L
     private var lastBaeminTabClickLabel: String = ""
     private var lastBaeminTabClickAtMs: Long = 0L
+    private var baeminMyPageEverTappedYesterday: Boolean = false
+    private var baeminTabGraceUntilMs: Long = 0L
+    private var lastBaeminDeliveryEventAtMs: Long = 0L
+    private var pendingBaeminDeliverFallbackRunnable: Runnable? = null
     private var lastClickOrderCode: String = ""
     private val lastSyncedMap = ConcurrentHashMap<String, SyncRecord>()
 
@@ -88,11 +101,15 @@ class LocalAccessibilityService : AccessibilityService() {
         val prefs = getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         lastBaeminTodayMapDate = prefs.getString(KEY_BAEMIN_MAP_DATE, "").orEmpty()
         lastBaeminTodayMapPay = prefs.getInt(KEY_BAEMIN_MAP_PAY, 0)
+        lastBaeminLiveDate = prefs.getString(KEY_BAEMIN_LIVE_DATE, "").orEmpty()
+        lastBaeminLiveCount = prefs.getInt(KEY_BAEMIN_LIVE_COUNT, 0)
+        lastBaeminLivePay = prefs.getInt(KEY_BAEMIN_LIVE_PAY, 0)
     }
 
     override fun onDestroy() {
         pendingEarningsRetryRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingEarningsRetryRunnable = null
+        cancelBaeminDeliverConfirmFallback()
         activeInstance = null
         super.onDestroy()
     }
@@ -187,12 +204,12 @@ class LocalAccessibilityService : AccessibilityService() {
         val pkg = rootPkg
 
         if (isClickEvent && pkg == PKG_BAEMIN) {
-            trackBaeminNavClick(event, now)
+            trackBaeminNavClick(event, root, now)
         }
 
         // 1) 운행 중 버튼 클릭(매장 도착 / 픽업 완료 / 전달 완료)은 쿨다운 없이 즉시 상태 전환 감지
         if (isClickEvent && rideRunning) {
-            if (handleRideButtonClick(pkg, event)) {
+            if (handleRideButtonClick(pkg, event, root)) {
                 root.recycle()
                 return
             }
@@ -280,11 +297,14 @@ class LocalAccessibilityService : AccessibilityService() {
         now: Long,
         allowRetrySchedule: Boolean = true
     ) {
-        val signature = "$pkg|$lastBaeminTabClickLabel|${rawLines.joinToString("|")}"
-        if (signature == lastSignature && now - lastCapturedAtMs < 20_000L) return
+        val signature = "$pkg|$lastBaeminTabClickLabel|$baeminMyPageEverTappedYesterday|${rawLines.joinToString("|")}"
+        val inBaeminTabGrace = pkg == PKG_BAEMIN && now < baeminTabGraceUntilMs
+        if (!inBaeminTabGrace && signature == lastSignature && now - lastCapturedAtMs < 20_000L) return
 
         lastCapturedAtMs = now
-        lastSignature = signature
+        if (!inBaeminTabGrace) {
+            lastSignature = signature
+        }
 
         val tabMask = if (walkStats.size >= 3) walkStats[2] else 0
         val parsedDaily = when (pkg) {
@@ -302,8 +322,8 @@ class LocalAccessibilityService : AccessibilityService() {
             fastEarningsRetryUntilMs = 0L
             pendingEarningsRetryRunnable?.let { mainHandler.removeCallbacks(it) }
             pendingEarningsRetryRunnable = null
-        } else if (allowRetrySchedule && isEarningsScreenCandidate(normalizedLines)) {
-            // 배달내역/마이페이지/내 수입 화면이 로딩 중일 때(금액 미렌더링) 0.65초 후 1회 재스캔 + 4초간 빠른 간격 유지
+        } else if (allowRetrySchedule && (inBaeminTabGrace || isEarningsScreenCandidate(normalizedLines))) {
+            // 배달내역/마이페이지/내 수입 화면이 로딩 중이거나 탭 전환 직후일 때 0.65초 후 재스캔
             fastEarningsRetryUntilMs = now + 4_000L
             scheduleEarningsRescan()
         }
@@ -315,7 +335,13 @@ class LocalAccessibilityService : AccessibilityService() {
 
         val isIdleWaitingDump = parsedDaily.isEmpty() && parsedMissions.isEmpty() &&
             RideStateBus.snapshot().phase == RidePhase.WAIT_CALL &&
-            (cleanLines.contains("온라인 상태입니다") || cleanLines.contains("가까운 주문을 찾는 중"))
+            (cleanLines.contains("온라인 상태입니다") ||
+                cleanLines.contains("가까운 주문을 찾는 중") ||
+                cleanLines.any {
+                    it.contains("바쁨 지역으로 이동해 배차를 받아보세요") ||
+                        it.contains("새로운 대기배달을") ||
+                        it.contains("현재 위치와 가까운 배차를 찾고")
+                })
         val skipRedundantIdleDump = isIdleWaitingDump && (now - lastWaitingDiagDumpAtMs < 60_000L)
         if (diagOn && isIdleWaitingDump && !skipRedundantIdleDump) {
             lastWaitingDiagDumpAtMs = now
@@ -484,13 +510,88 @@ class LocalAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun extractTopHeaderLines(root: AccessibilityNodeInfo): List<String> {
+        val out = ArrayList<String>(16)
+        val visited = IntArray(1)
+        fun walk(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 14 || visited[0] >= 48 || out.size >= 16) return
+            visited[0] += 1
+            val t = node.text?.toString()?.trim().orEmpty()
+            val d = node.contentDescription?.toString()?.trim().orEmpty()
+            val v = if (t.isNotBlank()) t else d
+            if (v.isNotBlank() && !v.contains("_")) {
+                val cleaned = v.replace("\n", " ").replace(Regex("\\s+"), " ").take(60)
+                if (out.lastOrNull() != cleaned) out.add(cleaned)
+            }
+            val count = node.childCount
+            for (i in 0 until count) {
+                if (visited[0] >= 48 || out.size >= 16) break
+                val child = node.getChild(i) ?: continue
+                try {
+                    walk(child, depth + 1)
+                } finally {
+                    child.recycle()
+                }
+            }
+        }
+        walk(root, 0)
+        return out
+    }
+
+    private fun isStrictNonRideScreen(lines: List<String>): Boolean {
+        if (isForegroundMapScreen(lines)) return false
+        val top = lines.take(8)
+        if (top.any { it in STRICT_NON_RIDE_HEADERS }) return true
+        if (lines.any { it.contains("운행일") } &&
+            lines.any { it.contains("배달건") || it.contains("배달료 합계") || it.contains("배달료합계") }
+        ) return true
+        if (lines.any { it.contains("일별 배달 수수료") }) return true
+        return false
+    }
+
+    private fun cancelBaeminDeliverConfirmFallback() {
+        pendingBaeminDeliverFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingBaeminDeliverFallbackRunnable = null
+    }
+
+    private fun scheduleBaeminDeliverConfirmFallback(clickKey: String, storeName: String) {
+        cancelBaeminDeliverConfirmFallback()
+        val r = Runnable {
+            pendingBaeminDeliverFallbackRunnable = null
+            if (!RideStateBus.isRunning) return@Runnable
+            val outcome = RideStateBus.onAccessibilityPhaseHintDetailed(
+                hintPhase = RidePhase.WAIT_CALL,
+                orderCompleted = true,
+                platformLabel = "배민",
+                fromButtonClick = true,
+                completionKey = clickKey,
+                bypassClickHold = true,
+                allowPickupPopup = false
+            )
+            if (outcome.delivered) {
+                lastBaeminDeliveryEventAtMs = System.currentTimeMillis()
+                if (lastSeenOrderCode.isNotBlank()) lastCompletedOrderCode = lastSeenOrderCode
+            }
+            handleEventPopupForOutcome(
+                outcome = outcome,
+                platformLabel = "배민",
+                feeWon = 0,
+                storeName = storeName,
+                completionKey = clickKey
+            )
+            if (outcome.changed) logPhaseChange("배민", "전달 완료 확인(폴백) → 콜대기(완료+1)")
+        }
+        pendingBaeminDeliverFallbackRunnable = r
+        mainHandler.postDelayed(r, 1_800L)
+    }
+
     /**
      * 배민·쿠팡에서 라이더가 실제 버튼을 눌렀을 때(TYPE_VIEW_CLICKED) 즉시 운행 상태를 전환한다.
      * - 매장 도착 → 조리대기(WAIT_COOK)
      * - 픽업 완료 → 배달중(DELIVERING) + 픽업 마커
-     * - 전달 완료 / 배달 완료 → 콜대기(WAIT_CALL) + 완료 +1건 + 전달 마커
+     * - 전달 완료 / 배달 완료 → 배민은 2단계 확인창/결과 배너를 거쳐 확정, 쿠팡은 즉시 처리
      */
-    private fun handleRideButtonClick(pkg: String, event: AccessibilityEvent): Boolean {
+    private fun handleRideButtonClick(pkg: String, event: AccessibilityEvent, root: AccessibilityNodeInfo): Boolean {
         val label = if (pkg == PKG_COUPANG) "쿠팡" else "배민"
         val raw = extractClickedText(event)
         if (raw.isBlank() || raw.length > 36) return false
@@ -501,22 +602,47 @@ class LocalAccessibilityService : AccessibilityService() {
             compact.contains("취소")
         ) return false
 
+        val topLines = extractTopHeaderLines(root)
+        if (isStrictNonRideScreen(topLines)) return false
+
         val isPhotoStep = compact.contains("사진") || compact.contains("촬영")
         val isQrStep = isQrPickupActionText(compact)
 
         val handled = when {
             !isPhotoStep && isDeliverCompleteActionText(compact) -> {
                 val clickKey = if (lastSeenOrderCode.isNotBlank()) "$label|$lastSeenOrderCode" else ""
-                val outcome = RideStateBus.onAccessibilityPhaseHintDetailed(
-                    hintPhase = RidePhase.WAIT_CALL,
-                    orderCompleted = true,
-                    platformLabel = label,
-                    fromButtonClick = true,
-                    completionKey = clickKey
-                )
-                handleEventPopupForOutcome(outcome, label, feeWon = 0, storeName = lastSeenStoreName, completionKey = clickKey)
-                if (outcome.changed) logPhaseChange(label, "클릭감지[$raw] → 콜대기(완료+1)")
-                "→ 콜대기(완료+1)"
+                if (pkg == PKG_BAEMIN) {
+                    val isLiveMap = isForegroundMapScreen(topLines)
+                    val isConfirmModal = topLines.any {
+                        it.contains("직접 전달했나요") || it.contains("전달 사진을 촬영해주세요")
+                    } || !isLiveMap
+                    if (!isConfirmModal) {
+                        // 배민 지도 하단의 1차 '전달 완료' 버튼 클릭은 확인 팝업만 열므로 아직 완료 처리하지 않음
+                        RideStateBus.onAccessibilityPhaseHint(
+                            hintPhase = RidePhase.DELIVERING,
+                            orderCompleted = false,
+                            platformLabel = label,
+                            fromButtonClick = true,
+                            allowPickupPopup = false
+                        )
+                        "→ 전달확인 대기"
+                    } else {
+                        // 배민 확인 팝업의 2차 '전달 완료' 클릭 → 1.8초 이내 '배달완료/배달료' 배너로 금액·다건여부 확정 (미노출 시 폴백)
+                        scheduleBaeminDeliverConfirmFallback(clickKey, lastSeenStoreName)
+                        "→ 전달확인(배너대기)"
+                    }
+                } else {
+                    val outcome = RideStateBus.onAccessibilityPhaseHintDetailed(
+                        hintPhase = RidePhase.WAIT_CALL,
+                        orderCompleted = true,
+                        platformLabel = label,
+                        fromButtonClick = true,
+                        completionKey = clickKey
+                    )
+                    handleEventPopupForOutcome(outcome, label, feeWon = 0, storeName = lastSeenStoreName, completionKey = clickKey)
+                    if (outcome.changed) logPhaseChange(label, "클릭감지[$raw] → 콜대기(완료+1)")
+                    "→ 콜대기(완료+1)"
+                }
             }
             isPhotoStep && (compact.contains("전달") || compact.contains("배달")) -> {
                 // 전달/배달 사진 촬영 버튼 클릭 시에는 배달중만 유지하고 픽업 팝업은 절대 띄우지 않음
@@ -531,11 +657,9 @@ class LocalAccessibilityService : AccessibilityService() {
                 "→ 배달중"
             }
             isQrStep -> {
-                if (lastSeenOrderCode.isNotBlank()) {
-                    cookWaitOrderCode = lastSeenOrderCode
-                    cookWaitStoreName = lastSeenStoreName
-                    cookWaitEnteredAtMs = System.currentTimeMillis()
-                }
+                if (lastSeenOrderCode.isNotBlank()) cookWaitOrderCode = lastSeenOrderCode
+                cookWaitStoreName = lastSeenStoreName
+                cookWaitEnteredAtMs = System.currentTimeMillis()
                 val changed = RideStateBus.onAccessibilityPhaseHint(
                     hintPhase = RidePhase.WAIT_COOK,
                     orderCompleted = false,
@@ -547,6 +671,11 @@ class LocalAccessibilityService : AccessibilityService() {
             }
             !isPhotoStep && isPickupCompleteActionText(compact) -> {
                 val popupStore = cookWaitStoreName.ifBlank { lastSeenStoreName }
+                val individualCookSec = if (cookWaitEnteredAtMs > 0L) {
+                    ((System.currentTimeMillis() - cookWaitEnteredAtMs) / 1000L).coerceAtLeast(0L)
+                } else {
+                    -1L
+                }
                 val outcome = RideStateBus.onAccessibilityPhaseHintDetailed(
                     hintPhase = RidePhase.DELIVERING,
                     orderCompleted = false,
@@ -557,16 +686,14 @@ class LocalAccessibilityService : AccessibilityService() {
                 cookWaitOrderCode = ""
                 cookWaitStoreName = ""
                 cookWaitEnteredAtMs = 0L
-                handleEventPopupForOutcome(outcome, label, storeName = popupStore)
+                handleEventPopupForOutcome(outcome, label, storeName = popupStore, cookWaitOverrideSec = individualCookSec)
                 if (outcome.changed) logPhaseChange(label, "클릭감지[$raw] → 배달중")
                 "→ 배달중"
             }
             isArriveStoreActionText(compact) -> {
-                if (lastSeenOrderCode.isNotBlank()) {
-                    cookWaitOrderCode = lastSeenOrderCode
-                    cookWaitStoreName = lastSeenStoreName
-                    cookWaitEnteredAtMs = System.currentTimeMillis()
-                }
+                if (lastSeenOrderCode.isNotBlank()) cookWaitOrderCode = lastSeenOrderCode
+                cookWaitStoreName = lastSeenStoreName
+                cookWaitEnteredAtMs = System.currentTimeMillis()
                 val changed = RideStateBus.onAccessibilityPhaseHint(
                     hintPhase = RidePhase.WAIT_COOK,
                     orderCompleted = false,
@@ -631,8 +758,9 @@ class LocalAccessibilityService : AccessibilityService() {
         val cleanJoined = cleanLines.joinToString(" ")
 
         // 과거 이력/정산/설정/미션/상세수입 화면에서는 운행 상태를 건드리지 않음.
-        // 단, 배민·쿠팡 실시간 지도 화면(지도+NAVER)은 하단 시트에 '배달미션'/'프로모션'/'마이페이지' 버튼이
-        // 함께 노출되므로 절대 비운행 화면으로 오인해 조기 반환하지 않는다.
+        // 특히 배민 '배달내역'은 과거 주문 행마다 클릭 가능한 '전달완료' 배지가 있어 ctas가 비지 않으므로,
+        // 상단 헤더가 명확한 비운행 화면은 ctas 유무와 무관하게 최우선 차단한다.
+        if (isStrictNonRideScreen(cleanLines)) return
         val isLiveMapScreen = cleanLines.contains("지도") && cleanLines.contains("NAVER")
         val isNonRideScreen = !isLiveMapScreen && ctas.isEmpty() && cleanLines.any { line ->
             NON_RIDE_SCREEN_MARKERS.any { marker -> line == marker || line.startsWith("$marker ") || line.contains("일별 배달 수수료") }
@@ -640,7 +768,7 @@ class LocalAccessibilityService : AccessibilityService() {
         if (isNonRideScreen) return
 
         // 배민 과거 배달내역 상세 영수증 화면(지도+NAVER+구간배달료/배달료기준거리/상세 확인)에서는 운행 상태를 건드리지 않음
-        val isReceiptDetail = ctas.isEmpty() && cleanLines.any { line ->
+        val isReceiptDetail = cleanLines.any { line ->
             line == "상세 확인" || line == "구간배달료" || line.startsWith("배달료기준거리") || line == "상세 수입 내역"
         }
         if (isReceiptDetail) return
@@ -702,6 +830,7 @@ class LocalAccessibilityService : AccessibilityService() {
                 cookWaitStoreName = ""
                 cookWaitEnteredAtMs = 0L
             }
+            if (pkg == PKG_BAEMIN) cancelBaeminDeliverConfirmFallback()
             val outcome = RideStateBus.onAccessibilityPhaseHintDetailed(
                 hintPhase = targetPhase,
                 orderCompleted = true,
@@ -712,8 +841,17 @@ class LocalAccessibilityService : AccessibilityService() {
                 bypassClickHold = true,
                 allowPickupPopup = false
             )
-            if (outcome.delivered && lastSeenOrderCode.isNotBlank()) {
-                lastCompletedOrderCode = lastSeenOrderCode
+            if (outcome.delivered) {
+                if (lastSeenOrderCode.isNotBlank()) lastCompletedOrderCode = lastSeenOrderCode
+                if (pkg == PKG_BAEMIN) {
+                    val nowMs = System.currentTimeMillis()
+                    if (parsedFeeWon in 500..200_000) {
+                        lastBaeminDeliveryEventAtMs = 0L
+                        recordBaeminLiveCompletion(parsedFeeWon, nowMs)
+                    } else {
+                        lastBaeminDeliveryEventAtMs = nowMs
+                    }
+                }
             }
             handleEventPopupForOutcome(
                 outcome = outcome,
@@ -754,6 +892,11 @@ class LocalAccessibilityService : AccessibilityService() {
                             cleanJoined.contains("배달 완료 사진") || cleanJoined.contains("밀어서 배달 완료") ||
                                 cleanJoined.contains("직접 전달했나요")
                         val wasCookWait = RideStateBus.snapshot().phase == RidePhase.WAIT_COOK
+                        val individualCookSec = if (wasCookWait && cookWaitEnteredAtMs > 0L) {
+                            ((System.currentTimeMillis() - cookWaitEnteredAtMs) / 1000L).coerceAtLeast(0L)
+                        } else {
+                            -1L
+                        }
                         val popupStore = cookWaitStoreName.ifBlank { lastSeenStoreName }
                         cookWaitOrderCode = ""
                         cookWaitStoreName = ""
@@ -770,7 +913,7 @@ class LocalAccessibilityService : AccessibilityService() {
                             allowPickupPopup = false
                         )
                         if (!isDeliverySubmitScreen) {
-                            handleEventPopupForOutcome(outcome, label, storeName = popupStore)
+                            handleEventPopupForOutcome(outcome, label, storeName = popupStore, cookWaitOverrideSec = individualCookSec)
                         }
                         if (outcome.changed) logPhaseChange(label, "하단버튼[${primary.label}] 감지 → 배달중")
                     }
@@ -833,6 +976,11 @@ class LocalAccessibilityService : AccessibilityService() {
                                 currentOrderCode.isNotBlank() && cookWaitOrderCode.isNotBlank() && currentOrderCode != cookWaitOrderCode
                             if (!sameOrder && (orderChanged || RideStateBus.snapshot().phaseElapsedSec >= 8L)) {
                                 val prevStore = cookWaitStoreName
+                                val individualCookSec = if (cookWaitEnteredAtMs > 0L) {
+                                    ((System.currentTimeMillis() - cookWaitEnteredAtMs) / 1000L).coerceAtLeast(0L)
+                                } else {
+                                    -1L
+                                }
                                 val outcome = RideStateBus.onAccessibilityPhaseHintDetailed(
                                     hintPhase = RidePhase.DELIVERING,
                                     orderCompleted = false,
@@ -841,7 +989,7 @@ class LocalAccessibilityService : AccessibilityService() {
                                     markPickedUp = true,
                                     bypassClickHold = orderChanged
                                 )
-                                handleEventPopupForOutcome(outcome, label, storeName = prevStore)
+                                handleEventPopupForOutcome(outcome, label, storeName = prevStore, cookWaitOverrideSec = individualCookSec)
                                 if (outcome.changed) {
                                     cookWaitOrderCode = ""
                                     cookWaitStoreName = ""
@@ -859,6 +1007,11 @@ class LocalAccessibilityService : AccessibilityService() {
         // 2-b) 슬라이드·QR 픽업 직후 '전달지로 이동해주세요' / '고객님께 배달중' 상태 헤더가 뜨는 경우 → 즉시 배달중(DELIVERING)
         if (DELIVERING_STATUS_MARKERS.any { cleanJoined.contains(it) }) {
             val wasCookWait = RideStateBus.snapshot().phase == RidePhase.WAIT_COOK
+            val individualCookSec = if (wasCookWait && cookWaitEnteredAtMs > 0L) {
+                ((System.currentTimeMillis() - cookWaitEnteredAtMs) / 1000L).coerceAtLeast(0L)
+            } else {
+                -1L
+            }
             val orderChanged =
                 currentOrderCode.isNotBlank() && cookWaitOrderCode.isNotBlank() && currentOrderCode != cookWaitOrderCode
             val popupStore = cookWaitStoreName.ifBlank { lastSeenStoreName }
@@ -870,7 +1023,7 @@ class LocalAccessibilityService : AccessibilityService() {
                 markPickedUp = true,
                 bypassClickHold = wasCookWait || orderChanged
             )
-            handleEventPopupForOutcome(outcome, label, storeName = popupStore)
+            handleEventPopupForOutcome(outcome, label, storeName = popupStore, cookWaitOverrideSec = individualCookSec)
             if (outcome.changed) {
                 cookWaitOrderCode = ""
                 cookWaitStoreName = ""
@@ -928,17 +1081,23 @@ class LocalAccessibilityService : AccessibilityService() {
 
         // 2-c) 2콜 이상 묶음배달에서 다음 매장으로 이동 중 하단 시트가 접혀 '매장 도착' 버튼이 숨겨진 상태
         if (RideStateBus.snapshot().phase == RidePhase.WAIT_COOK) {
+            val orderChanged =
+                currentOrderCode.isNotBlank() && cookWaitOrderCode.isNotBlank() && currentOrderCode != cookWaitOrderCode
             val isCollapsedHeadingToStore =
                 cleanLines.contains("픽업지로 이동해주세요") ||
                     (cleanLines.contains("픽업") && cleanLines.contains("주문 번호") &&
-                        !cleanJoined.contains("픽업 완료") && !cleanJoined.contains("주문금액"))
+                        !cleanJoined.contains("픽업 완료") && !cleanJoined.contains("주문금액")) ||
+                    (pkg == PKG_BAEMIN && orderChanged && (cleanLines.contains("주문정보") || cleanLines.contains("가게명")))
             if (isCollapsedHeadingToStore) {
                 val sameOrder =
                     currentOrderCode.isNotBlank() && cookWaitOrderCode.isNotBlank() && currentOrderCode == cookWaitOrderCode
-                val orderChanged =
-                    currentOrderCode.isNotBlank() && cookWaitOrderCode.isNotBlank() && currentOrderCode != cookWaitOrderCode
                 if (!sameOrder && (orderChanged || RideStateBus.snapshot().phaseElapsedSec >= 8L)) {
                     val prevStore = cookWaitStoreName
+                    val individualCookSec = if (cookWaitEnteredAtMs > 0L) {
+                        ((System.currentTimeMillis() - cookWaitEnteredAtMs) / 1000L).coerceAtLeast(0L)
+                    } else {
+                        -1L
+                    }
                     val outcome = RideStateBus.onAccessibilityPhaseHintDetailed(
                         hintPhase = RidePhase.DELIVERING,
                         orderCompleted = false,
@@ -947,7 +1106,7 @@ class LocalAccessibilityService : AccessibilityService() {
                         markPickedUp = true,
                         bypassClickHold = orderChanged
                     )
-                    handleEventPopupForOutcome(outcome, label, storeName = prevStore)
+                    handleEventPopupForOutcome(outcome, label, storeName = prevStore, cookWaitOverrideSec = individualCookSec)
                     if (outcome.changed) {
                         cookWaitOrderCode = ""
                         cookWaitStoreName = ""
@@ -993,6 +1152,7 @@ class LocalAccessibilityService : AccessibilityService() {
             } else {
                 ""
             }
+            if (pkg == PKG_BAEMIN) cancelBaeminDeliverConfirmFallback()
             val outcome = RideStateBus.onAccessibilityPhaseHintDetailed(
                 hintPhase = RidePhase.WAIT_CALL,
                 orderCompleted = wasDeliveringPickedUp,
@@ -1000,8 +1160,9 @@ class LocalAccessibilityService : AccessibilityService() {
                 fromButtonClick = false,
                 completionKey = fallbackKey
             )
-            if (outcome.delivered && lastSeenOrderCode.isNotBlank()) {
-                lastCompletedOrderCode = lastSeenOrderCode
+            if (outcome.delivered) {
+                if (lastSeenOrderCode.isNotBlank()) lastCompletedOrderCode = lastSeenOrderCode
+                if (pkg == PKG_BAEMIN) lastBaeminDeliveryEventAtMs = System.currentTimeMillis()
             }
             handleEventPopupForOutcome(outcome, label, feeWon = 0, storeName = lastSeenStoreName, completionKey = fallbackKey)
             if (outcome.changed) {
@@ -1112,7 +1273,8 @@ class LocalAccessibilityService : AccessibilityService() {
         feeWon: Int = 0,
         storeName: String = "",
         completionKey: String = "",
-        isCompletionBanner: Boolean = false
+        isCompletionBanner: Boolean = false,
+        cookWaitOverrideSec: Long = -1L
     ) {
         val now = System.currentTimeMillis()
         // 배달 완료가 최우선! (완료 이벤트와 픽업 이벤트가 같은 프레임에 와도 완료만 표시)
@@ -1164,7 +1326,8 @@ class LocalAccessibilityService : AccessibilityService() {
             return
         }
         if (outcome.pickedUp) {
-            triggerPickupPopupDirect(platformLabel, outcome.cookWaitSec, storeName)
+            val cookSec = if (cookWaitOverrideSec >= 0L) cookWaitOverrideSec else outcome.cookWaitSec
+            triggerPickupPopupDirect(platformLabel, cookSec, storeName)
         }
     }
 
@@ -1350,17 +1513,108 @@ class LocalAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun trackBaeminNavClick(event: AccessibilityEvent, nowMs: Long) {
+    private fun baeminBusinessDate(): LocalDate {
+        val today = LocalDate.now()
+        // 배민커넥트 운행일('오늘'/'어제') 기준선은 새벽 06:00 (00:00~05:59는 전날 운행일로 집계)
+        return if (LocalTime.now().hour < 6) today.minusDays(1) else today
+    }
+
+    private fun persistBaeminLiveState(workDate: String, count: Int, pay: Int) {
+        lastBaeminLiveDate = workDate
+        lastBaeminLiveCount = count
+        lastBaeminLivePay = pay
+        getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_BAEMIN_LIVE_DATE, workDate)
+            .putInt(KEY_BAEMIN_LIVE_COUNT, count)
+            .putInt(KEY_BAEMIN_LIVE_PAY, pay)
+            .apply()
+    }
+
+    private fun recordBaeminOfficialDaily(workDate: String, count: Int, pay: Int) {
+        val bizTodayStr = baeminBusinessDate().toString()
+        if (workDate == bizTodayStr && count > 0 && pay > 0) {
+            val nextCount = if (lastBaeminLiveDate == workDate) maxOf(lastBaeminLiveCount, count) else count
+            val nextPay = if (lastBaeminLiveDate == workDate) maxOf(lastBaeminLivePay, pay) else pay
+            persistBaeminLiveState(workDate, nextCount, nextPay)
+        }
+    }
+
+    private fun recordBaeminLiveCompletion(feeWon: Int, nowMs: Long) {
+        val workDate = baeminBusinessDate().toString()
+        val prevCount = if (lastBaeminLiveDate == workDate) lastBaeminLiveCount else 0
+        val prevPay = if (lastBaeminLiveDate == workDate) lastBaeminLivePay else 0
+        val mapPay = if (lastBaeminTodayMapDate == workDate) lastBaeminTodayMapPay else 0
+        val nextCount = prevCount + 1
+        val nextPay = maxOf(prevPay + feeWon, mapPay)
+        persistBaeminLiveState(workDate, nextCount, nextPay)
+        saveDailyLocally(
+            PKG_BAEMIN,
+            listOf(
+                ParsedScreenEntry(
+                    platform = "baemin",
+                    workDate = workDate,
+                    deliveryCount = nextCount,
+                    basePay = nextPay,
+                    memo = "배민커넥트 실시간 완료 (자동수집)"
+                )
+            ),
+            nowMs
+        )
+    }
+
+    private fun syncBaeminFromMapTodayIncome(todayStr: String, mapPay: Int, nowMs: Long) {
+        if (mapPay <= 0) return
+        val prevSameDay = lastBaeminLiveDate == todayStr
+        val prevCount = if (prevSameDay) lastBaeminLiveCount else 0
+        val prevPay = if (prevSameDay) lastBaeminLivePay else 0
+        if (prevSameDay && mapPay <= prevPay) return
+        val safeCount = when {
+            !prevSameDay || prevCount <= 0 -> 1
+            (nowMs - lastBaeminDeliveryEventAtMs) <= 30_000L && (mapPay - prevPay) >= 1_000 -> {
+                lastBaeminDeliveryEventAtMs = 0L
+                prevCount + 1
+            }
+            else -> prevCount
+        }
+        persistBaeminLiveState(todayStr, safeCount, mapPay)
+        saveDailyLocally(
+            PKG_BAEMIN,
+            listOf(
+                ParsedScreenEntry(
+                    platform = "baemin",
+                    workDate = todayStr,
+                    deliveryCount = safeCount,
+                    basePay = mapPay,
+                    memo = "배민커넥트 오늘수입 (자동수집)"
+                )
+            ),
+            nowMs
+        )
+    }
+
+    private fun trackBaeminNavClick(event: AccessibilityEvent, root: AccessibilityNodeInfo, nowMs: Long) {
         val clicked = extractClickedText(event).trim()
+        val topLines = extractTopHeaderLines(root)
+        val onMyPage = !isForegroundMapScreen(topLines) &&
+            topLines.any { it == "마이페이지" } &&
+            !topLines.any { it == "배달내역" }
         when (clicked) {
             "오늘", "어제" -> {
-                lastBaeminTabClickLabel = clicked
-                lastBaeminTabClickAtMs = nowMs
+                if (onMyPage) {
+                    lastBaeminTabClickLabel = clicked
+                    lastBaeminTabClickAtMs = nowMs
+                    baeminMyPageEverTappedYesterday = (clicked == "어제")
+                    // React Native가 탭 전환 후 숫자를 다시 렌더링할 때까지 550ms 대기 후 스캔
+                    baeminTabGraceUntilMs = nowMs + 550L
+                }
                 fastEarningsRetryUntilMs = nowMs + 3_000L
                 scheduleEarningsRescan()
             }
             "마이페이지" -> {
                 lastBaeminTabClickLabel = ""
+                lastBaeminTabClickAtMs = 0L
+                baeminMyPageEverTappedYesterday = false
                 lastBaeminMapSeenAtMs = nowMs
                 fastEarningsRetryUntilMs = nowMs + 3_500L
                 scheduleEarningsRescan()
@@ -1382,6 +1636,8 @@ class LocalAccessibilityService : AccessibilityService() {
         if (isForegroundMapScreen(lines)) {
             lastBaeminMapSeenAtMs = nowMs
             lastBaeminTabClickLabel = ""
+            lastBaeminTabClickAtMs = 0L
+            baeminMyPageEverTappedYesterday = false
         }
         if (!lines.contains("지도") || !lines.contains("NAVER")) return
         val idx = lines.indexOfFirst { it == "오늘 수입" || it.startsWith("오늘 수입 ") }
@@ -1393,7 +1649,7 @@ class LocalAccessibilityService : AccessibilityService() {
             }
             val pay = WON_REGEX.find(line)?.groupValues?.get(1)?.replace(",", "")?.toIntOrNull()
             if (pay != null && pay > 0) {
-                val todayStr = LocalDate.now().toString()
+                val todayStr = baeminBusinessDate().toString()
                 val prevSameDayPay = if (lastBaeminTodayMapDate == todayStr) lastBaeminTodayMapPay else 0
                 if (lastBaeminTodayMapDate != todayStr || lastBaeminTodayMapPay != pay) {
                     lastBaeminTodayMapDate = todayStr
@@ -1424,6 +1680,7 @@ class LocalAccessibilityService : AccessibilityService() {
                         )
                     }
                 }
+                syncBaeminFromMapTodayIncome(todayStr, pay, nowMs)
                 return
             }
         }
@@ -1482,6 +1739,13 @@ class LocalAccessibilityService : AccessibilityService() {
             ?: inferYear(month, day)
 
         val workDate = String.format(Locale.US, "%04d-%02d-%02d", detectedYear, month, day)
+        val bizTodayStr = baeminBusinessDate().toString()
+        lastBaeminHistoryDate = workDate
+        lastBaeminHistoryCount = count
+        lastBaeminHistoryPay = pay
+        // 배민은 배달내역과 마이페이지의 오늘/어제 탭을 연동하므로, 명시 날짜 결과로 마이페이지 탭 상태도 동기화
+        baeminMyPageEverTappedYesterday = (workDate != bizTodayStr)
+        recordBaeminOfficialDaily(workDate, count, pay)
         return listOf(
             ParsedScreenEntry(
                 platform = "baemin",
@@ -1495,12 +1759,13 @@ class LocalAccessibilityService : AccessibilityService() {
 
     /**
      * 배민커넥트 '마이페이지'의 오늘/어제 요약 카드(완료건수 · 수입)를 날짜 혼동 없이 안전하게 수집한다.
-     * - 마이페이지 메뉴 버튼 '정산내역'이나 뒤쪽에 남아있는 React Native 지도 스택에 의해 차단되지 않도록 분리 검증
-     * - 오늘/어제 판별: 단일 탭 · isSelected · 직전 탭 클릭 · 지도 '오늘 수입' 일치 · 지도→마이페이지 직후(기본 오늘 탭)
+     * - 06:00 배민 운행일 경계(baeminBusinessDate) 적용
+     * - 탭 클릭 직후 550ms 레이스 가드 + 직전 배달내역/지도 오늘수입 교차검증 + 기본 오늘 탭 안전 처리
      */
     private fun parseBaeminMyPage(lines: List<String>, tabSelectMask: Int, nowMs: Long): List<ParsedScreenEntry> {
         if (isForegroundMapScreen(lines)) return emptyList()
         if (isStrictSettlementDetailScreen(lines)) return emptyList()
+        if (nowMs < baeminTabGraceUntilMs) return emptyList()
         val myPageIdx = lines.indexOfFirst { it == "마이페이지" }
         if (myPageIdx < 0 || myPageIdx > 6) return emptyList()
         if (lines.any { it.contains("운행일") } && lines.any { it.contains("배달료 합계") || it.contains("배달료합계") }) {
@@ -1528,24 +1793,43 @@ class LocalAccessibilityService : AccessibilityService() {
         if (count <= 0 || pay <= 0) return emptyList()
 
         val headerLines = lines.subList(0, startIdx)
-        val today = LocalDate.now()
+        val today = baeminBusinessDate()
         val todayStr = today.toString()
         val yesterdayStr = today.minusDays(1).toString()
         val hasTodayLabel = headerLines.any { it == "오늘" }
         val hasYesterdayLabel = headerLines.any { it == "어제" }
-        val recentTabClick = if (nowMs - lastBaeminTabClickAtMs in 0..120_000L) lastBaeminTabClickLabel else ""
-        val recentFromMap = lastBaeminMapSeenAtMs > 0L && (nowMs - lastBaeminMapSeenAtMs) in 0..20_000L
+        val recentMyPageTabClick = if (nowMs - lastBaeminTabClickAtMs in 0..120_000L) lastBaeminTabClickLabel else ""
+        val matchesMapToday = lastBaeminTodayMapDate == todayStr && lastBaeminTodayMapPay == pay
+        val matchesHistoryExact = lastBaeminHistoryDate.isNotBlank() &&
+            lastBaeminHistoryCount == count &&
+            lastBaeminHistoryPay == pay &&
+            (lastBaeminHistoryDate == todayStr || lastBaeminHistoryDate == yesterdayStr)
+        val isStaleTodaySnapshotOnYesterday =
+            (lastBaeminMyPageTodayCount == count && lastBaeminMyPageTodayPay == pay) &&
+                (nowMs - lastBaeminTabClickAtMs) < 1_500L
 
         val workDate = when {
             hasTodayLabel && !hasYesterdayLabel -> todayStr
             tabSelectMask == 1 -> todayStr
             tabSelectMask == 2 -> yesterdayStr
-            recentTabClick == "어제" -> yesterdayStr
-            recentTabClick == "오늘" -> todayStr
-            hasTodayLabel && lastBaeminTodayMapDate == todayStr && lastBaeminTodayMapPay == pay -> todayStr
-            hasTodayLabel && recentFromMap -> todayStr
+            matchesHistoryExact -> lastBaeminHistoryDate
+            recentMyPageTabClick == "어제" -> {
+                if (isStaleTodaySnapshotOnYesterday || (matchesMapToday && (nowMs - lastBaeminTabClickAtMs) < 1_500L)) {
+                    return emptyList()
+                }
+                yesterdayStr
+            }
+            recentMyPageTabClick == "오늘" -> todayStr
+            hasTodayLabel && matchesMapToday -> todayStr
+            hasTodayLabel && !baeminMyPageEverTappedYesterday -> todayStr
             else -> return emptyList()
         }
+
+        if (workDate == todayStr) {
+            lastBaeminMyPageTodayCount = count
+            lastBaeminMyPageTodayPay = pay
+        }
+        recordBaeminOfficialDaily(workDate, count, pay)
 
         return listOf(
             ParsedScreenEntry(
@@ -1860,6 +2144,12 @@ class LocalAccessibilityService : AccessibilityService() {
         private val ORDER_CODE_REGEX = Regex("""^[A-Z0-9]{5,8}$""")
         private val SHORT_ORDER_SUFFIX_REGEX = Regex("""^[A-Z0-9]{3,6}$""")
 
+        private val STRICT_NON_RIDE_HEADERS = setOf(
+            "배달내역", "마이페이지", "정산내역", "정산 내역", "배달미션",
+            "내 수입", "일별 배달 수수료", "상세 수입 내역", "배달기록",
+            "운행시간", "명세서 발급", "공지", "이벤트 및 공지사항",
+            "친구초대", "보험관리", "문의내역", "약관 및 정책", "설정"
+        )
         private val NON_RIDE_SCREEN_MARKERS = listOf(
             "배달내역", "마이페이지", "내 수입", "일별 배달 수수료", "상세 수입 내역", "완료 시간",
             "정산내역", "정산 내역",
@@ -1937,6 +2227,9 @@ class LocalAccessibilityService : AccessibilityService() {
         private const val KEY_DIAG_ENABLED = "diag_dump_enabled"
         private const val KEY_BAEMIN_MAP_DATE = "baemin_map_today_date"
         private const val KEY_BAEMIN_MAP_PAY = "baemin_map_today_pay"
+        private const val KEY_BAEMIN_LIVE_DATE = "baemin_live_today_date"
+        private const val KEY_BAEMIN_LIVE_COUNT = "baemin_live_today_count"
+        private const val KEY_BAEMIN_LIVE_PAY = "baemin_live_today_pay"
 
         @Volatile
         private var activeInstance: WeakReference<LocalAccessibilityService>? = null
