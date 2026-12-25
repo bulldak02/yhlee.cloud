@@ -24,9 +24,12 @@ import android.widget.TextView
  */
 object CameraAlertPopup {
     private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile
     private var activeView: View? = null
     private var dismissRunnable: Runnable? = null
     private var forceRemoveRunnable: Runnable? = null
+
+    fun isShowing(): Boolean = activeView != null
 
     fun show(
         context: Context,

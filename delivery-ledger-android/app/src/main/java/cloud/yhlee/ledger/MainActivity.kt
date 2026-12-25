@@ -2051,6 +2051,32 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
+        box.addView(makeDialogButton("🍳 픽업·배달완료 3초 팝업 미리보기", "#059669") {
+            dlg?.dismiss()
+            if (!Settings.canDrawOverlays(this)) {
+                toast("배민·쿠팡 앱 위에 팝업을 띄우려면 '다른 앱 위에 표시' 권한을 허용해 주세요.")
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            } else {
+                DeliveryEventPopup.showPickupComplete(
+                    context = applicationContext,
+                    platformLabel = "배민",
+                    cookWaitSec = 205L,
+                    storeName = "샘플 피자점",
+                    durationMs = 3_000L
+                )
+                uiHandler.postDelayed({
+                    DeliveryEventPopup.showDeliveryComplete(
+                        context = applicationContext,
+                        platformLabel = "쿠팡",
+                        feeWon = 4390,
+                        completedOrders = 12,
+                        storeName = "샘플 치킨점",
+                        durationMs = 3_000L
+                    )
+                }, 3_300L)
+            }
+        })
+
         if (latestUserCam != null) {
             box.addView(makeDialogButton("↩️ 방금 제보 취소 (${latestUserCam.roadName.take(18)})", "#DC2626") {
                 dlg?.dismiss()

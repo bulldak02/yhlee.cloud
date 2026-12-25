@@ -181,6 +181,11 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2026-12-25 #103] 배달 픽업완료(조리대기시간)·배달완료(배달료) 3초 플로팅 팝업 추가 (`v2.1.20` · `v1.7.20`)
+- **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{DeliveryEventPopup.kt,CameraAlertPopup.kt,RideStateBus.kt,LocalAccessibilityService.kt,RideTrackerService.kt,MainActivity.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{DeliveryEventPopup.kt,CameraAlertPopup.kt,RiderRideStateBus.kt,RiderAccessibilityService.kt,RiderRideService.kt,MainActivity.kt}},README.md}`
+- **내용**: 운행 중 배민·쿠팡에서 픽업 완료 시 측정된 조리대기시간과 가게명을, 배달 완료 시 추출한 배달료(가격)와 누적 완료 건수를 배민·쿠팡 앱 위에 터치 투과(`FLAG_NOT_TOUCHABLE | FLAG_NOT_FOCUSABLE`) 오버레이 팝업으로 **3초간** 띄웠다 자동 제거되도록 구현(후면카메라 팝업과 자동 위치 회피, 버튼 클릭 직후 뜨는 완료 배너·지도 수입 증가분으로 배달료 즉시 보강)하고 양쪽 앱 설정에 미리보기 버튼 추가.
+- **검증**: GitHub `main` 푸시 후 `.github/workflows/android-release.yml` 클라우드 자동 서명 빌드 및 `https://delivery.yhlee.cloud` 자동 게시·무결성 검증.
+
 ### [2026-12-25 #102] GitHub 공개 저장소 시크릿·개인정보 전수 점검 및 OPSEC/`.gitignore`/CI 하드닝 + `AGENTS.md` 공유 규칙 추가
 - **변경 파일**: `AGENTS.md`(신규), `.gitignore`, `.env.example`(신규), `docker-compose.yml`, `.github/workflows/android-release.yml`, `arcade-web/{static/index.html,README.md}`, `delivery-earnings/README.md`, `delivery-ledger-android/README.md`, `delivery-rider-android/README.md`, `docker_http/README.md`, `mac-monitor/README.md`, `omok-web/README.md`, `tetris-web/README.md`, `webmail/README.md`
 - **점검 결과**:

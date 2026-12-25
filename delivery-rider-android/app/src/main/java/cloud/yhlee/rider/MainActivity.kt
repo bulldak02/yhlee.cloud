@@ -2185,6 +2185,7 @@ class MainActivity : AppCompatActivity() {
         val items = mutableListOf(
             "🪟 HUD 투명도 조절 (현재 ${hudAlpha}% · 슬라이더)",
             "👀 후면카메라 2초 경고 팝업 미리보기",
+            "🍳 픽업·배달완료 3초 팝업 미리보기",
             "📋 등록 지점 보기 · 삭제 (${count}개)",
             "☁️ 웹 서버 공유 후면단속 DB 동기화",
             "📂 공공데이터포털 무인단속 CSV 가져오기",
@@ -2214,6 +2215,30 @@ class MainActivity : AppCompatActivity() {
                                 urgent = false,
                                 durationMs = 2_200L
                             )
+                        }
+                    }
+                    picked.startsWith("🍳") -> {
+                        if (!Settings.canDrawOverlays(this)) {
+                            toast("배민·쿠팡 앱 위에 팝업을 띄우려면 '다른 앱 위에 표시' 권한을 허용해 주세요.")
+                            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                        } else {
+                            DeliveryEventPopup.showPickupComplete(
+                                context = applicationContext,
+                                platformLabel = "배민",
+                                cookWaitSec = 205L,
+                                storeName = "샘플 피자점",
+                                durationMs = 3_000L
+                            )
+                            uiHandler.postDelayed({
+                                DeliveryEventPopup.showDeliveryComplete(
+                                    context = applicationContext,
+                                    platformLabel = "쿠팡",
+                                    feeWon = 4390,
+                                    completedOrders = 12,
+                                    storeName = "샘플 치킨점",
+                                    durationMs = 3_000L
+                                )
+                            }, 3_300L)
                         }
                     }
                     picked.startsWith("↩️") && latestUserCam != null -> {

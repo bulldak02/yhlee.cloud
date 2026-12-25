@@ -27,6 +27,14 @@ data class RideMarker(
     val trackIdx: Int = -1
 )
 
+data class PhaseHintOutcome(
+    val changed: Boolean,
+    val pickedUp: Boolean = false,
+    val cookWaitSec: Long = 0L,
+    val delivered: Boolean = false,
+    val completedOrders: Int = 0
+)
+
 data class LiveRideSnapshot(
     val isRunning: Boolean,
     val phase: RidePhase,
@@ -79,6 +87,7 @@ object RideStateBus {
     private var nearestCameraDistM: Int = -1
     private var nearestCameraSpeed: Int = 50
     private var lastOrderIncrementMs: Long = 0L
+    private var lastPickupEventMs: Long = 0L
     private var lastPhaseSwitchMs: Long = 0L
     private var lastManualSwitchMs: Long = 0L
     private var lastButtonClickMs: Long = 0L
@@ -111,6 +120,7 @@ object RideStateBus {
         trackPoints.clear()
         markers.clear()
         lastOrderIncrementMs = 0L
+        lastPickupEventMs = 0L
         lastPhaseSwitchMs = 0L
         lastManualSwitchMs = 0L
         lastButtonClickMs = 0L
@@ -138,11 +148,12 @@ object RideStateBus {
         }
     }
 
-    fun setPhase(newPhase: RidePhase, recordMarkerType: String? = null, label: String = "") = synchronized(lock) {
-        if (!isRunning) return
+    fun setPhase(newPhase: RidePhase, recordMarkerType: String? = null, label: String = ""): PhaseHintOutcome = synchronized(lock) {
+        if (!isRunning) return PhaseHintOutcome(false)
         val prevPhase = phase
         val waitedCook = if (prevPhase == RidePhase.WAIT_COOK && newPhase == RidePhase.DELIVERING) phaseElapsedSec else 0L
-        if (phase != newPhase) {
+        val phaseChanged = phase != newPhase
+        if (phaseChanged) {
             phase = newPhase
             phaseElapsedSec = 0L
         }
@@ -152,6 +163,8 @@ object RideStateBus {
         lastManualSwitchMs = now
         lastButtonClickMs = 0L
         lastButtonClickFromPhase = null
+        val pickedUpManual = prevPhase == RidePhase.WAIT_COOK && newPhase == RidePhase.DELIVERING
+        if (pickedUpManual) lastPickupEventMs = now
         if (newPhase == RidePhase.DELIVERING) pickedUpCurrentOrder = true
         if (newPhase == RidePhase.WAIT_CALL || newPhase == RidePhase.WAIT_COOK) pickedUpCurrentOrder = false
         activeOrderPlatform = ""
@@ -166,6 +179,13 @@ object RideStateBus {
                 markers.add(RideMarker(recordMarkerType, lastLat!!, lastLng!!, label, now, "", seq, waitedCook, idx))
             }
         }
+        PhaseHintOutcome(
+            changed = phaseChanged,
+            pickedUp = pickedUpManual,
+            cookWaitSec = waitedCook,
+            delivered = false,
+            completedOrders = completedOrders
+        )
     }
 
     /**
@@ -186,29 +206,50 @@ object RideStateBus {
         markPickedUp: Boolean = (hintPhase == RidePhase.DELIVERING),
         completionKey: String = "",
         bypassClickHold: Boolean = false
-    ): Boolean = synchronized(lock) {
-        if (!isRunning) return false
+    ): Boolean = onAccessibilityPhaseHintDetailed(
+        hintPhase = hintPhase,
+        orderCompleted = orderCompleted,
+        platformLabel = platformLabel,
+        fromButtonClick = fromButtonClick,
+        markPickedUp = markPickedUp,
+        completionKey = completionKey,
+        bypassClickHold = bypassClickHold
+    ).changed
+
+    fun onAccessibilityPhaseHintDetailed(
+        hintPhase: RidePhase,
+        orderCompleted: Boolean,
+        platformLabel: String,
+        fromButtonClick: Boolean = false,
+        markPickedUp: Boolean = (hintPhase == RidePhase.DELIVERING),
+        completionKey: String = "",
+        bypassClickHold: Boolean = false
+    ): PhaseHintOutcome = synchronized(lock) {
+        if (!isRunning) return PhaseHintOutcome(false)
         val now = System.currentTimeMillis()
-        if (phase == RidePhase.PAUSED && !fromButtonClick) return false
+        if (phase == RidePhase.PAUSED && !fromButtonClick) return PhaseHintOutcome(false)
         if (!fromButtonClick && now - lastManualSwitchMs < 25_000L) {
             if (hintPhase == phase && phase != RidePhase.WAIT_CALL) {
                 lastManualSwitchMs = 0L
                 if (activeOrderPlatform.isEmpty()) activeOrderPlatform = platformLabel
             } else if (!(orderCompleted && bypassClickHold)) {
-                return false
+                return PhaseHintOutcome(false)
             }
         }
         if (!fromButtonClick && !bypassClickHold && now - lastButtonClickMs < 10_000L && hintPhase == lastButtonClickFromPhase) {
-            return false
+            return PhaseHintOutcome(false)
         }
         // 배달 완료 직후 25초간은 닫히는 배달 화면 잔상으로 WAIT_CALL -> DELIVERING(유령 픽업·중복 완료) 역전환 차단
         if (!fromButtonClick && !orderCompleted && phase == RidePhase.WAIT_CALL &&
             hintPhase == RidePhase.DELIVERING && now - lastOrderIncrementMs < 25_000L
         ) {
-            return false
+            return PhaseHintOutcome(false)
         }
 
         var changed = false
+        var deliveredNow = false
+        var pickedUpNow = false
+        var cookWaitSecOut = 0L
         if (orderCompleted) {
             val canCount = if (completionKey.isNotBlank()) {
                 completionKey !in recordedCompletionKeys
@@ -225,6 +266,7 @@ object RideStateBus {
                 }
                 completedOrders += 1
                 lastOrderIncrementMs = now
+                deliveredNow = true
                 if (hintPhase == RidePhase.WAIT_CALL) {
                     pickedUpCurrentOrder = false
                 }
@@ -259,14 +301,26 @@ object RideStateBus {
                 lastButtonClickFromPhase = prevPhase
             }
             changed = true
-            if (hintPhase == RidePhase.DELIVERING && markPickedUp && lastLat != null && lastLng != null && markers.size < MAX_MARKERS) {
-                pickupSeq += 1
-                val idx = (trackPoints.size - 1).coerceAtLeast(0)
-                markers.add(RideMarker("pickup", lastLat!!, lastLng!!, "$platformLabel 픽업완료", now, platformLabel, pickupSeq, waitedCook, idx))
+            if (hintPhase == RidePhase.DELIVERING && markPickedUp) {
+                if (!deliveredNow && now - lastPickupEventMs >= 5_000L) {
+                    pickedUpNow = true
+                    cookWaitSecOut = waitedCook
+                    lastPickupEventMs = now
+                }
+                if (lastLat != null && lastLng != null && markers.size < MAX_MARKERS) {
+                    pickupSeq += 1
+                    val idx = (trackPoints.size - 1).coerceAtLeast(0)
+                    markers.add(RideMarker("pickup", lastLat!!, lastLng!!, "$platformLabel 픽업완료", now, platformLabel, pickupSeq, waitedCook, idx))
+                }
             }
         } else if (hintPhase == RidePhase.DELIVERING && markPickedUp && !pickedUpCurrentOrder) {
             pickedUpCurrentOrder = true
             activeOrderPlatform = platformLabel
+            if (!deliveredNow && now - lastPickupEventMs >= 5_000L) {
+                pickedUpNow = true
+                cookWaitSecOut = 0L
+                lastPickupEventMs = now
+            }
             if (lastLat != null && lastLng != null && markers.size < MAX_MARKERS) {
                 pickupSeq += 1
                 val idx = (trackPoints.size - 1).coerceAtLeast(0)
@@ -278,7 +332,13 @@ object RideStateBus {
         } else if (fromButtonClick && hintPhase == phase) {
             lastButtonClickMs = now
         }
-        return changed
+        PhaseHintOutcome(
+            changed = changed,
+            pickedUp = pickedUpNow,
+            cookWaitSec = cookWaitSecOut,
+            delivered = deliveredNow,
+            completedOrders = completedOrders
+        )
     }
 
     fun updateLocation(lat: Double, lng: Double, addedKm: Double, speedKmh: Int, recordTrackPoint: Boolean) = synchronized(lock) {

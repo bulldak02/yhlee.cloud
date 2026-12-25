@@ -34,6 +34,15 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-25 #34] `v2.1.20` (`versionCode 34`) 픽업완료(조리대기시간)·배달완료(배달료) 3초 플로팅 팝업 + 미리보기
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{DeliveryEventPopup.kt,CameraAlertPopup.kt,RideStateBus.kt,LocalAccessibilityService.kt,RideTrackerService.kt,MainActivity.kt}}`
+- **내용**:
+  - **3초 터치 투과 이벤트 팝업 (`DeliveryEventPopup.kt`)**: 배민·쿠팡 앱 위 상단 중앙에 `FLAG_NOT_TOUCHABLE | FLAG_NOT_FOCUSABLE`로 **3초간** 슬라이드 표시 후 부드럽게 사라짐(후면카메라 경고 팝업 표시 중이면 아래로 자동 배치해 겹침 방지, 운행 종료 시 즉시 정리).
+  - **픽업 완료 시 조리대기시간 표시**: `WAIT_COOK → DELIVERING` 전환(버튼 클릭·하단 CTA·다건 다음 매장 이동·수동 전환) 시 측정된 조리대기시간(`M분 S초` / `S초` / `바로 픽업`)과 가게명을 황금색 배지 팝업으로 표시.
+  - **배달 완료 시 배달료(가격)·배달완료 표시**: 쿠팡(`OOO 배달 완료 X,XXX원`·세부 수수료 합산)·배민(`배달완료 / 배달료 / X,XXX원`) 완료 배너에서 배달료를 추출해 에메랄드 배지 팝업으로 표시하며, 배민 버튼 클릭이 먼저 잡힌 경우 1~2초 뒤 뜨는 완료 배너(또는 지도 `오늘 수입` 증가분)로 가격을 즉시 업그레이드(중복 건수 카운트 없음).
+  - **미리보기 버튼**: `📷 후면단속 · HUD 설정`에 `🍳 픽업·배달완료 3초 팝업 미리보기` 추가.
+- **배포**: GitHub `main` 푸시 → `.github/workflows/android-release.yml` 자동 서명 빌드 → `delivery.yhlee.cloud` 자동 게시 및 백그라운드 자동 업데이터 연동.
+
 ### [2026-12-25 #33] `v2.1.19` (`versionCode 33`) 배민·쿠팡 앱 위 2초 후면단속 경고 팝업 오버레이 + 미리보기
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{CameraAlertPopup.kt,RideTrackerService.kt,MainActivity.kt}}`
 - **내용**:

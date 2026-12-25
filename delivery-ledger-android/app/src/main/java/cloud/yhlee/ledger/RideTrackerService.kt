@@ -110,7 +110,15 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
                     RidePhase.WAIT_CALL -> "deliver"
                     else -> null
                 }
-                RideStateBus.setPhase(phase, marker, phase.label)
+                val outcome = RideStateBus.setPhase(phase, marker, phase.label)
+                if (outcome.pickedUp) {
+                    DeliveryEventPopup.showPickupComplete(
+                        context = applicationContext,
+                        platformLabel = "수동 전환",
+                        cookWaitSec = outcome.cookWaitSec,
+                        durationMs = 3_000L
+                    )
+                }
                 updateNotification()
                 bgExecutor.execute { saveLiveDraftSync(applicationContext) }
                 return START_STICKY
@@ -529,6 +537,7 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
     override fun onDestroy() {
         handler.removeCallbacks(ticker)
         CameraAlertPopup.dismiss(applicationContext)
+        DeliveryEventPopup.dismiss(applicationContext)
         runCatching { locationManager?.removeUpdates(this) }
         if (RideStateBus.isRunning) {
             runCatching { saveLiveDraftSync(applicationContext) }
