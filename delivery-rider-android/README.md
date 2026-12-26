@@ -36,6 +36,10 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-26 #44] `v1.7.27` (`versionCode 46`) 앱 복귀 직후 기본 대기 지도 순간 노출로 인한 가짜 배달완료 원천 차단 & 상호명 `'원'` 오필터 수정
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/RiderAccessibilityService.kt}`
+- **내용**: 로컬 `v2.1.27`과 동일하게 쿠팡 복귀 스켈레톤 직후 4.5초 가드 + 연속 8초 대기 디바운스 + 실제 촬영/전달 제출 또는 지도 수입(`￦`/`오늘 수입`) 증가 근거가 있을 때만 대기 복귀 완료 팝업을 띄우도록 변경해 복귀 가짜 `배달 완료(0원)`를 원천 차단하고, `extractStoreName`에서 이름에 `'원'`이 포함된 상호명이 건너뛰어져 `"주문 번호"`로 표시되던 버그를 수정.
+
 ### [2026-12-26 #43] `v1.7.26` (`versionCode 45`) 쿠팡 앱 복귀 순간 `오프라인` 스켈레톤 가짜 배달완료·취소 알림 오인식·다건 픽업 중복 원천 차단
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,RiderAccessibilityService.kt,DeliveryEventPopup.kt}}`
 - **내용**: 로컬 `v2.1.26`과 동일하게 쿠팡 복귀 순간 `지도/NAVER/오프라인` 스켈레톤으로 인한 반복 가짜 배달완료·조리대기 초기화를 원천 제거하고, 주문 취소 안내(`현재 주문이 취소되었습니다`/`보상금 지급, 배달 완료율 영향 없음`) 오인식 차단, 픽업 완료 주문코드 중복 방지(`pickedUpOrderKeys`), 다건 후속 픽업 이동 시 `markHeadingToStore`, 팝업/덤프 `[웹]` 태그 및 대기화면 반복 덤프 억제를 적용.

@@ -34,6 +34,12 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-26 #41] `v2.1.27` (`versionCode 41`) 앱 복귀 직후 기본 대기 지도 순간 노출로 인한 가짜 배달완료 원천 차단 & 상호명 `'원'` 오필터 수정
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/LocalAccessibilityService.kt}`
+- **원인 및 수정**:
+  - **복귀 직후 기본 대기 지도 가짜 완료 원천 차단**: 쿠팡 복귀 시 `지도/NAVER/오프라인` 스켈레톤 직후 ~1초간 잠깐 기본 대기 지도(`온라인 상태입니다`/`대기 주문 탭`)가 떴다가 활성 주문으로 복구되는 순간에도 `isWaitingScreen`이 즉시 `배달 완료(0원)`를 띄우던 문제를 수정. ① `오프라인` 스켈레톤 직후 4.5초 가드 및 연속 8초 유지 디바운스 적용 ② `isWaitingScreen` 폴백에서는 **최근 2분 이내 실제 촬영·전달 제출 화면(`배달 완료 사진`/`밀어서 배달 완료`/`촬영`/`직접 전달했나요`) 또는 지도 수입(`￦`/`오늘 수입`) 증가 근거가 있을 때만** 완료 카운트·팝업 발동(근거 없이 대기 화면만 보이면 절대 가짜 완료 미발동).
+  - **상호명 파서 수정**: `extractStoreName`이 `cand.contains("원")`으로 금액을 거르면서 이름에 `'원'`이 들어간 매장명까지 건너뛰어 `"주문 번호"`가 매장명으로 들어가던 버그를 `WON_REGEX`(숫자+원) 및 UI 라벨 제외로 수정.
+
 ### [2026-12-26 #40] `v2.1.26` (`versionCode 40`) 쿠팡 앱 복귀 순간 `오프라인` 스켈레톤 가짜 배달완료·취소 알림 오인식·다건 픽업 중복 원천 차단
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,LocalAccessibilityService.kt,DeliveryEventPopup.kt}}`
 - **원인 및 수정**:

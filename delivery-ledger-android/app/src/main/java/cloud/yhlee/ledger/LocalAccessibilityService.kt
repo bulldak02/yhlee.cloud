@@ -96,6 +96,14 @@ class LocalAccessibilityService : AccessibilityService() {
     private var pendingBaeminDeliverFallbackRunnable: Runnable? = null
     private var lastClickOrderCode: String = ""
     private val pickedUpOrderKeys = LinkedHashSet<String>()
+    private var lastTransientResumeAtMs: Long = 0L
+    private var waitingScreenFirstSeenAtMs: Long = 0L
+    private var waitingScreenPlatform: String = ""
+    private var lastDeliverySubmitEvidenceAtMs: Long = 0L
+    private var lastDeliverySubmitPlatform: String = ""
+    private var lastMapPayDeltaWon: Int = 0
+    private var lastMapPayDeltaAtMs: Long = 0L
+    private var lastMapPayDeltaPlatform: String = ""
     private val lastSyncedMap = ConcurrentHashMap<String, SyncRecord>()
 
     override fun onServiceConnected() {
@@ -634,6 +642,14 @@ class LocalAccessibilityService : AccessibilityService() {
         val isPhotoStep = compact.contains("사진") || compact.contains("촬영")
         val isQrStep = isQrPickupActionText(compact)
 
+        if (compact == "촬영" ||
+            (isPhotoStep && (compact.contains("전달") || compact.contains("배달"))) ||
+            (!isPhotoStep && isDeliverCompleteActionText(compact))
+        ) {
+            lastDeliverySubmitEvidenceAtMs = System.currentTimeMillis()
+            lastDeliverySubmitPlatform = label
+        }
+
         val handled = when {
             !isPhotoStep && isDeliverCompleteActionText(compact) -> {
                 val clickKey = if (lastSeenOrderCode.isNotBlank()) "$label|$lastSeenOrderCode" else ""
@@ -804,8 +820,23 @@ class LocalAccessibilityService : AccessibilityService() {
         // 앱 전환 복귀 직후 쿠팡이 잠깐 그리는 빈 지도/오프라인 스켈레톤 및 네트워크 일시 오류 팝업은 상태를 건드리지 않음
         val isTransientResumeMap = isLiveMapScreen && cleanLines.size <= 4 &&
             cleanLines.all { it in setOf("지도", "NAVER", "오프라인", "나침반") }
-        if (isTransientResumeMap) return
+        if (isTransientResumeMap) {
+            lastTransientResumeAtMs = System.currentTimeMillis()
+            waitingScreenFirstSeenAtMs = 0L
+            return
+        }
         if (cleanJoined.contains("네트워크 연결이 불안정합니다")) return
+
+        val isDeliveryPhotoOrSubmitScreen =
+            cleanJoined.contains("배달 완료 사진") ||
+                cleanJoined.contains("밀어서 배달 완료") ||
+                cleanJoined.contains("음식과 주변을 함께 촬영") ||
+                cleanJoined.contains("직접 전달했나요")
+        if (isDeliveryPhotoOrSubmitScreen) {
+            lastDeliverySubmitEvidenceAtMs = System.currentTimeMillis()
+            lastDeliverySubmitPlatform = label
+            waitingScreenFirstSeenAtMs = 0L
+        }
 
         val currentOrderCode = extractOrderCode(cleanLines)
         if (currentOrderCode.isNotBlank()) lastSeenOrderCode = currentOrderCode
@@ -912,6 +943,9 @@ class LocalAccessibilityService : AccessibilityService() {
             )
             if (outcome.delivered) {
                 if (lastSeenOrderCode.isNotBlank()) lastCompletedOrderCode = lastSeenOrderCode
+                lastDeliverySubmitEvidenceAtMs = 0L
+                lastMapPayDeltaWon = 0
+                waitingScreenFirstSeenAtMs = 0L
                 if (pkg == PKG_BAEMIN) {
                     val nowMs = System.currentTimeMillis()
                     if (parsedFeeWon in 500..200_000) {
@@ -943,6 +977,7 @@ class LocalAccessibilityService : AccessibilityService() {
 
         // 2) 화면에 실제로 보이는 하단 활성 CTA 버튼으로 현재 단계 확정 (배민 메인 CTA 컨테이너 + 쿠팡 슬라이드 버튼 포함)
         if (ctas.isNotEmpty()) {
+            waitingScreenFirstSeenAtMs = 0L
             val primaryContainerCtas = ctas.filter { it.isPrimaryContainer }
             val bottomThreshold = (screenH * 0.45).toInt()
             val bottomCtas = ctas.filter { it.topY >= bottomThreshold || it.label.contains("밀어서") }
@@ -1035,6 +1070,8 @@ class LocalAccessibilityService : AccessibilityService() {
                             platformLabel = label,
                             fromButtonClick = false
                         )
+                        lastDeliverySubmitEvidenceAtMs = 0L
+                        lastMapPayDeltaWon = 0
                         if (changed) logPhaseChange(label, "하단버튼[${primary.label}] 감지 → 조리대기")
                     }
                     CtaKind.ARRIVE_STORE -> {
@@ -1097,6 +1134,7 @@ class LocalAccessibilityService : AccessibilityService() {
 
         // 2-b) 슬라이드·QR 픽업 직후 '전달지로 이동해주세요' / '고객님께 배달중' 상태 헤더가 뜨는 경우 → 즉시 배달중(DELIVERING)
         if (DELIVERING_STATUS_MARKERS.any { cleanJoined.contains(it) }) {
+            waitingScreenFirstSeenAtMs = 0L
             val curSnap = RideStateBus.snapshot()
             val wasCookWait = curSnap.phase == RidePhase.WAIT_COOK
             val wasHeadingToStore = curSnap.phase == RidePhase.DELIVERING && !RideStateBus.hasPickedUpCurrentOrder()
@@ -1143,6 +1181,9 @@ class LocalAccessibilityService : AccessibilityService() {
                 cleanLines.contains("주문금액") ||
                 cleanLines.contains("배정 취소하기"))
         if (COOK_WAIT_STATUS_MARKERS.any { cleanJoined.contains(it) } || isCoupangAtStorePickupSheet) {
+            waitingScreenFirstSeenAtMs = 0L
+            lastDeliverySubmitEvidenceAtMs = 0L
+            lastMapPayDeltaWon = 0
             val nowMs = System.currentTimeMillis()
             val prevPhase = RideStateBus.snapshot().phase
             if (prevPhase == RidePhase.WAIT_COOK &&
@@ -1224,6 +1265,7 @@ class LocalAccessibilityService : AccessibilityService() {
         // 3) 콜 수락 후 하단 시트가 접혀 '매장 도착' 버튼이 아직 안 보여도 활성 주문 정보(픽업/배달목록/주문정보 등)가 있으면 콜대기 종료
         val hasActiveOrderInfo = cleanLines.any { it in ACTIVE_ORDER_EXACT_LINES }
         if (hasActiveOrderInfo) {
+            waitingScreenFirstSeenAtMs = 0L
             val curPhase = RideStateBus.snapshot().phase
             if (curPhase == RidePhase.WAIT_CALL) {
                 val changed = RideStateBus.onAccessibilityPhaseHint(
@@ -1245,7 +1287,8 @@ class LocalAccessibilityService : AccessibilityService() {
             return
         }
 
-        // 주의: 쿠팡 앱 복귀 시 잠깐 뜨는 '지도/NAVER/오프라인' 스켈레톤은 실제 대기화면이 아니므로 오프라인 단독 조건 제외
+        // 주의: 쿠팡 앱 복귀 시 잠깐 뜨는 '지도/NAVER/오프라인' 스켈레톤 및 직후 기본 대기 지도는 실제 완료가 아니므로
+        // 연속 유지시간(8초) + 실제 촬영/제출 또는 지도 수입 증가 근거가 있을 때만 완료 처리한다.
         val isWaitingScreen = WAITING_SCREEN_MARKERS.any { cleanJoined.contains(it) }
         if (isWaitingScreen) {
             // 배민·쿠팡 동시 사용 시 진행 중인 타 앱이 있으면 대기 중인 다른 앱 화면을 잠시 봐도 운행 상태를 리셋하지 않음
@@ -1253,12 +1296,42 @@ class LocalAccessibilityService : AccessibilityService() {
             if (activePlatform.isNotEmpty() && activePlatform != label) {
                 return
             }
+            val curPhase = RideStateBus.snapshot().phase
+            if (curPhase == RidePhase.WAIT_CALL) {
+                waitingScreenFirstSeenAtMs = 0L
+                return
+            }
+            val nowMs = System.currentTimeMillis()
+            val hasSubmitEvidence =
+                lastDeliverySubmitPlatform == label && (nowMs - lastDeliverySubmitEvidenceAtMs) <= 120_000L
+            val mapFeeDelta =
+                if (lastMapPayDeltaPlatform == label && (nowMs - lastMapPayDeltaAtMs) <= 15_000L) lastMapPayDeltaWon else 0
+            val hasRealCompletionEvidence = hasSubmitEvidence || mapFeeDelta > 0
+
+            if (!hasRealCompletionEvidence && (nowMs - lastTransientResumeAtMs) < 4_500L) {
+                waitingScreenFirstSeenAtMs = 0L
+                return
+            }
+            if (waitingScreenPlatform != label || waitingScreenFirstSeenAtMs == 0L) {
+                waitingScreenPlatform = label
+                waitingScreenFirstSeenAtMs = nowMs
+            }
+            val requiredHoldMs = when {
+                mapFeeDelta > 0 -> 0L
+                hasSubmitEvidence -> 1_500L
+                else -> 8_000L
+            }
+            if (nowMs - waitingScreenFirstSeenAtMs < requiredHoldMs) {
+                return
+            }
+            waitingScreenFirstSeenAtMs = 0L
             cookWaitOrderCode = ""
             cookWaitStoreName = ""
             cookWaitEnteredAtMs = 0L
             val wasDeliveringPickedUp =
-                RideStateBus.snapshot().phase == RidePhase.DELIVERING && RideStateBus.hasPickedUpCurrentOrder()
-            val fallbackKey = if (wasDeliveringPickedUp && lastSeenOrderCode.isNotBlank() && lastSeenOrderCode != lastCompletedOrderCode) {
+                curPhase == RidePhase.DELIVERING && RideStateBus.hasPickedUpCurrentOrder()
+            val shouldCountDelivered = wasDeliveringPickedUp && hasRealCompletionEvidence
+            val fallbackKey = if (shouldCountDelivered && lastSeenOrderCode.isNotBlank() && lastSeenOrderCode != lastCompletedOrderCode) {
                 "$label|ord|$lastSeenOrderCode"
             } else {
                 ""
@@ -1266,19 +1339,27 @@ class LocalAccessibilityService : AccessibilityService() {
             if (pkg == PKG_BAEMIN) cancelBaeminDeliverConfirmFallback()
             val outcome = RideStateBus.onAccessibilityPhaseHintDetailed(
                 hintPhase = RidePhase.WAIT_CALL,
-                orderCompleted = wasDeliveringPickedUp,
+                orderCompleted = shouldCountDelivered,
                 platformLabel = label,
                 fromButtonClick = false,
                 completionKey = fallbackKey
             )
             if (outcome.delivered) {
                 if (lastSeenOrderCode.isNotBlank()) lastCompletedOrderCode = lastSeenOrderCode
-                if (pkg == PKG_BAEMIN) lastBaeminDeliveryEventAtMs = System.currentTimeMillis()
+                if (pkg == PKG_BAEMIN) lastBaeminDeliveryEventAtMs = nowMs
+                lastDeliverySubmitEvidenceAtMs = 0L
+                lastMapPayDeltaWon = 0
             }
-            handleEventPopupForOutcome(outcome, label, feeWon = 0, storeName = lastSeenStoreName, completionKey = fallbackKey)
+            handleEventPopupForOutcome(
+                outcome = outcome,
+                platformLabel = label,
+                feeWon = if (shouldCountDelivered) mapFeeDelta else 0,
+                storeName = lastSeenStoreName,
+                completionKey = fallbackKey
+            )
             if (outcome.changed) {
                 lastSeenStoreName = ""
-                logPhaseChange(label, if (wasDeliveringPickedUp) "대기 복귀 감지(완료+1) → 콜대기" else "대기 화면 감지 → 콜대기")
+                logPhaseChange(label, if (shouldCountDelivered) "대기 복귀 감지(완료+1) → 콜대기" else "대기 화면 감지 → 콜대기")
             }
         }
     }
@@ -1287,28 +1368,33 @@ class LocalAccessibilityService : AccessibilityService() {
         val storeIdx = cleanLines.indexOf("가게명")
         if (storeIdx >= 0) {
             val s = cleanLines.getOrNull(storeIdx + 1)?.trim().orEmpty()
-            if (s.length in 2..30 && !s.contains("원") && !s.startsWith("문 앞")) return s
+            if (s.length in 2..30 && !WON_REGEX.containsMatchIn(s) && !s.startsWith("문 앞")) return s
         }
         val pickupIdx = cleanLines.indexOf("픽업지")
         if (pickupIdx >= 0) {
             val s = cleanLines.getOrNull(pickupIdx + 1)?.trim().orEmpty()
-            if (s.length in 2..30 && !s.contains("원") && !s.contains("이동")) return s
+            if (s.length in 2..30 && !WON_REGEX.containsMatchIn(s) && !s.contains("이동")) return s
         }
         // 쿠팡 배달중 화면: "주문 내역" 다음 줄이 매장명 (예: 교촌치킨 산내마을점)
         val orderListIdx = cleanLines.indexOf("주문 내역")
         if (orderListIdx >= 0) {
             val s = cleanLines.getOrNull(orderListIdx + 1)?.trim().orEmpty()
-            if (s.length in 2..32 && !s.contains("원") && !s.startsWith("x ")) return s
+            if (s.length in 2..32 && !WON_REGEX.containsMatchIn(s) && !s.startsWith("x ")) return s
         }
-        // 쿠팡 픽업 화면: "픽업" -> 주문코드(예: 2EAGVP) -> 매장명 (배달목록/신규 주문 제외)
+        // 쿠팡 픽업 화면: "픽업" -> 주문코드(예: 2EAGVP) -> 매장명 (배달목록/신규 주문/주문 번호 제외)
         val cpPickupIdx = cleanLines.indexOf("픽업")
         if (cpPickupIdx >= 0) {
-            for (i in (cpPickupIdx + 1)..minOf(cleanLines.lastIndex, cpPickupIdx + 5)) {
+            val skipTokens = setOf(
+                "배달목록", "신규 주문", "복사", "지도", "NAVER",
+                "주문 번호", "주문번호", "매장찾기 팁", "매장 픽업",
+                "문제 해결", "배정 취소하기", "도착시간 임박 주문으로 순서변경불가"
+            )
+            for (i in (cpPickupIdx + 1)..minOf(cleanLines.lastIndex, cpPickupIdx + 6)) {
                 val cand = cleanLines[i].trim()
                 if (cand.length !in 2..32) continue
-                if (cand in setOf("배달목록", "신규 주문", "복사", "지도", "NAVER")) continue
+                if (cand in skipTokens) continue
                 if (ORDER_CODE_REGEX.matches(cand) && cand.any { it.isDigit() }) continue
-                if (cand.contains("원") || cand.startsWith("경기") || cand.startsWith("서울") || cand.startsWith("인천")) continue
+                if (WON_REGEX.containsMatchIn(cand) || cand.startsWith("경기") || cand.startsWith("서울") || cand.startsWith("인천")) continue
                 return cand
             }
         }
@@ -1459,7 +1545,9 @@ class LocalAccessibilityService : AccessibilityService() {
     private fun cacheCoupangMapTodayIncome(lines: List<String>, nowMs: Long) {
         if (!lines.contains("지도") || !lines.contains("NAVER")) return
         val isMapStatus = lines.any {
-            it.contains("온라인 상태") || it.contains("가까운 주문을 찾는 중") || it.contains("배달을 시작해보세요")
+            it.contains("온라인 상태") || it.contains("가까운 주문을 찾는 중") ||
+                it.contains("더 넓은 지역에서 찾는 중") || it.contains("배달을 시작해보세요") ||
+                it.contains("대기 주문 탭")
         }
         if (!isMapStatus) return
         val payLine = lines.firstOrNull { COUPANG_MAP_WON_REGEX.containsMatchIn(it) } ?: return
@@ -1471,6 +1559,11 @@ class LocalAccessibilityService : AccessibilityService() {
             lastCoupangTodayMapDate = todayStr
             lastCoupangTodayMapPay = pay
             val delta = pay - prevSameDayPay
+            if (prevSameDayPay > 0 && delta in 1_000..50_000) {
+                lastMapPayDeltaWon = delta
+                lastMapPayDeltaAtMs = nowMs
+                lastMapPayDeltaPlatform = "쿠팡"
+            }
             if (RideStateBus.isRunning &&
                 !lastDeliveryPopupHadFee &&
                 lastDeliveryPopupPlatform == "쿠팡" &&
@@ -1791,6 +1884,11 @@ class LocalAccessibilityService : AccessibilityService() {
                         .apply()
                     // 배달 완료 직후 배민 완료 배너를 못 읽고 지도로 복귀한 경우 오늘 수입 증가분으로 배달료 팝업 보강
                     val delta = pay - prevSameDayPay
+                    if (prevSameDayPay > 0 && delta in 1_000..50_000) {
+                        lastMapPayDeltaWon = delta
+                        lastMapPayDeltaAtMs = nowMs
+                        lastMapPayDeltaPlatform = "배민"
+                    }
                     if (RideStateBus.isRunning &&
                         !lastDeliveryPopupHadFee &&
                         lastDeliveryPopupPlatform == "배민" &&

@@ -181,6 +181,11 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2026-12-26 #110] 쿠팡 복귀 직후 기본 대기 지도 순간 노출 가짜 배달완료 원천 차단 & 상호명 `'원'` 파서 수정 (`v2.1.27` · `v1.7.27`)
+- **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/LocalAccessibilityService.kt},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/RiderAccessibilityService.kt},README.md}`
+- **내용**: ① 쿠팡 복귀 시 `오프라인` 스켈레톤 직후 ~1초간 기본 대기 지도(`온라인 상태입니다`/`대기 주문 탭`)가 깜빡일 때 `isWaitingScreen`이 가짜 `배달 완료(0원)`를 띄우던 문제를 4.5초 복귀 가드 + 8초 연속 유지 디바운스 + 실제 촬영·전달 제출(`배달 완료 사진`/`밀어서 배달 완료`/`촬영`/`직접 전달했나요`) 또는 지도 수입(`￦`/`오늘 수입`) 증가 근거 필수 조건으로 원천 차단 ② `extractStoreName`에서 `contains("원")`을 `WON_REGEX`로 바꾸고 UI 라벨(`주문 번호` 등)을 제외해 `'원'`이 포함된 매장명이 정상 표시되도록 수정.
+- **검증**: GitHub `main` 푸시 후 `.github/workflows/android-release.yml` 클라우드 자동 서명 빌드 및 `https://delivery.yhlee.cloud` 자동 게시·무결성 검증.
+
 ### [2026-12-26 #109] 쿠팡 앱 복귀 `오프라인` 스켈레톤 가짜 배달완료·취소 알림 오인식·다건 픽업 중복 차단 (`v2.1.26` · `v1.7.26`)
 - **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,LocalAccessibilityService.kt,DeliveryEventPopup.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,RiderAccessibilityService.kt,DeliveryEventPopup.kt}},README.md}`
 - **내용**: ① 다른 앱에서 쿠팡으로 복귀할 때 잠깐 렌더링되는 `지도/NAVER/오프라인` 스켈레톤이 `isWaitingScreen`으로 오판되어 매 복귀마다 가짜 `배달 완료(0원)` 팝업·완료 건수 부풀림·조리대기 타이머 초기화를 유발하던 버그를 수정(`오프라인` 단독 조건 제거 + 스켈레톤/네트워크 오류 팝업 선제 무시) ② 주문 취소 알림(`현재 주문이 취소되었습니다 / 보상금 지급, 배달 완료율 영향 없음`)의 `DELIVER_COMPLETE` 오인식 및 가짜 `픽업 완료(0초)`·`pickedUp=true` 오염 차단(`isCancelNotice` 및 `classifyCtaText` 제외어 확장) ③ `pickedUpOrderKeys`로 이미 픽업한 주문의 중복 픽업 팝업 차단 및 다건 후속 픽업 이동 시 `markHeadingToStore` 추가 ④ 팝업·덤프에 `[로컬]`/`[웹]` 태그 추가 및 `더 넓은 지역에서 찾는 중`·`신규배차를 켜고 배달을 시작하세요` 반복 덤프 60초 1회 억제.
