@@ -187,6 +187,14 @@ object RiderRideStateBus {
 
     fun getActiveOrderPlatform(): String = synchronized(lock) { activeOrderPlatform }
 
+    fun markHeadingToStore(platformLabel: String) = synchronized(lock) {
+        if (!isRunning) return@synchronized
+        if (phase == RiderPhase.DELIVERING && pickedUpCurrentOrder) {
+            pickedUpCurrentOrder = false
+            activeOrderPlatform = platformLabel
+        }
+    }
+
     fun onAccessibilityPhaseHint(
         hintPhase: RiderPhase,
         orderCompleted: Boolean,

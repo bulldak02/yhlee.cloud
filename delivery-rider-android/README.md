@@ -36,6 +36,10 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-26 #43] `v1.7.26` (`versionCode 45`) 쿠팡 앱 복귀 순간 `오프라인` 스켈레톤 가짜 배달완료·취소 알림 오인식·다건 픽업 중복 원천 차단
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,RiderAccessibilityService.kt,DeliveryEventPopup.kt}}`
+- **내용**: 로컬 `v2.1.26`과 동일하게 쿠팡 복귀 순간 `지도/NAVER/오프라인` 스켈레톤으로 인한 반복 가짜 배달완료·조리대기 초기화를 원천 제거하고, 주문 취소 안내(`현재 주문이 취소되었습니다`/`보상금 지급, 배달 완료율 영향 없음`) 오인식 차단, 픽업 완료 주문코드 중복 방지(`pickedUpOrderKeys`), 다건 후속 픽업 이동 시 `markHeadingToStore`, 팝업/덤프 `[웹]` 태그 및 대기화면 반복 덤프 억제를 적용.
+
 ### [2026-12-26 #42] `v1.7.25` (`versionCode 44`) 쿠팡 신규주문 OFF 토스트(`남은 배달 완료 후 운행을 종료합니다.`) 픽업 오인식 차단
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/RiderAccessibilityService.kt}`
 - **내용**: 로컬 `v2.1.25`와 동일하게 `classifyCtaText`에서 스낵바/안내 문구(`남은배달`, `운행`, `종료`, `합니다`, `습니다`, `그만`)를 제외하고 쿠팡 `픽업` 화면에서의 `DELIVER_COMPLETE` 오발동을 이중 차단.

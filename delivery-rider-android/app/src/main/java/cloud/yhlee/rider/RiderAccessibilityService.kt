@@ -98,6 +98,7 @@ class RiderAccessibilityService : AccessibilityService() {
     private var lastBaeminDeliveryEventAtMs: Long = 0L
     private var pendingBaeminDeliverFallbackRunnable: Runnable? = null
     private var lastClickOrderCode: String = ""
+    private val pickedUpOrderKeys = LinkedHashSet<String>()
     private val lastSyncedMap = ConcurrentHashMap<String, SyncRecord>()
     private val lastMissionSentAt = ConcurrentHashMap<String, Long>()
 
@@ -344,9 +345,11 @@ class RiderAccessibilityService : AccessibilityService() {
             RiderRideStateBus.snapshot().phase == RiderPhase.WAIT_CALL &&
             (cleanLines.contains("온라인 상태입니다") ||
                 cleanLines.contains("가까운 주문을 찾는 중") ||
+                cleanLines.contains("더 넓은 지역에서 찾는 중") ||
                 cleanLines.any {
                     it.contains("바쁨 지역으로 이동해 배차를 받아보세요") ||
                         it.contains("새로운 대기배달을") ||
+                        it.contains("신규배차를 켜고 배달을 시작하세요") ||
                         it.contains("현재 위치와 가까운 배차를 찾고")
                 })
         val skipRedundantIdleDump = isIdleWaitingDump && (now - lastWaitingDiagDumpAtMs < 60_000L)
@@ -377,7 +380,7 @@ class RiderAccessibilityService : AccessibilityService() {
             val diagOrd = extractOrderCode(cleanLines)
             val tabSuffix = if (tabMask != 0) " · tab=$tabMask" else ""
             val block = buildString {
-                append("=== [$ts] $pkg (배달 ${parsed.size}건 · 미션 ${parsedMissions.size}건 · 상태 ${snap.phase.label} · d=${walkStats[1]}/n=${walkStats[0]}$tabSuffix${if (diagOrd.isNotBlank()) " · ord=$diagOrd" else ""}) ===\n")
+                append("=== [$ts] [웹] $pkg (배달 ${parsed.size}건 · 미션 ${parsedMissions.size}건 · 상태 ${snap.phase.label} · d=${walkStats[1]}/n=${walkStats[0]}$tabSuffix${if (diagOrd.isNotBlank()) " · ord=$diagOrd" else ""}) ===\n")
                 for (item in parsed) {
                     append("  [배달] ${item.workDate} | ${item.platform} | ${item.deliveryCount}건 | ${item.basePay}원\n")
                 }
@@ -683,6 +686,7 @@ class RiderAccessibilityService : AccessibilityService() {
                 } else {
                     -1L
                 }
+                val prevCookOrd = cookWaitOrderCode
                 val outcome = RiderRideStateBus.onAccessibilityPhaseHintDetailed(
                     hintPhase = RiderPhase.DELIVERING,
                     orderCompleted = false,
@@ -690,6 +694,7 @@ class RiderAccessibilityService : AccessibilityService() {
                     fromButtonClick = true,
                     allowPickupPopup = true
                 )
+                markOrderPickedUp(label, prevCookOrd.ifBlank { lastSeenOrderCode })
                 cookWaitOrderCode = ""
                 cookWaitStoreName = ""
                 cookWaitEnteredAtMs = 0L
@@ -768,6 +773,52 @@ class RiderAccessibilityService : AccessibilityService() {
         }
         if (isReceiptDetail) return
 
+        // 앱 전환 복귀 직후 쿠팡이 잠깐 그리는 빈 지도/오프라인 스켈레톤 및 네트워크 일시 오류 팝업은 상태를 건드리지 않음
+        val isTransientResumeMap = isLiveMapScreen && cleanLines.size <= 4 &&
+            cleanLines.all { it in setOf("지도", "NAVER", "오프라인", "나침반") }
+        if (isTransientResumeMap) return
+        if (cleanJoined.contains("네트워크 연결이 불안정합니다")) return
+
+        val currentOrderCode = extractOrderCode(cleanLines)
+        if (currentOrderCode.isNotBlank()) lastSeenOrderCode = currentOrderCode
+        val detectedStore = extractStoreName(cleanLines)
+        if (detectedStore.isNotBlank()) lastSeenStoreName = detectedStore
+
+        // 주문/배정 취소 안내 팝업은 픽업·배달완료로 오인하지 않도록 선제 차단
+        val isCancelNotice = cleanJoined.contains("현재 주문이 취소되었습니다") ||
+            cleanJoined.contains("주문이 취소되었습니다") ||
+            cleanJoined.contains("배정이 취소되었습니다") ||
+            cleanJoined.contains("배차 취소되었습니다") ||
+            cleanJoined.contains("이 배정을 취소하시겠어요") ||
+            cleanJoined.contains("앱에서 직접 배정 취소") ||
+            cleanJoined.contains("주문을 취소했습니다")
+        if (isCancelNotice) {
+            if (currentOrderCode.isNotBlank() && currentOrderCode == cookWaitOrderCode) {
+                cookWaitOrderCode = ""
+                cookWaitStoreName = ""
+                cookWaitEnteredAtMs = 0L
+            }
+            val singleOrderCanceled = cleanJoined.contains("주문을 취소했습니다") &&
+                !cleanJoined.contains("남은 배달")
+            if (singleOrderCanceled) {
+                cookWaitOrderCode = ""
+                cookWaitStoreName = ""
+                cookWaitEnteredAtMs = 0L
+                val activePlatform = RiderRideStateBus.getActiveOrderPlatform()
+                if (activePlatform.isEmpty() || activePlatform == label) {
+                    RiderRideStateBus.onAccessibilityPhaseHint(
+                        hintPhase = RiderPhase.WAIT_CALL,
+                        orderCompleted = false,
+                        platformLabel = label,
+                        fromButtonClick = false,
+                        bypassClickHold = true
+                    )
+                    logPhaseChange(label, "주문 취소 감지 → 콜대기")
+                }
+            }
+            return
+        }
+
         // 수락 전 신규 콜 제안 팝업 및 '배달리스트' 대기 탭(미배정 목록)은 배차 확정 전이므로 현재 상태 유지.
         // 주의: 배민 진행 중 화면 하단 고정 안내문("배차 수락시점부터 배달 완료 시까지...")이 오탐되지 않도록
         // 반드시 단독 줄(정확 일치) 또는 짧은 수락·거절 버튼 조합만 판별한다.
@@ -781,11 +832,6 @@ class RiderAccessibilityService : AccessibilityService() {
                 cleanLines.any { it.length <= 16 && it.contains("수락") }
         )
         if (isOfferPopup) return
-
-        val currentOrderCode = extractOrderCode(cleanLines)
-        if (currentOrderCode.isNotBlank()) lastSeenOrderCode = currentOrderCode
-        val detectedStore = extractStoreName(cleanLines)
-        if (detectedStore.isNotBlank()) lastSeenStoreName = detectedStore
 
         // 1) 명시적 배달/전달 완료 팝업 (사진 촬영 안내·배달 완료 사진 업로드 화면 제외 + 다건 '다음 배달 시작하기'/'배달 이어서 하기' 시 배달중 유지)
         val isPhotoGuidePopup =
@@ -899,9 +945,11 @@ class RiderAccessibilityService : AccessibilityService() {
                             -1L
                         }
                         val popupStore = cookWaitStoreName.ifBlank { lastSeenStoreName }
+                        val prevCookOrd = cookWaitOrderCode
                         cookWaitOrderCode = ""
                         cookWaitStoreName = ""
                         cookWaitEnteredAtMs = 0L
+                        val alreadyPickedUp = isOrderAlreadyPickedUp(label, currentOrderCode)
                         val orderChanged =
                             currentOrderCode.isNotBlank() && lastClickOrderCode.isNotBlank() && currentOrderCode != lastClickOrderCode
                         val outcome = RiderRideStateBus.onAccessibilityPhaseHintDetailed(
@@ -911,9 +959,13 @@ class RiderAccessibilityService : AccessibilityService() {
                             fromButtonClick = false,
                             markPickedUp = true,
                             bypassClickHold = wasCookWait || orderChanged,
-                            allowPickupPopup = !isDeliverySubmitScreen && (wasCookWait || wasHeadingToStore)
+                            allowPickupPopup = !isDeliverySubmitScreen && !alreadyPickedUp && (wasCookWait || wasHeadingToStore)
                         )
+                        if (outcome.pickedUp) {
+                            markOrderPickedUp(label, prevCookOrd.ifBlank { currentOrderCode })
+                        }
                         if (!isDeliverySubmitScreen) {
+                            markOrderPickedUp(label, currentOrderCode)
                             handleEventPopupForOutcome(outcome, label, storeName = popupStore, cookWaitOverrideSec = individualCookSec)
                         }
                         if (outcome.changed) {
@@ -933,6 +985,7 @@ class RiderAccessibilityService : AccessibilityService() {
                             } else {
                                 RiderRideStateBus.snapshot().phaseElapsedSec
                             }
+                            markOrderPickedUp(label, cookWaitOrderCode)
                             triggerPickupPopupDirect(label, waitedSec, cookWaitStoreName.ifBlank { lastSeenStoreName })
                             cookWaitOrderCode = currentOrderCode
                             cookWaitStoreName = detectedStore
@@ -967,6 +1020,10 @@ class RiderAccessibilityService : AccessibilityService() {
                             ) {
                                 logPhaseChange(label, "매장 이동 감지[${primary.label}] → 배달중(픽업이동)")
                             }
+                        } else if (curPhase == RiderPhase.DELIVERING) {
+                            if (!isOrderAlreadyPickedUp(label, currentOrderCode)) {
+                                RiderRideStateBus.markHeadingToStore(label)
+                            }
                         } else if (curPhase == RiderPhase.WAIT_COOK) {
                             val sameOrder =
                                 currentOrderCode.isNotBlank() && cookWaitOrderCode.isNotBlank() && currentOrderCode == cookWaitOrderCode
@@ -974,6 +1031,7 @@ class RiderAccessibilityService : AccessibilityService() {
                                 currentOrderCode.isNotBlank() && cookWaitOrderCode.isNotBlank() && currentOrderCode != cookWaitOrderCode
                             if (!sameOrder && (orderChanged || RiderRideStateBus.snapshot().phaseElapsedSec >= 8L)) {
                                 val prevStore = cookWaitStoreName
+                                val prevCookOrd = cookWaitOrderCode
                                 val individualCookSec = if (cookWaitEnteredAtMs > 0L) {
                                     ((System.currentTimeMillis() - cookWaitEnteredAtMs) / 1000L).coerceAtLeast(0L)
                                 } else {
@@ -987,6 +1045,7 @@ class RiderAccessibilityService : AccessibilityService() {
                                     markPickedUp = true,
                                     bypassClickHold = orderChanged
                                 )
+                                if (outcome.pickedUp) markOrderPickedUp(label, prevCookOrd)
                                 handleEventPopupForOutcome(outcome, label, storeName = prevStore, cookWaitOverrideSec = individualCookSec)
                                 if (outcome.changed) {
                                     cookWaitOrderCode = ""
@@ -1007,6 +1066,7 @@ class RiderAccessibilityService : AccessibilityService() {
             val curSnap = RiderRideStateBus.snapshot()
             val wasCookWait = curSnap.phase == RiderPhase.WAIT_COOK
             val wasHeadingToStore = curSnap.phase == RiderPhase.DELIVERING && !RiderRideStateBus.hasPickedUpCurrentOrder()
+            val alreadyPickedUp = isOrderAlreadyPickedUp(label, currentOrderCode)
             val individualCookSec = if (wasCookWait && cookWaitEnteredAtMs > 0L) {
                 ((System.currentTimeMillis() - cookWaitEnteredAtMs) / 1000L).coerceAtLeast(0L)
             } else {
@@ -1015,6 +1075,7 @@ class RiderAccessibilityService : AccessibilityService() {
             val orderChanged =
                 currentOrderCode.isNotBlank() && cookWaitOrderCode.isNotBlank() && currentOrderCode != cookWaitOrderCode
             val popupStore = cookWaitStoreName.ifBlank { lastSeenStoreName }
+            val prevCookOrd = cookWaitOrderCode
             val outcome = RiderRideStateBus.onAccessibilityPhaseHintDetailed(
                 hintPhase = RiderPhase.DELIVERING,
                 orderCompleted = false,
@@ -1022,8 +1083,12 @@ class RiderAccessibilityService : AccessibilityService() {
                 fromButtonClick = false,
                 markPickedUp = true,
                 bypassClickHold = wasCookWait || orderChanged,
-                allowPickupPopup = wasCookWait || wasHeadingToStore
+                allowPickupPopup = !alreadyPickedUp && (wasCookWait || wasHeadingToStore)
             )
+            if (outcome.pickedUp) {
+                markOrderPickedUp(label, prevCookOrd.ifBlank { currentOrderCode })
+            }
+            markOrderPickedUp(label, currentOrderCode)
             handleEventPopupForOutcome(outcome, label, storeName = popupStore, cookWaitOverrideSec = individualCookSec)
             if (outcome.changed) {
                 cookWaitOrderCode = ""
@@ -1056,6 +1121,7 @@ class RiderAccessibilityService : AccessibilityService() {
                 } else {
                     RiderRideStateBus.snapshot().phaseElapsedSec
                 }
+                markOrderPickedUp(label, cookWaitOrderCode)
                 triggerPickupPopupDirect(label, waitedSec, cookWaitStoreName.ifBlank { lastSeenStoreName })
                 cookWaitOrderCode = currentOrderCode
                 cookWaitStoreName = detectedStore
@@ -1090,6 +1156,7 @@ class RiderAccessibilityService : AccessibilityService() {
                     currentOrderCode.isNotBlank() && cookWaitOrderCode.isNotBlank() && currentOrderCode == cookWaitOrderCode
                 if (!sameOrder && (orderChanged || RiderRideStateBus.snapshot().phaseElapsedSec >= 8L)) {
                     val prevStore = cookWaitStoreName
+                    val prevCookOrd = cookWaitOrderCode
                     val individualCookSec = if (cookWaitEnteredAtMs > 0L) {
                         ((System.currentTimeMillis() - cookWaitEnteredAtMs) / 1000L).coerceAtLeast(0L)
                     } else {
@@ -1103,6 +1170,7 @@ class RiderAccessibilityService : AccessibilityService() {
                         markPickedUp = true,
                         bypassClickHold = orderChanged
                     )
+                    if (outcome.pickedUp) markOrderPickedUp(label, prevCookOrd)
                     handleEventPopupForOutcome(outcome, label, storeName = prevStore, cookWaitOverrideSec = individualCookSec)
                     if (outcome.changed) {
                         cookWaitOrderCode = ""
@@ -1117,16 +1185,24 @@ class RiderAccessibilityService : AccessibilityService() {
 
         val hasActiveOrderInfo = cleanLines.any { it in ACTIVE_ORDER_EXACT_LINES }
         if (hasActiveOrderInfo) {
-            if (RiderRideStateBus.snapshot().phase == RiderPhase.WAIT_CALL) {
+            val curPhase = RiderRideStateBus.snapshot().phase
+            if (curPhase == RiderPhase.WAIT_CALL) {
                 if (RiderRideStateBus.onAccessibilityPhaseHint(RiderPhase.DELIVERING, false, label, false, false)) {
                     logPhaseChange(label, "콜 수락·매장 이동 감지 → 배달중(픽업이동)")
+                }
+            } else if (curPhase == RiderPhase.DELIVERING) {
+                val isCollapsedPickupMove = cleanLines.contains("픽업지로 이동해주세요") ||
+                    (pkg == PKG_COUPANG && cleanLines.contains("픽업") && cleanLines.contains("주문 번호") &&
+                        !cleanLines.contains("주문금액") && !cleanJoined.contains("고객님께 배달중"))
+                if (isCollapsedPickupMove && !isOrderAlreadyPickedUp(label, currentOrderCode)) {
+                    RiderRideStateBus.markHeadingToStore(label)
                 }
             }
             return
         }
 
-        val isWaitingScreen = WAITING_SCREEN_MARKERS.any { cleanJoined.contains(it) } ||
-            (isLiveMapScreen && cleanLines.contains("오프라인"))
+        // 주의: 쿠팡 앱 복귀 시 잠깐 뜨는 '지도/NAVER/오프라인' 스켈레톤은 실제 대기화면이 아니므로 오프라인 단독 조건 제외
+        val isWaitingScreen = WAITING_SCREEN_MARKERS.any { cleanJoined.contains(it) }
         if (isWaitingScreen) {
             // 배민·쿠팡 동시 사용 시 진행 중인 타 앱이 있으면 대기 중인 다른 앱 화면을 잠시 봐도 운행 상태를 리셋하지 않음
             val activePlatform = RiderRideStateBus.getActiveOrderPlatform()
@@ -1238,6 +1314,20 @@ class RiderAccessibilityService : AccessibilityService() {
         return 0 to store
     }
 
+    private fun markOrderPickedUp(platformLabel: String, orderCode: String) {
+        if (orderCode.isBlank()) return
+        val key = "$platformLabel|$orderCode"
+        if (pickedUpOrderKeys.size >= 40) {
+            val it = pickedUpOrderKeys.iterator()
+            if (it.hasNext()) { it.next(); it.remove() }
+        }
+        pickedUpOrderKeys.add(key)
+    }
+
+    private fun isOrderAlreadyPickedUp(platformLabel: String, orderCode: String): Boolean {
+        return orderCode.isNotBlank() && "$platformLabel|$orderCode" in pickedUpOrderKeys
+    }
+
     private fun triggerPickupPopupDirect(platformLabel: String, cookWaitSec: Long, storeName: String) {
         val shown = DeliveryEventPopup.showPickupComplete(
             context = this,
@@ -1248,7 +1338,7 @@ class RiderAccessibilityService : AccessibilityService() {
         )
         if (isDiagModeEnabled(applicationContext)) {
             val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
-            appendDump(applicationContext, "[$ts] [POPUP] PICKUP $platformLabel | cook=${cookWaitSec}s | store=$storeName | shown=$shown (${DeliveryEventPopup.lastShowDetail})\n")
+            appendDump(applicationContext, "[$ts] [POPUP][웹] PICKUP $platformLabel | cook=${cookWaitSec}s | store=$storeName | shown=$shown (${DeliveryEventPopup.lastShowDetail})\n")
         }
     }
 
@@ -1279,7 +1369,7 @@ class RiderAccessibilityService : AccessibilityService() {
             )
             if (isDiagModeEnabled(applicationContext)) {
                 val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
-                appendDump(applicationContext, "[$ts] [POPUP] DELIVER $platformLabel | fee=${feeWon}원 | orders=${outcome.completedOrders} | store=$storeName | shown=$shown (${DeliveryEventPopup.lastShowDetail})\n")
+                appendDump(applicationContext, "[$ts] [POPUP][웹] DELIVER $platformLabel | fee=${feeWon}원 | orders=${outcome.completedOrders} | store=$storeName | shown=$shown (${DeliveryEventPopup.lastShowDetail})\n")
             }
             return
         }
@@ -1303,7 +1393,7 @@ class RiderAccessibilityService : AccessibilityService() {
                 )
                 if (isDiagModeEnabled(applicationContext)) {
                     val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
-                    appendDump(applicationContext, "[$ts] [POPUP] DELIVER_UPGRADE $platformLabel | fee=${feeWon}원 | orders=$orders | shown=$shown (${DeliveryEventPopup.lastShowDetail})\n")
+                    appendDump(applicationContext, "[$ts] [POPUP][웹] DELIVER_UPGRADE $platformLabel | fee=${feeWon}원 | orders=$orders | shown=$shown (${DeliveryEventPopup.lastShowDetail})\n")
                 }
             }
             return
@@ -1363,7 +1453,10 @@ class RiderAccessibilityService : AccessibilityService() {
             compact.contains("픽업전") || compact.contains("배달전") || compact.contains("도착전") ||
             compact.contains("분전") || compact.contains("픽업후") || compact.contains("도착후") ||
             compact.contains("남은배달") || compact.contains("운행") || compact.contains("종료") ||
-            compact.contains("합니다") || compact.contains("습니다") || compact.contains("그만")
+            compact.contains("합니다") || compact.contains("습니다") || compact.contains("그만") ||
+            compact.contains("완료율") || compact.contains("보상금") || compact.contains("영향") ||
+            compact.contains("취소") || compact.contains("인증사진") || compact.contains("찍어주세요") ||
+            compact.contains("꼭찍")
         ) return null
 
         return when {
@@ -2214,7 +2307,7 @@ class RiderAccessibilityService : AccessibilityService() {
         )
         private val WAITING_SCREEN_MARKERS = listOf(
             "배차를 받아보세요", "바쁨 지역으로 이동", "새로운 대기배달", "가까운 배차를 찾고", "배차를 찾고 있",
-            "신규배차를 켜고", "온라인 상태입니다", "가까운 주문을 찾는 중", "대기 주문 탭", "배달을 시작해보세요",
+            "신규배차를 켜고", "온라인 상태입니다", "가까운 주문을 찾는 중", "더 넓은 지역에서 찾는 중", "대기 주문 탭", "배달을 시작해보세요",
             "대기 주문은 온라인 상태에서만", "운행종료됨", "안전모를 착용해주세요",
             "배차 대기", "배차대기", "배달 대기", "배달대기", "콜 대기", "콜대기",
             "배차를 기다리", "배달을 기다리", "새로운 배달을 찾", "신규 배차 대기", "배달 수락 대기"

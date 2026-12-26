@@ -77,9 +77,9 @@ object DeliveryEventPopup {
         val cleanPlat = platformLabel.trim().ifBlank { "배달" }
         val cleanStore = storeName.trim()
         val sub = if (cleanStore.isNotBlank()) {
-            "$cleanPlat · $cleanStore · 배달을 시작합니다"
+            "[웹] $cleanPlat · $cleanStore · 배달을 시작합니다"
         } else {
-            "$cleanPlat · 배달중으로 전환되었습니다"
+            "[웹] $cleanPlat · 배달중으로 전환되었습니다"
         }
 
         val showAction = {
@@ -136,9 +136,9 @@ object DeliveryEventPopup {
         val cleanStore = storeName.trim()
         val countPart = if (completedOrders > 0) "오늘 ${completedOrders}건 완료" else "수고하셨습니다"
         val sub = when {
-            cleanStore.isNotBlank() && feeWon > 0 -> "$cleanPlat · $cleanStore · $countPart"
-            cleanStore.isNotBlank() -> "$cleanPlat · $cleanStore"
-            else -> "$cleanPlat · $countPart"
+            cleanStore.isNotBlank() && feeWon > 0 -> "[웹] $cleanPlat · $cleanStore · $countPart"
+            cleanStore.isNotBlank() -> "[웹] $cleanPlat · $cleanStore"
+            else -> "[웹] $cleanPlat · $countPart"
         }
 
         val showAction = {

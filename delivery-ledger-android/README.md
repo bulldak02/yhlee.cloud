@@ -34,6 +34,14 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-26 #40] `v2.1.26` (`versionCode 40`) 쿠팡 앱 복귀 순간 `오프라인` 스켈레톤 가짜 배달완료·취소 알림 오인식·다건 픽업 중복 원천 차단
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,LocalAccessibilityService.kt,DeliveryEventPopup.kt}}`
+- **원인 및 수정**:
+  - **앱 전환 복귀 시 반복 가짜 배달완료 차단**: 다른 앱을 보고 쿠팡으로 돌아올 때 ~0.5초간 표시되는 빈 지도/오프라인 스켈레톤(`지도 / NAVER / 오프라인`)이 `isWaitingScreen`으로 오판되어 매 복귀마다 가짜 `배달 완료 (0원)` 팝업·완료 건수 부풀림·조리대기 타이머 초기화가 발생하던 문제를 수정. `오프라인` 단독 조건을 제거하고 스켈레톤·네트워크 일시 오류 팝업을 선제 무시(실제 오프라인 화면은 `배달을 시작해보세요`/`대기 주문 탭`으로 정상 감지).
+  - **주문 취소 안내 오인식 차단**: `"현재 주문이 취소되었습니다 / 보상금 지급, 배달 완료율 영향 없음"` 알림창이 `배달완료` 포함 문구 때문에 `DELIVER_COMPLETE`로 오인되어 가짜 `픽업 완료(0초)` 및 `pickedUp=true` 오염을 일으키던 문제를 차단(`isCancelNotice` 선제 처리 및 `classifyCtaText`에서 `완료율`·`보상금`·`영향`·`취소`·`인증사진` 제외).
+  - **픽업 완료 주문 중복 방지 및 다건 다음 픽업 상태 초기화**: `pickedUpOrderKeys`로 이미 픽업한 주문의 `0초` 재팝업을 막고, 다건 배달 완료 후 다음 신규 픽업 매장으로 이동할 때 `RideStateBus.markHeadingToStore`로 픽업 플래그를 초기화.
+  - **진단/팝업 구분 개선**: 팝업·덤프에 `[로컬]` 태그를 추가하고 `더 넓은 지역에서 찾는 중`·`신규배차를 켜고 배달을 시작하세요` 반복 덤프를 60초 1회로 억제.
+
 ### [2026-12-26 #39] `v2.1.25` (`versionCode 39`) 쿠팡 신규주문 OFF 토스트(`남은 배달 완료 후 운행을 종료합니다.`) 픽업 오인식 차단
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/LocalAccessibilityService.kt}`
 - **원인 및 수정**: 쿠팡 매장 이동 중 신규 주문을 끄면 하단에 뜨는 스낵바 문구 `"남은 배달 완료 후 운행을 종료합니다."`가 `classifyCtaText`에서 `배달완료` 포함으로 `DELIVER_COMPLETE` CTA로 오인되어 가짜 `픽업 완료 (0초)` 팝업이 뜨던 문제를 수정. `classifyCtaText`에서 서술형 안내 토스트(`남은배달`, `운행`, `종료`, `합니다`, `습니다`, `그만`)를 원천 제외하고, 쿠팡 `픽업` 화면(`고객님께 배달중` 미포함)에서는 `DELIVER_COMPLETE` 진입을 이중 차단.
