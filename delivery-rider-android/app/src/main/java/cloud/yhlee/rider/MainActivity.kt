@@ -148,6 +148,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var txtHomeDeliveryStatus: TextView
     private lateinit var txtHomeDeliverySub: TextView
     private lateinit var txtSettingsCamStatus: TextView
+    private lateinit var txtSettingsOverlayStatus: TextView
+    private lateinit var btnSettingsPopupPreview: Button
     private lateinit var txtSettingsUpdateStatus: TextView
     private lateinit var btnSettingsCheckUpdate: Button
     private lateinit var btnOpenDeliverySettings: Button
@@ -350,6 +352,8 @@ class MainActivity : AppCompatActivity() {
         txtHomeDeliveryStatus = findViewById(R.id.txt_home_delivery_status)
         txtHomeDeliverySub = findViewById(R.id.txt_home_delivery_sub)
         txtSettingsCamStatus = findViewById(R.id.txt_settings_cam_status)
+        txtSettingsOverlayStatus = findViewById(R.id.txt_settings_overlay_status)
+        btnSettingsPopupPreview = findViewById(R.id.btn_settings_popup_preview)
         txtSettingsUpdateStatus = findViewById(R.id.txt_settings_update_status)
         btnSettingsCheckUpdate = findViewById(R.id.btn_settings_check_update)
         btnOpenDeliverySettings = findViewById(R.id.btn_open_delivery_settings)
@@ -404,6 +408,11 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btn_prompt_login).setOnClickListener { showPage(Page.DELIVERY_SETTINGS) }
 
         // 설정 허브 → 하위 설정·로그 페이지
+        findViewById<Button>(R.id.btn_settings_quick_overlay).setOnClickListener { showQuickOverlaySettingsDialog() }
+        findViewById<Button>(R.id.btn_settings_popup_config).setOnClickListener { showPopupSettingsDialog() }
+        findViewById<Button>(R.id.btn_settings_hud_opacity).setOnClickListener { showHudOpacityDialog() }
+        btnSettingsPopupPreview.setOnClickListener { runDeliveryPopupPreviewSequence() }
+        findViewById<Button>(R.id.btn_settings_cam_preview).setOnClickListener { runCameraPopupPreview() }
         findViewById<Button>(R.id.btn_open_mail_settings).setOnClickListener { showPage(Page.MAIL_SETTINGS) }
         findViewById<Button>(R.id.btn_open_a11y_settings).setOnClickListener { showPage(Page.A11Y_SETTINGS) }
         btnOpenDeliverySettings.setOnClickListener { showPage(Page.DELIVERY_SETTINGS) }
@@ -640,6 +649,85 @@ class MainActivity : AppCompatActivity() {
         val on = store.isCameraAlertEnabled()
         val rad = store.getCameraAlertRadiusM()
         txtSettingsCamStatus.text = "등록 카메라 ${count}개 · TTS 음성경고 ${if (on) "ON (${rad}m)" else "OFF"}"
+        val quickSum = RiderQuickOverlayService.statusSummary(this)
+        val popupSec = DeliveryEventPopup.getDurationSec(this)
+        val popupAlpha = DeliveryEventPopup.getAlphaPct(this)
+        val hudAlpha = store.getHudAlphaPct()
+        txtSettingsOverlayStatus.text = "퀵 오버레이: $quickSum  |  팝업 ${popupSec}초·${popupAlpha}%  |  HUD ${hudAlpha}%"
+        btnSettingsPopupPreview.text = "🍳 ${popupSec}초 미리보기"
+    }
+
+    private fun runCameraPopupPreview() {
+        val ok = CameraAlertPopup.show(
+            context = this,
+            roadName = "한빛지하차도 (일산방면)",
+            distanceM = 200,
+            speedLimit = 50,
+            currentSpeedKmh = 48,
+            urgent = false,
+            durationMs = 2_400L
+        )
+        if (!ok) {
+            toast("팝업 표시 실패 (${CameraAlertPopup.lastShowDetail}) · '다른 앱 위에 표시' 권한을 확인해 주세요.")
+            if (!Settings.canDrawOverlays(this)) {
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            }
+        }
+    }
+
+    private fun runDeliveryPopupPreviewSequence() {
+        val durMs = DeliveryEventPopup.getDurationMs(this)
+        val stepMs = durMs + 300L
+        val ok = DeliveryEventPopup.showPickupComplete(
+            context = this,
+            platformLabel = "배민",
+            cookWaitSec = 205L,
+            storeName = "샘플 피자점",
+            durationMs = durMs,
+            legDistanceKm = 1.2,
+            legLabel = "콜→픽업",
+            batchTotalKm = 1.2,
+            legDurationSec = 250L,
+            batchDurationSec = 455L
+        )
+        if (!ok) {
+            toast("팝업 표시 실패 (${DeliveryEventPopup.lastShowDetail}) · '다른 앱 위에 표시' 권한을 확인해 주세요.")
+            if (!Settings.canDrawOverlays(this)) {
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            }
+        } else {
+            uiHandler.postDelayed({
+                DeliveryEventPopup.showPickupComplete(
+                    context = this,
+                    platformLabel = "쿠팡",
+                    cookWaitSec = 85L,
+                    storeName = "샘플 치킨점",
+                    durationMs = durMs,
+                    legDistanceKm = 0.8,
+                    legLabel = "픽업→픽업",
+                    batchTotalKm = 2.0,
+                    legDurationSec = 150L,
+                    batchDurationSec = 690L
+                )
+            }, stepMs)
+            uiHandler.postDelayed({
+                DeliveryEventPopup.showDeliveryComplete(
+                    context = this,
+                    platformLabel = "쿠팡",
+                    feeWon = 4390,
+                    completedOrders = 12,
+                    storeName = "샘플 치킨점",
+                    durationMs = durMs,
+                    batchDistanceKm = 4.5,
+                    batchOrders = 2,
+                    legDistanceKm = 2.5,
+                    legLabel = "픽업→배달",
+                    isBatchFinal = true,
+                    legDurationSec = 380L,
+                    batchDurationSec = 1070L
+                )
+            }, stepMs * 2L)
+        }
     }
 
     private fun refreshAppUpdateUi() {
@@ -2178,6 +2266,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showCameraHubDialog() {
+        val dp = resources.displayMetrics.density
         val count = db.countRearCameras()
         val alertOn = store.isCameraAlertEnabled()
         val radius = store.getCameraAlertRadiusM()
@@ -2186,137 +2275,149 @@ class MainActivity : AppCompatActivity() {
         val popupAlpha = DeliveryEventPopup.getAlphaPct(this)
         val quickSummary = RiderQuickOverlayService.statusSummary(this)
         val latestUserCam = db.getLatestUserRearCamera()
-        val items = mutableListOf(
-            "🎛 퀵 오버레이 (쿠팡·배민·볼륨) [$quickSummary]",
-            "🪟 HUD 투명도 조절 (현재 ${hudAlpha}% · 슬라이더)",
-            "⏱ 팝업 시간·투명도 설정 (현재 ${popupSec}초 · ${popupAlpha}%)",
-            "👀 후면카메라 2초 경고 팝업 미리보기",
-            "🍳 픽업·배달완료 ${popupSec}초 팝업 미리보기",
-            "📋 등록 지점 보기 · 삭제 (${count}개)",
-            "☁️ 웹 서버 공유 후면단속 DB 동기화",
-            "📂 공공데이터포털 무인단속 CSV 가져오기",
-            if (alertOn) "🔊 TTS 음성 경고: ON (${radius}m) → 끄기" else "🔇 TTS 음성 경고: OFF → 켜기",
-            "📏 경고 거리 변경 (현재 ${radius}m → 200/300/500m)"
-        )
-        if (latestUserCam != null) {
-            items.add(3, "↩️ 방금 제보 취소 (${latestUserCam.roadName.take(18)})")
+
+        val scroll = android.widget.ScrollView(this)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#0B1120"))
+            val p = (16 * dp).toInt()
+            setPadding(p, p, p, (10 * dp).toInt())
         }
-        AlertDialog.Builder(this)
-            .setTitle("📷 후면단속 · HUD · 팝업 설정")
-            .setItems(items.toTypedArray()) { _, which ->
-                val picked = items[which]
-                when {
-                    picked.startsWith("🎛") -> showQuickOverlaySettingsDialog()
-                    picked.startsWith("🪟") -> showHudOpacityDialog()
-                    picked.startsWith("⏱") -> showPopupSettingsDialog()
-                    picked.startsWith("👀") -> {
-                        val ok = CameraAlertPopup.show(
-                            context = this,
-                            roadName = "한빛지하차도 (일산방면)",
-                            distanceM = 200,
-                            speedLimit = 50,
-                            currentSpeedKmh = 48,
-                            urgent = false,
-                            durationMs = 2_400L
-                        )
-                        if (!ok) {
-                            toast("팝업 표시 실패 (${CameraAlertPopup.lastShowDetail}) · '다른 앱 위에 표시' 권한을 확인해 주세요.")
-                            if (!Settings.canDrawOverlays(this)) {
-                                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-                            }
-                        }
-                    }
-                    picked.startsWith("🍳") -> {
-                        val durMs = DeliveryEventPopup.getDurationMs(this)
-                        val stepMs = durMs + 300L
-                        val ok = DeliveryEventPopup.showPickupComplete(
-                            context = this,
-                            platformLabel = "배민",
-                            cookWaitSec = 205L,
-                            storeName = "샘플 피자점",
-                            durationMs = durMs,
-                            legDistanceKm = 1.2,
-                            legLabel = "콜→픽업",
-                            batchTotalKm = 1.2,
-                            legDurationSec = 250L,
-                            batchDurationSec = 455L
-                        )
-                        if (!ok) {
-                            toast("팝업 표시 실패 (${DeliveryEventPopup.lastShowDetail}) · '다른 앱 위에 표시' 권한을 확인해 주세요.")
-                            if (!Settings.canDrawOverlays(this)) {
-                                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-                            }
-                        } else {
-                            uiHandler.postDelayed({
-                                DeliveryEventPopup.showPickupComplete(
-                                    context = this,
-                                    platformLabel = "쿠팡",
-                                    cookWaitSec = 85L,
-                                    storeName = "샘플 치킨점",
-                                    durationMs = durMs,
-                                    legDistanceKm = 0.8,
-                                    legLabel = "픽업→픽업",
-                                    batchTotalKm = 2.0,
-                                    legDurationSec = 150L,
-                                    batchDurationSec = 690L
-                                )
-                            }, stepMs)
-                            uiHandler.postDelayed({
-                                DeliveryEventPopup.showDeliveryComplete(
-                                    context = this,
-                                    platformLabel = "쿠팡",
-                                    feeWon = 4390,
-                                    completedOrders = 12,
-                                    storeName = "샘플 치킨점",
-                                    durationMs = durMs,
-                                    batchDistanceKm = 4.5,
-                                    batchOrders = 2,
-                                    legDistanceKm = 2.5,
-                                    legLabel = "픽업→배달",
-                                    isBatchFinal = true,
-                                    legDurationSec = 380L,
-                                    batchDurationSec = 1070L
-                                )
-                            }, stepMs * 2L)
-                        }
-                    }
-                    picked.startsWith("↩️") && latestUserCam != null -> {
-                        deleteCameraBothLocalAndServer(latestUserCam) {
-                            toast("방금 제보한 단속 지점을 삭제했습니다.")
-                            refreshRideCardUi()
-                            refreshCameraSettingsSummary()
-                        }
-                    }
-                    picked.startsWith("📋") -> showCameraListDialog()
-                    picked.startsWith("☁️") -> ioExecutor.execute {
-                        val (_, msg) = ApiClient.pullSharedCameras(store.getServerUrl(), store.getWebhookToken(), db)
-                        if (RiderRideStateBus.isRunning) {
-                            startService(Intent(this, RiderRideService::class.java).apply { action = RiderRideService.ACTION_RELOAD_CAMERAS })
-                        }
-                        runOnUiThread {
-                            toast(msg)
-                            refreshRideCardUi()
-                            refreshCameraSettingsSummary()
-                        }
-                    }
-                    picked.startsWith("📂") -> openCameraCsvLauncher.launch(arrayOf("text/*", "application/octet-stream"))
-                    picked.startsWith("🔊") || picked.startsWith("🔇") -> {
-                        store.setCameraAlertEnabled(!alertOn)
-                        toast("후면단속 TTS 경고: ${if (!alertOn) "ON" else "OFF"}")
-                        refreshRideCardUi()
-                        refreshCameraSettingsSummary()
-                    }
-                    picked.startsWith("📏") -> {
-                        val next = when (radius) { 200 -> 300; 300 -> 500; else -> 200 }
-                        store.setCameraAlertRadiusM(next)
-                        toast("후면단속 경고 거리: 전방 ${next}m")
-                        refreshRideCardUi()
-                        refreshCameraSettingsSummary()
-                    }
+        scroll.addView(box)
+
+        box.addView(TextView(this).apply {
+            text = "📷 후면단속 · HUD · 팝업 설정"
+            setTextColor(Color.parseColor("#F8FAFC"))
+            textSize = 17f
+            setTypeface(null, Typeface.BOLD)
+        })
+        box.addView(TextView(this).apply {
+            text = "등록 ${count}개 · 경고 ${if (alertOn) "${radius}m" else "꺼짐"} · HUD ${hudAlpha}% · 팝업 ${popupSec}초/${popupAlpha}%"
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 12f
+            setPadding(0, (4 * dp).toInt(), 0, (12 * dp).toInt())
+        })
+
+        var dlg: AlertDialog? = null
+        fun makeCardBtn(label: String, bgHex: String, borderHex: String, onClick: () -> Unit): TextView {
+            return TextView(this).apply {
+                text = label
+                setTextColor(Color.WHITE)
+                textSize = 13.5f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                val hp = (14 * dp).toInt()
+                val vp = (12 * dp).toInt()
+                setPadding(hp, vp, hp, vp)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                    cornerRadius = 11f * dp
+                    setColor(Color.parseColor(bgHex))
+                    setStroke((1.5f * dp).toInt().coerceAtLeast(2), Color.parseColor(borderHex))
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = (8 * dp).toInt()
+                }
+                setOnClickListener { onClick() }
+            }
+        }
+
+        fun addSectionDivider(title: String) {
+            box.addView(TextView(this).apply {
+                text = title
+                setTextColor(Color.parseColor("#93C5FD"))
+                textSize = 11.5f
+                setTypeface(null, Typeface.BOLD)
+                setPadding((2 * dp).toInt(), (6 * dp).toInt(), 0, (6 * dp).toInt())
+            })
+        }
+
+        addSectionDivider("오버레이 · 팝업")
+        box.addView(makeCardBtn("🎛 퀵 오버레이 (쿠팡·배민·볼륨) [$quickSummary]", "#5B21B6", "#A78BFA") {
+            dlg?.dismiss()
+            showQuickOverlaySettingsDialog()
+        })
+        box.addView(makeCardBtn("⏱ 팝업 시간·투명도 설정 (현재 ${popupSec}초 · ${popupAlpha}%)", "#0E7490", "#38BDF8") {
+            dlg?.dismiss()
+            showPopupSettingsDialog()
+        })
+        box.addView(makeCardBtn("🪟 HUD 투명도 조절 (현재 ${hudAlpha}% · 슬라이더)", "#0369A1", "#60A5FA") {
+            dlg?.dismiss()
+            showHudOpacityDialog()
+        })
+        box.addView(makeCardBtn("🍳 픽업·배달완료 ${popupSec}초 팝업 미리보기", "#047857", "#34D399") {
+            dlg?.dismiss()
+            runDeliveryPopupPreviewSequence()
+        })
+        box.addView(makeCardBtn("👀 후면카메라 2초 경고 팝업 미리보기", "#B45309", "#FBBF24") {
+            dlg?.dismiss()
+            runCameraPopupPreview()
+        })
+
+        addSectionDivider("후면단속카메라 관리")
+        if (latestUserCam != null) {
+            box.addView(makeCardBtn("↩️ 방금 제보 취소 (${latestUserCam.roadName.take(18)})", "#B91C1C", "#F87171") {
+                dlg?.dismiss()
+                deleteCameraBothLocalAndServer(latestUserCam) {
+                    toast("방금 제보한 단속 지점을 삭제했습니다.")
+                    refreshRideCardUi()
+                    refreshCameraSettingsSummary()
+                }
+            })
+        }
+        box.addView(makeCardBtn("📋 등록 지점 보기 · 삭제 (${count}개)", "#1E293B", "#64748B") {
+            dlg?.dismiss()
+            showCameraListDialog()
+        })
+        box.addView(makeCardBtn("☁️ 웹 서버 공유 후면단속 DB 동기화", "#1D4ED8", "#60A5FA") {
+            dlg?.dismiss()
+            ioExecutor.execute {
+                val (_, msg) = ApiClient.pullSharedCameras(store.getServerUrl(), store.getWebhookToken(), db)
+                if (RiderRideStateBus.isRunning) {
+                    startService(Intent(this, RiderRideService::class.java).apply { action = RiderRideService.ACTION_RELOAD_CAMERAS })
+                }
+                runOnUiThread {
+                    toast(msg)
+                    refreshRideCardUi()
+                    refreshCameraSettingsSummary()
                 }
             }
+        })
+        box.addView(makeCardBtn("📂 공공데이터포털 무인단속 CSV 가져오기", "#0F766E", "#2DD4BF") {
+            dlg?.dismiss()
+            openCameraCsvLauncher.launch(arrayOf("text/*", "application/octet-stream"))
+        })
+        box.addView(makeCardBtn(
+            if (alertOn) "🔊 TTS 음성 경고: ON (${radius}m) → 끄기" else "🔇 TTS 음성 경고: OFF → 켜기",
+            if (alertOn) "#B45309" else "#334155",
+            if (alertOn) "#FBBF24" else "#64748B"
+        ) {
+            store.setCameraAlertEnabled(!alertOn)
+            toast("후면단속 TTS 경고: ${if (!alertOn) "ON" else "OFF"}")
+            refreshRideCardUi()
+            refreshCameraSettingsSummary()
+            dlg?.dismiss()
+            showCameraHubDialog()
+        })
+        box.addView(makeCardBtn("📏 경고 거리 변경 (현재 ${radius}m → 200/300/500m)", "#0369A1", "#38BDF8") {
+            val next = when (radius) { 200 -> 300; 300 -> 500; else -> 200 }
+            store.setCameraAlertRadiusM(next)
+            toast("후면단속 경고 거리: 전방 ${next}m")
+            refreshRideCardUi()
+            refreshCameraSettingsSummary()
+            dlg?.dismiss()
+            showCameraHubDialog()
+        })
+
+        dlg = AlertDialog.Builder(this)
+            .setView(scroll)
             .setNegativeButton("닫기", null)
-            .show()
+            .create()
+        dlg.setOnDismissListener { refreshCameraSettingsSummary() }
+        dlg.show()
     }
 
     private fun showHudOpacityDialog() {
@@ -2383,6 +2484,7 @@ class MainActivity : AppCompatActivity() {
             .setTitle("🪟 미니 HUD 투명도 조절")
             .setView(box)
             .setPositiveButton("완료", null)
+            .setOnDismissListener { refreshCameraSettingsSummary() }
             .show()
     }
 
@@ -2522,6 +2624,7 @@ class MainActivity : AppCompatActivity() {
             .setTitle("⏱ 팝업 시간·투명도 설정")
             .setView(box)
             .setPositiveButton("완료", null)
+            .setOnDismissListener { refreshCameraSettingsSummary() }
             .show()
     }
 
@@ -2862,6 +2965,7 @@ class MainActivity : AppCompatActivity() {
             .setTitle("🎛 퀵 오버레이 (쿠팡·배민·볼륨)")
             .setView(scroll)
             .setPositiveButton("완료", null)
+            .setOnDismissListener { refreshCameraSettingsSummary() }
             .show()
     }
 

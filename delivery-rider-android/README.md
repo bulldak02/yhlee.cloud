@@ -36,6 +36,10 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-27 #52] `v1.7.35` (`versionCode 54`) 설정 화면 카드 테두리·구분선 정비 및 퀵 오버레이/팝업 최상단 분리
+- **변경 파일**: `app/{build.gradle.kts,src/main/res/drawable/{bg_settings_card.xml,bg_settings_card_highlight.xml},src/main/res/layout/activity_main.xml,src/main/java/cloud/yhlee/rider/MainActivity.kt}`
+- **내용**: 평면 단색 블록이던 `page_settings_hub` 전체 카드에 둥근 테두리(`bg_settings_card` / `bg_settings_card_highlight`)와 내부 구분선을 적용하고, 최상단에 **🎛 퀵 오버레이 · 팝업 · 미니 HUD** 전용 카드를 배치. 또한 경계선이 없던 `showCameraHubDialog()`의 `AlertDialog.setItems` 목록을 섹션 헤더 + 테두리·색상이 구분된 둥근 버튼 카드 목록으로 전면 개편.
+
 ### [2026-12-27 #51] `v1.7.34` (`versionCode 53`) 퀵 오버레이 쿠팡·배민 아이콘 전체화면 확대 긴급 수정
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/RiderQuickOverlayService.kt}`
 - **내용**: `FrameLayout` 내부 `ImageView`/`ringOverlay`의 `MATCH_PARENT`가 `WindowManager.LayoutParams(WRAP_CONTENT)`와 결합해 쿠팡·배민 버튼이 화면 전체 크기로 팽창하던 버그를 수정. 내부 자식 뷰 모두 명시적 `sizePx × sizePx` 픽셀 레이아웃 + 자유 배치 창에 `exactWindowSize = true` 적용으로 정확한 정원(`40~68dp`) 크기로 고정.

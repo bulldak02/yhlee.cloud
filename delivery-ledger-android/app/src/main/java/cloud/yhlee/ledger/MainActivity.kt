@@ -66,10 +66,20 @@ class MainActivity : AppCompatActivity() {
     private var calendarMonth: YearMonth = YearMonth.now()
     private var pendingInstallAfterPerm = false
     private var isCheckingUpdate = false
+    private var isSettingsOpen = false
 
-    // Auth views
+    // Auth & main page views
+    private lateinit var rootScroll: android.widget.ScrollView
     private lateinit var authSection: View
     private lateinit var dashboardSection: View
+    private lateinit var settingsSection: View
+    private lateinit var tvSettingsQuickStatus: TextView
+    private lateinit var tvSettingsPopupHudStatus: TextView
+    private lateinit var tvSettingsCamStatus: TextView
+    private lateinit var tvSettingsAutoStatus: TextView
+    private lateinit var tvSettingsLedgerStatus: TextView
+    private lateinit var tvSettingsUpdateStatus: TextView
+    private lateinit var btnSettingsPopupPreview: MaterialButton
     private lateinit var btnModeLogin: MaterialButton
     private lateinit var btnModeRegister: MaterialButton
     private lateinit var etServerUrl: EditText
@@ -194,6 +204,16 @@ class MainActivity : AppCompatActivity() {
 
         bindViews()
         setupListeners()
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (isSettingsOpen) {
+                    showSettingsPage(false)
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
         syncAuthStateAndRender()
         AppUpdater.scheduleBackgroundChecks(applicationContext)
         bgExecutor.execute {
@@ -225,6 +245,7 @@ class MainActivity : AppCompatActivity() {
         }
         if (store.hasValidOfflineAccess()) {
             refreshDashboard()
+            refreshSettingsSection()
             refreshAppUpdateBanner()
             uiHandler.removeCallbacks(liveRideRefresher)
             uiHandler.post(liveRideRefresher)
@@ -241,8 +262,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun bindViews() {
+        rootScroll = findViewById(R.id.rootScroll)
         authSection = findViewById(R.id.authSection)
         dashboardSection = findViewById(R.id.dashboardSection)
+        settingsSection = findViewById(R.id.settingsSection)
+        tvSettingsQuickStatus = findViewById(R.id.tvSettingsQuickStatus)
+        tvSettingsPopupHudStatus = findViewById(R.id.tvSettingsPopupHudStatus)
+        tvSettingsCamStatus = findViewById(R.id.tvSettingsCamStatus)
+        tvSettingsAutoStatus = findViewById(R.id.tvSettingsAutoStatus)
+        tvSettingsLedgerStatus = findViewById(R.id.tvSettingsLedgerStatus)
+        tvSettingsUpdateStatus = findViewById(R.id.tvSettingsUpdateStatus)
+        btnSettingsPopupPreview = findViewById(R.id.btnSettingsPopupPreview)
         btnModeLogin = findViewById(R.id.btnModeLogin)
         btnModeRegister = findViewById(R.id.btnModeRegister)
         etServerUrl = findViewById(R.id.etServerUrl)
@@ -317,6 +347,21 @@ class MainActivity : AppCompatActivity() {
         btnModeLogin.setOnClickListener { setAuthMode(register = false) }
         btnModeRegister.setOnClickListener { setAuthMode(register = true) }
         btnAuthSubmit.setOnClickListener { handleAuthSubmit() }
+
+        findViewById<MaterialButton>(R.id.btnOpenSettings).setOnClickListener { showSettingsPage(true) }
+        findViewById<MaterialButton>(R.id.btnBackFromSettings).setOnClickListener { showSettingsPage(false) }
+        findViewById<MaterialButton>(R.id.btnSettingsQuickOverlay).setOnClickListener { showQuickOverlaySettingsDialog() }
+        findViewById<MaterialButton>(R.id.btnSettingsPopupConfig).setOnClickListener { showPopupSettingsDialog() }
+        findViewById<MaterialButton>(R.id.btnSettingsHudOpacity).setOnClickListener { showHudOpacityDialog() }
+        btnSettingsPopupPreview.setOnClickListener { runDeliveryPopupPreviewSequence() }
+        findViewById<MaterialButton>(R.id.btnSettingsCameraHub).setOnClickListener { showCameraHubDialog() }
+        findViewById<MaterialButton>(R.id.btnSettingsCamPreview).setOnClickListener { runCameraPopupPreview() }
+        findViewById<MaterialButton>(R.id.btnSettingsAutoCollection).setOnClickListener { showAutoCollectionDialog() }
+        findViewById<MaterialButton>(R.id.btnSettingsTax).setOnClickListener { showTaxSettingsDialog() }
+        findViewById<MaterialButton>(R.id.btnSettingsGoal).setOnClickListener { showMonthlyGoalDialog() }
+        findViewById<MaterialButton>(R.id.btnSettingsBackup).setOnClickListener { showBackupHubDialog() }
+        findViewById<MaterialButton>(R.id.btnSettingsCheckUpdate).setOnClickListener { checkForAppUpdateAsync(force = true, userInitiated = true) }
+        findViewById<MaterialButton>(R.id.btnSettingsLogout).setOnClickListener { confirmLogout() }
 
         findViewById<MaterialButton>(R.id.btnLogout).setOnClickListener { confirmLogout() }
         findViewById<MaterialButton>(R.id.btnAddEarning).setOnClickListener { showAddEarningChooser() }
@@ -399,17 +444,154 @@ class MainActivity : AppCompatActivity() {
         tvAuthMsg.visibility = View.GONE
     }
 
+    private fun showSettingsPage(open: Boolean) {
+        isSettingsOpen = open && store.hasValidOfflineAccess()
+        if (!store.hasValidOfflineAccess()) {
+            authSection.visibility = View.VISIBLE
+            dashboardSection.visibility = View.GONE
+            settingsSection.visibility = View.GONE
+            return
+        }
+        authSection.visibility = View.GONE
+        dashboardSection.visibility = if (isSettingsOpen) View.GONE else View.VISIBLE
+        settingsSection.visibility = if (isSettingsOpen) View.VISIBLE else View.GONE
+        rootScroll.scrollTo(0, 0)
+        if (isSettingsOpen) {
+            refreshSettingsSection()
+        } else {
+            refreshDashboard()
+        }
+    }
+
+    private fun refreshSettingsSection() {
+        if (!::tvSettingsQuickStatus.isInitialized) return
+        val quickSum = QuickOverlayService.statusSummary(this)
+        val quickSize = QuickOverlayService.getSizeDp(this)
+        val quickAlpha = QuickOverlayService.getAlphaPct(this)
+        tvSettingsQuickStatus.text = if (QuickOverlayService.isEnabled(this)) {
+            "$quickSum · 크기 ${quickSize}dp · 불투명도 ${quickAlpha}%"
+        } else {
+            "현재 꺼짐 · 켜면 쿠팡·배민 원탭 전환과 볼륨(+/-) 버튼을 화면에 띄웁니다."
+        }
+
+        val popupSec = DeliveryEventPopup.getDurationSec(this)
+        val popupAlpha = DeliveryEventPopup.getAlphaPct(this)
+        val hudAlpha = store.getHudAlphaPct()
+        tvSettingsPopupHudStatus.text = "알림 팝업 ${popupSec}초 · 불투명도 ${popupAlpha}%  |  미니 HUD 불투명도 ${hudAlpha}%"
+        btnSettingsPopupPreview.text = "🍳 픽업·배달완료 ${popupSec}초 팝업 미리보기"
+
+        val camCount = db.countRearCameras()
+        val camOn = store.isCameraAlertEnabled()
+        val camRad = store.getCameraAlertRadiusM()
+        tvSettingsCamStatus.text = "등록 지점 ${camCount}개 · TTS 음성경고 ${if (camOn) "켜짐 (전방 ${camRad}m)" else "꺼짐"}"
+
+        val a11yOn = isAccessibilityEnabled()
+        val notifOn = isNotificationListenerEnabled()
+        val veh = if (store.getVehicleType() == "car") "자동차(전액)" else "오토바이(2만 미만)"
+        tvSettingsAutoStatus.text = "접근성 ${if (a11yOn) "켜짐" else "꺼짐"} · 주유알림 ${if (notifOn) "켜짐" else "꺼짐"} · $veh"
+
+        val taxTxt = if (store.isTaxEnabled()) "${String.format(Locale.US, "%.1f", store.getTotalTaxRate())}% 차감" else "꺼짐"
+        val goalWon = store.getMonthlyGoal()
+        val goalTxt = if (goalWon > 0) "${fmtWon(goalWon.toLong())}원" else "미설정"
+        tvSettingsLedgerStatus.text = "세금·보험 $taxTxt · 월 목표 $goalTxt"
+
+        val (curVer, curCode) = AppUpdater.currentVersion(this)
+        val ready = AppUpdater.getReadyUpdate(this)
+        tvSettingsUpdateStatus.text = if (ready != null) {
+            "현재 v$curVer (code $curCode) · 🆕 v${ready.version} 설치 준비됨 · 계정 ${store.getUsername()}"
+        } else {
+            "현재 v$curVer (code $curCode) · 최신 확인 가능 · 계정 ${store.getUsername()}"
+        }
+    }
+
+    private fun runCameraPopupPreview() {
+        val ok = CameraAlertPopup.show(
+            context = this,
+            roadName = "한빛지하차도 (일산방면)",
+            distanceM = 200,
+            speedLimit = 50,
+            currentSpeedKmh = 48,
+            urgent = false,
+            durationMs = 2_400L
+        )
+        if (!ok) {
+            toast("팝업 표시 실패 (${CameraAlertPopup.lastShowDetail}) · '다른 앱 위에 표시' 권한을 확인해 주세요.")
+            if (!Settings.canDrawOverlays(this)) {
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            }
+        }
+    }
+
+    private fun runDeliveryPopupPreviewSequence() {
+        val durMs = DeliveryEventPopup.getDurationMs(this)
+        val stepMs = durMs + 300L
+        val ok = DeliveryEventPopup.showPickupComplete(
+            context = this,
+            platformLabel = "배민",
+            cookWaitSec = 205L,
+            storeName = "샘플 피자점",
+            durationMs = durMs,
+            legDistanceKm = 1.2,
+            legLabel = "콜→픽업",
+            batchTotalKm = 1.2,
+            legDurationSec = 250L,
+            batchDurationSec = 455L
+        )
+        if (!ok) {
+            toast("팝업 표시 실패 (${DeliveryEventPopup.lastShowDetail}) · '다른 앱 위에 표시' 권한을 확인해 주세요.")
+            if (!Settings.canDrawOverlays(this)) {
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            }
+        } else {
+            uiHandler.postDelayed({
+                DeliveryEventPopup.showPickupComplete(
+                    context = this,
+                    platformLabel = "쿠팡",
+                    cookWaitSec = 85L,
+                    storeName = "샘플 치킨점",
+                    durationMs = durMs,
+                    legDistanceKm = 0.8,
+                    legLabel = "픽업→픽업",
+                    batchTotalKm = 2.0,
+                    legDurationSec = 150L,
+                    batchDurationSec = 690L
+                )
+            }, stepMs)
+            uiHandler.postDelayed({
+                DeliveryEventPopup.showDeliveryComplete(
+                    context = this,
+                    platformLabel = "쿠팡",
+                    feeWon = 4390,
+                    completedOrders = 12,
+                    storeName = "샘플 치킨점",
+                    durationMs = durMs,
+                    batchDistanceKm = 4.5,
+                    batchOrders = 2,
+                    legDistanceKm = 2.5,
+                    legLabel = "픽업→배달",
+                    isBatchFinal = true,
+                    legDurationSec = 380L,
+                    batchDurationSec = 1070L
+                )
+            }, stepMs * 2L)
+        }
+    }
+
     private fun syncAuthStateAndRender() {
         if (store.hasValidOfflineAccess()) {
             authSection.visibility = View.GONE
-            dashboardSection.visibility = View.VISIBLE
+            dashboardSection.visibility = if (isSettingsOpen) View.GONE else View.VISIBLE
+            settingsSection.visibility = if (isSettingsOpen) View.VISIBLE else View.GONE
             refreshDashboard()
+            refreshSettingsSection()
             if (store.needsOnlineReverify()) {
                 reverifySessionInBackground()
             }
         } else {
+            isSettingsOpen = false
             authSection.visibility = View.VISIBLE
             dashboardSection.visibility = View.GONE
+            settingsSection.visibility = View.GONE
             if (store.isLoggedIn()) {
                 showAuthMsg("오프라인 인증 유예기간(7일)이 만료되었습니다. 온라인 상태에서 다시 로그인해 주세요.")
             }
@@ -1132,10 +1314,12 @@ class MainActivity : AppCompatActivity() {
                 .setNegativeButton("취소", null)
                 .show()
         })
+        val scrollWrap = android.widget.ScrollView(this).apply { addView(box) }
         dlg = AlertDialog.Builder(this)
-            .setView(box)
+            .setView(scrollWrap)
             .setNegativeButton("닫기", null)
             .create()
+        dlg.setOnDismissListener { refreshSettingsSection() }
         dlg.show()
     }
 
@@ -1150,10 +1334,12 @@ class MainActivity : AppCompatActivity() {
             dlg?.dismiss()
             showQuickMissionDialog()
         })
+        val scrollWrap = android.widget.ScrollView(this).apply { addView(box) }
         dlg = AlertDialog.Builder(this)
-            .setView(box)
+            .setView(scrollWrap)
             .setNegativeButton("닫기", null)
             .create()
+        dlg.setOnDismissListener { refreshSettingsSection() }
         dlg.show()
     }
 
@@ -1277,10 +1463,12 @@ class MainActivity : AppCompatActivity() {
             dlg?.dismiss()
             showMaintenanceDialog(null)
         })
+        val scrollWrap = android.widget.ScrollView(this).apply { addView(box) }
         dlg = AlertDialog.Builder(this)
-            .setView(box)
+            .setView(scrollWrap)
             .setNegativeButton("닫기", null)
             .create()
+        dlg.setOnDismissListener { refreshSettingsSection() }
         dlg.show()
     }
 
@@ -1308,10 +1496,12 @@ class MainActivity : AppCompatActivity() {
                 .setNegativeButton("취소", null)
                 .show()
         })
+        val scrollWrap = android.widget.ScrollView(this).apply { addView(box) }
         dlg = AlertDialog.Builder(this)
-            .setView(box)
+            .setView(scrollWrap)
             .setNegativeButton("닫기", null)
             .create()
+        dlg.setOnDismissListener { refreshSettingsSection() }
         dlg.show()
     }
 
@@ -1486,10 +1676,12 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
+        val scrollWrap = android.widget.ScrollView(this).apply { addView(box) }
         dlg = AlertDialog.Builder(this)
-            .setView(box)
+            .setView(scrollWrap)
             .setNegativeButton("닫기", null)
             .create()
+        dlg.setOnDismissListener { refreshSettingsSection() }
         dlg.show()
     }
 
@@ -1582,10 +1774,12 @@ class MainActivity : AppCompatActivity() {
                 }
             })
         }
+        val scrollWrap = android.widget.ScrollView(this).apply { addView(box) }
         dlg = AlertDialog.Builder(this)
-            .setView(box)
+            .setView(scrollWrap)
             .setNegativeButton("닫기", null)
             .create()
+        dlg.setOnDismissListener { refreshSettingsSection() }
         dlg.show()
     }
 
@@ -1715,10 +1909,12 @@ class MainActivity : AppCompatActivity() {
             }
         )
 
+        val scrollWrap = android.widget.ScrollView(this).apply { addView(box) }
         dlg = AlertDialog.Builder(this)
-            .setView(box)
+            .setView(scrollWrap)
             .setNegativeButton("닫기", null)
             .create()
+        dlg.setOnDismissListener { refreshSettingsSection() }
         dlg.show()
     }
 
@@ -2184,10 +2380,12 @@ class MainActivity : AppCompatActivity() {
             showCameraHubDialog()
         })
 
+        val scrollWrap = android.widget.ScrollView(this).apply { addView(box) }
         dlg = AlertDialog.Builder(this)
-            .setView(box)
+            .setView(scrollWrap)
             .setNegativeButton("닫기", null)
             .create()
+        dlg.setOnDismissListener { refreshSettingsSection() }
         dlg.show()
     }
 
@@ -2255,6 +2453,7 @@ class MainActivity : AppCompatActivity() {
             .setTitle("🪟 미니 HUD 투명도 조절")
             .setView(box)
             .setPositiveButton("완료", null)
+            .setOnDismissListener { refreshSettingsSection() }
             .show()
     }
 
@@ -2394,6 +2593,7 @@ class MainActivity : AppCompatActivity() {
             .setTitle("⏱ 팝업 시간·투명도 설정")
             .setView(box)
             .setPositiveButton("완료", null)
+            .setOnDismissListener { refreshSettingsSection() }
             .show()
     }
 
@@ -2734,6 +2934,7 @@ class MainActivity : AppCompatActivity() {
             .setTitle("🎛 퀵 오버레이 (쿠팡·배민·볼륨)")
             .setView(scroll)
             .setPositiveButton("완료", null)
+            .setOnDismissListener { refreshSettingsSection() }
             .show()
     }
 
