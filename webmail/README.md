@@ -181,6 +181,11 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2026-12-27 #113] 픽업·배달완료 팝업 구간별 GPS 주행거리 표시(콜→픽업 · 픽업→픽업 · 픽업→배달 · 배달→배달) (`v2.1.30` · `v1.7.30`)
+- **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,DeliveryEventPopup.kt,LocalAccessibilityService.kt,RideTrackerService.kt,MainActivity.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,DeliveryEventPopup.kt,RiderAccessibilityService.kt,RiderRideService.kt,MainActivity.kt}},README.md}`
+- **내용**: 기존 배치 최종 완료 시 총 주행거리만 표시하던 방식을 구간별 마일스톤(`CALL`/`PICKUP`/`DELIVER`) 추적으로 확장. 픽업 완료 팝업에 `콜→픽업` / 다건 연속 `픽업→픽업 (누적)` / 추가 콜 `배달→픽업 (누적)` 구간 거리를 표시하고, 배달 완료 팝업에도 `픽업→배달 (총/누적)` 및 다건 최종 `배달→배달 · N건 총` 거리를 모두 표시하도록 양쪽 앱에 동일 적용.
+- **검증**: Kotlin 구문·OPSEC 검증 후 GitHub `main` 푸시, `.github/workflows/android-release.yml` 자동 빌드·서명 및 `https://delivery.yhlee.cloud` 자동 게시·APK 무결성 확인.
+
 ### [2026-12-27 #112] 픽업·배달완료·후면카메라 팝업 박스 확장 및 글자 잘림 수정 (`v2.1.29` · `v1.7.29`)
 - **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{DeliveryEventPopup.kt,CameraAlertPopup.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{DeliveryEventPopup.kt,CameraAlertPopup.kt}},README.md}`
 - **내용**: `WRAP_CONTENT` + 고정 `maxWidth` + `maxLines=1` + 시스템 `sp` 배율 조합으로 3줄 완료 팝업(금액·주행거리·상호명)이 좁아 글자가 잘리던 문제를 해결. 화면 폭 기준 카드 너비(`screenW - 20dp`, `300~420dp`), 텍스트 컬럼 `weight=1f`, `maxLines=2`, `COMPLEX_UNIT_DIP` 폰트 크기·최소 높이(`88dp`/`74dp`) 및 여백을 양쪽 앱 `DeliveryEventPopup`·`CameraAlertPopup`에 일괄 적용.

@@ -116,7 +116,10 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
                         context = applicationContext,
                         platformLabel = "수동 전환",
                         cookWaitSec = outcome.cookWaitSec,
-                        durationMs = 3_000L
+                        durationMs = 3_000L,
+                        legDistanceKm = outcome.legDistanceKm,
+                        legLabel = outcome.legLabel,
+                        batchTotalKm = outcome.batchDistanceKm
                     )
                 }
                 updateNotification()

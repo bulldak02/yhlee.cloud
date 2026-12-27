@@ -2059,7 +2059,10 @@ class MainActivity : AppCompatActivity() {
                 platformLabel = "배민",
                 cookWaitSec = 205L,
                 storeName = "샘플 피자점",
-                durationMs = 3_500L
+                durationMs = 3_000L,
+                legDistanceKm = 1.2,
+                legLabel = "콜→픽업",
+                batchTotalKm = 1.2
             )
             if (!ok) {
                 toast("팝업 표시 실패 (${DeliveryEventPopup.lastShowDetail}) · '다른 앱 위에 표시' 권한을 확인해 주세요.")
@@ -2068,6 +2071,18 @@ class MainActivity : AppCompatActivity() {
                 }
             } else {
                 uiHandler.postDelayed({
+                    DeliveryEventPopup.showPickupComplete(
+                        context = this,
+                        platformLabel = "쿠팡",
+                        cookWaitSec = 85L,
+                        storeName = "샘플 치킨점",
+                        durationMs = 3_000L,
+                        legDistanceKm = 0.8,
+                        legLabel = "픽업→픽업",
+                        batchTotalKm = 2.0
+                    )
+                }, 3_200L)
+                uiHandler.postDelayed({
                     DeliveryEventPopup.showDeliveryComplete(
                         context = this,
                         platformLabel = "쿠팡",
@@ -2075,10 +2090,13 @@ class MainActivity : AppCompatActivity() {
                         completedOrders = 12,
                         storeName = "샘플 치킨점",
                         durationMs = 3_500L,
-                        batchDistanceKm = 3.8,
-                        batchOrders = 2
+                        batchDistanceKm = 4.5,
+                        batchOrders = 2,
+                        legDistanceKm = 2.5,
+                        legLabel = "픽업→배달",
+                        isBatchFinal = true
                     )
-                }, 3_700L)
+                }, 6_400L)
             }
         })
 

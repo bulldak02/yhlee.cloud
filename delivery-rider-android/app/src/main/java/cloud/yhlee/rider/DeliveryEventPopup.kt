@@ -56,7 +56,10 @@ object DeliveryEventPopup {
         platformLabel: String,
         cookWaitSec: Long,
         storeName: String = "",
-        durationMs: Long = 3_500L
+        durationMs: Long = 3_500L,
+        legDistanceKm: Double = -1.0,
+        legLabel: String = "",
+        batchTotalKm: Double = -1.0
     ): Boolean {
         val appCtx = context.applicationContext
         val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -77,8 +80,22 @@ object DeliveryEventPopup {
         val title = if (cookWaitSec > 0L) "픽업 완료 · 조리대기 $waitText" else "픽업 완료 · 바로 픽업"
         val cleanPlat = platformLabel.trim().ifBlank { "배달" }
         val cleanStore = storeName.trim()
+        val hasDist = legDistanceKm >= 0.0
+        val distAccent = if (hasDist) {
+            val cleanLeg = legLabel.trim().ifBlank { "콜→픽업" }
+            val legText = formatDistanceKm(legDistanceKm)
+            val showCumulative = batchTotalKm >= 0.0 &&
+                (cleanLeg == "픽업→픽업" || cleanLeg == "배달→픽업" || (batchTotalKm - legDistanceKm) >= 0.05)
+            if (showCumulative) {
+                "📍 $cleanLeg $legText (누적 ${formatDistanceKm(batchTotalKm)})"
+            } else {
+                "📍 $cleanLeg $legText"
+            }
+        } else {
+            ""
+        }
         val sub = if (cleanStore.isNotBlank()) {
-            "[웹] $cleanPlat · $cleanStore · 배달을 시작합니다"
+            if (hasDist) "[웹] $cleanPlat · $cleanStore · 배달 시작" else "[웹] $cleanPlat · $cleanStore · 배달을 시작합니다"
         } else {
             "[웹] $cleanPlat · 배달중으로 전환되었습니다"
         }
@@ -97,7 +114,9 @@ object DeliveryEventPopup {
                 title = title,
                 subtitle = sub,
                 durationMs = durationMs,
-                isDelivery = false
+                isDelivery = false,
+                accentLine = distAccent,
+                accentColorHex = "#7DD3FC"
             )
         }
         return if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -116,7 +135,10 @@ object DeliveryEventPopup {
         storeName: String = "",
         durationMs: Long = 3_500L,
         batchDistanceKm: Double = -1.0,
-        batchOrders: Int = 0
+        batchOrders: Int = 0,
+        legDistanceKm: Double = -1.0,
+        legLabel: String = "",
+        isBatchFinal: Boolean = true
     ): Boolean {
         val appCtx = context.applicationContext
         val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -138,16 +160,32 @@ object DeliveryEventPopup {
         val cleanPlat = platformLabel.trim().ifBlank { "배달" }
         val cleanStore = storeName.trim()
         val countPart = if (completedOrders > 0) "오늘 ${completedOrders}건 완료" else "수고하셨습니다"
-        val hasDist = batchDistanceKm >= 0.0
-        val distAccent = if (hasDist) {
-            val distText = formatDistanceKm(batchDistanceKm)
-            val prefix = if (batchOrders >= 2) "📍 ${batchOrders}건 주행 $distText" else "📍 주행 $distText"
-            "$prefix · $countPart"
-        } else {
-            ""
+        val hasLeg = legDistanceKm >= 0.0
+        val hasTotal = batchDistanceKm >= 0.0
+        val hasDist = hasLeg || hasTotal
+        val distAccent = when {
+            hasLeg -> {
+                val cleanLeg = legLabel.trim().ifBlank { if (batchOrders >= 2 && isBatchFinal) "배달→배달" else "픽업→배달" }
+                val legText = formatDistanceKm(legDistanceKm)
+                when {
+                    isBatchFinal && batchOrders >= 2 && hasTotal ->
+                        "📍 $cleanLeg $legText · ${batchOrders}건 총 ${formatDistanceKm(batchDistanceKm)}"
+                    !isBatchFinal && hasTotal && (batchDistanceKm - legDistanceKm) >= 0.05 ->
+                        "📍 $cleanLeg $legText (누적 ${formatDistanceKm(batchDistanceKm)})"
+                    isBatchFinal && hasTotal && (batchDistanceKm - legDistanceKm) >= 0.05 ->
+                        "📍 $cleanLeg $legText (총 ${formatDistanceKm(batchDistanceKm)})"
+                    else ->
+                        "📍 $cleanLeg $legText"
+                }
+            }
+            hasTotal -> {
+                val distText = formatDistanceKm(batchDistanceKm)
+                if (batchOrders >= 2) "📍 ${batchOrders}건 총 $distText" else "📍 주행 $distText"
+            }
+            else -> ""
         }
         val sub = if (hasDist) {
-            if (cleanStore.isNotBlank()) "[웹] $cleanPlat · $cleanStore" else "[웹] $cleanPlat · 수고하셨습니다"
+            if (cleanStore.isNotBlank()) "[웹] $cleanPlat · $cleanStore · $countPart" else "[웹] $cleanPlat · $countPart"
         } else {
             when {
                 cleanStore.isNotBlank() && feeWon > 0 -> "[웹] $cleanPlat · $cleanStore · $countPart"

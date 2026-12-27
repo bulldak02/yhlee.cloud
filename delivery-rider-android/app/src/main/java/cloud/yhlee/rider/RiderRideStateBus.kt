@@ -27,6 +27,13 @@ data class RiderMarker(
     val trackIdx: Int = -1
 )
 
+data class RiderPickupLegDistance(
+    val legKm: Double = -1.0,
+    val totalKm: Double = -1.0,
+    val legLabel: String = "",
+    val pickupCount: Int = 0
+)
+
 data class RiderPhaseOutcome(
     val changed: Boolean,
     val pickedUp: Boolean = false,
@@ -34,7 +41,10 @@ data class RiderPhaseOutcome(
     val delivered: Boolean = false,
     val completedOrders: Int = 0,
     val batchDistanceKm: Double = -1.0,
-    val batchOrders: Int = 0
+    val batchOrders: Int = 0,
+    val legDistanceKm: Double = -1.0,
+    val legLabel: String = "",
+    val isBatchFinal: Boolean = true
 )
 
 data class LiveRiderSnapshot(
@@ -91,15 +101,63 @@ object RiderRideStateBus {
     private var lastManualSwitchMs: Long = 0L
     private var lastButtonClickMs: Long = 0L
     private var lastButtonClickFromPhase: RiderPhase? = null
+    private enum class BatchMilestone { NONE, CALL, PICKUP, DELIVER }
+
     private var pickedUpCurrentOrder: Boolean = false
     private var activeOrderPlatform: String = ""
     private var batchActive: Boolean = false
     private var batchStartDistanceKm: Double = 0.0
+    private var batchLegStartDistanceKm: Double = 0.0
+    private var batchLastMilestone: BatchMilestone = BatchMilestone.NONE
+    private var batchPickupCount: Int = 0
     private var batchCompletedOrders: Int = 0
     private var batchAcceptedAtMs: Long = 0L
     private var pickupSeq: Int = 0
     private var deliverSeq: Int = 0
     private val recordedCompletionKeys = LinkedHashSet<String>()
+
+    private fun beginBatchLocked(fromCallAccept: Boolean) {
+        batchActive = true
+        batchStartDistanceKm = distanceKm
+        batchLegStartDistanceKm = distanceKm
+        batchLastMilestone = BatchMilestone.CALL
+        batchPickupCount = 0
+        batchCompletedOrders = 0
+        batchAcceptedAtMs = if (fromCallAccept) System.currentTimeMillis() else 0L
+    }
+
+    private fun resetBatchLocked() {
+        batchActive = false
+        batchStartDistanceKm = 0.0
+        batchLegStartDistanceKm = 0.0
+        batchLastMilestone = BatchMilestone.NONE
+        batchPickupCount = 0
+        batchCompletedOrders = 0
+        batchAcceptedAtMs = 0L
+    }
+
+    private fun recordPickupMilestoneLocked(): RiderPickupLegDistance {
+        if (!batchActive) {
+            beginBatchLocked(fromCallAccept = false)
+        }
+        val legKm = (distanceKm - batchLegStartDistanceKm).coerceAtLeast(0.0)
+        val totalKm = (distanceKm - batchStartDistanceKm).coerceAtLeast(0.0)
+        val label = when (batchLastMilestone) {
+            BatchMilestone.PICKUP -> "픽업→픽업"
+            BatchMilestone.DELIVER -> "배달→픽업"
+            BatchMilestone.CALL, BatchMilestone.NONE -> "콜→픽업"
+        }
+        batchPickupCount += 1
+        batchLegStartDistanceKm = distanceKm
+        batchLastMilestone = BatchMilestone.PICKUP
+        batchAcceptedAtMs = 0L
+        return RiderPickupLegDistance(
+            legKm = legKm,
+            totalKm = totalKm,
+            legLabel = label,
+            pickupCount = batchPickupCount
+        )
+    }
 
     private val trackPoints = ArrayList<DoubleArray>()
     private val markers = ArrayList<RiderMarker>()
@@ -130,10 +188,7 @@ object RiderRideStateBus {
         lastButtonClickFromPhase = null
         pickedUpCurrentOrder = false
         activeOrderPlatform = ""
-        batchActive = false
-        batchStartDistanceKm = 0.0
-        batchCompletedOrders = 0
-        batchAcceptedAtMs = 0L
+        resetBatchLocked()
         pickupSeq = 0
         deliverSeq = 0
         recordedCompletionKeys.clear()
@@ -171,31 +226,26 @@ object RiderRideStateBus {
         lastButtonClickMs = 0L
         lastButtonClickFromPhase = null
         val pickedUpManual = prevPhase == RiderPhase.WAIT_COOK && newPhase == RiderPhase.DELIVERING
-        if (pickedUpManual) lastPickupEventMs = now
+        var pickupLeg = RiderPickupLegDistance()
+        if (pickedUpManual) {
+            lastPickupEventMs = now
+            pickupLeg = recordPickupMilestoneLocked()
+        }
         if (newPhase == RiderPhase.DELIVERING) {
             pickedUpCurrentOrder = true
             if (!batchActive) {
-                batchActive = true
-                batchStartDistanceKm = distanceKm
-                batchCompletedOrders = 0
-                batchAcceptedAtMs = 0L
+                beginBatchLocked(fromCallAccept = false)
             }
         }
         if (newPhase == RiderPhase.WAIT_COOK) {
             pickedUpCurrentOrder = false
             if (!batchActive) {
-                batchActive = true
-                batchStartDistanceKm = distanceKm
-                batchCompletedOrders = 0
-                batchAcceptedAtMs = 0L
+                beginBatchLocked(fromCallAccept = false)
             }
         }
         if (newPhase == RiderPhase.WAIT_CALL) {
             pickedUpCurrentOrder = false
-            batchActive = false
-            batchStartDistanceKm = 0.0
-            batchCompletedOrders = 0
-            batchAcceptedAtMs = 0L
+            resetBatchLocked()
         }
         activeOrderPlatform = ""
         if (recordMarkerType != null && lastLat != null && lastLng != null && markers.size < MAX_MARKERS) {
@@ -212,7 +262,10 @@ object RiderRideStateBus {
             pickedUp = pickedUpManual,
             cookWaitSec = waitedCook,
             delivered = false,
-            completedOrders = completedOrders
+            completedOrders = completedOrders,
+            batchDistanceKm = pickupLeg.totalKm,
+            legDistanceKm = pickupLeg.legKm,
+            legLabel = pickupLeg.legLabel
         )
     }
 
@@ -231,22 +284,30 @@ object RiderRideStateBus {
     fun markCallAccepted(platformLabel: String) = synchronized(lock) {
         if (!isRunning) return@synchronized
         if (!batchActive) {
-            batchActive = true
-            batchStartDistanceKm = distanceKm
-            batchCompletedOrders = 0
-            batchAcceptedAtMs = System.currentTimeMillis()
+            beginBatchLocked(fromCallAccept = true)
             if (activeOrderPlatform.isEmpty()) activeOrderPlatform = platformLabel
         }
     }
 
+    fun recordDirectPickupMilestone(platformLabel: String, cookWaitSec: Long = 0L): RiderPickupLegDistance = synchronized(lock) {
+        if (!isRunning) return@synchronized RiderPickupLegDistance()
+        val now = System.currentTimeMillis()
+        lastPickupEventMs = now
+        val leg = recordPickupMilestoneLocked()
+        if (lastLat != null && lastLng != null && markers.size < MAX_MARKERS) {
+            pickupSeq += 1
+            val idx = (trackPoints.size - 1).coerceAtLeast(0)
+            markers.add(RiderMarker("pickup", lastLat!!, lastLng!!, "$platformLabel 픽업완료", now, platformLabel, pickupSeq, cookWaitSec.coerceAtLeast(0L), idx))
+        }
+        leg
+    }
+
     fun clearStaleUnstartedBatch() = synchronized(lock) {
         if (!isRunning) return@synchronized
-        if (phase == RiderPhase.WAIT_CALL && batchActive && batchCompletedOrders == 0 &&
+        if (phase == RiderPhase.WAIT_CALL && batchActive && batchCompletedOrders == 0 && batchPickupCount == 0 &&
             batchAcceptedAtMs > 0L && (System.currentTimeMillis() - batchAcceptedAtMs) > 12_000L
         ) {
-            batchActive = false
-            batchStartDistanceKm = 0.0
-            batchAcceptedAtMs = 0L
+            resetBatchLocked()
         }
     }
 
@@ -307,6 +368,9 @@ object RiderRideStateBus {
         var cookWaitSecOut = 0L
         var batchDistanceKmOut = -1.0
         var batchOrdersOut = 0
+        var legDistanceKmOut = -1.0
+        var legLabelOut = ""
+        var isBatchFinalOut = true
         if (orderCompleted) {
             val canCount = if (completionKey.isNotBlank()) {
                 completionKey !in recordedCompletionKeys
@@ -324,18 +388,25 @@ object RiderRideStateBus {
                 completedOrders += 1
                 lastOrderIncrementMs = now
                 deliveredNow = true
+                if (!batchActive) {
+                    beginBatchLocked(fromCallAccept = false)
+                }
                 batchCompletedOrders += 1
+                legDistanceKmOut = (distanceKm - batchLegStartDistanceKm).coerceAtLeast(0.0)
+                batchDistanceKmOut = (distanceKm - batchStartDistanceKm).coerceAtLeast(0.0)
+                legLabelOut = when (batchLastMilestone) {
+                    BatchMilestone.DELIVER -> "배달→배달"
+                    BatchMilestone.PICKUP -> "픽업→배달"
+                    BatchMilestone.CALL, BatchMilestone.NONE -> "배달 이동"
+                }
+                batchOrdersOut = batchCompletedOrders.coerceAtLeast(1)
+                isBatchFinalOut = (hintPhase == RiderPhase.WAIT_CALL)
                 if (hintPhase == RiderPhase.WAIT_CALL) {
                     pickedUpCurrentOrder = false
-                    batchDistanceKmOut = if (batchActive) (distanceKm - batchStartDistanceKm).coerceAtLeast(0.0) else 0.0
-                    batchOrdersOut = batchCompletedOrders.coerceAtLeast(1)
-                    batchActive = false
-                    batchStartDistanceKm = 0.0
-                    batchCompletedOrders = 0
-                    batchAcceptedAtMs = 0L
-                } else if (!batchActive) {
-                    batchActive = true
-                    batchStartDistanceKm = distanceKm
+                    resetBatchLocked()
+                } else {
+                    batchLegStartDistanceKm = distanceKm
+                    batchLastMilestone = BatchMilestone.DELIVER
                     batchAcceptedAtMs = 0L
                 }
                 changed = true
@@ -356,18 +427,14 @@ object RiderRideStateBus {
             lastPhaseSwitchMs = now
             if (hintPhase == RiderPhase.DELIVERING) {
                 if (!batchActive) {
-                    batchActive = true
-                    batchStartDistanceKm = distanceKm
-                    batchCompletedOrders = 0
+                    beginBatchLocked(fromCallAccept = false)
                 }
                 batchAcceptedAtMs = 0L
                 pickedUpCurrentOrder = markPickedUp
                 activeOrderPlatform = platformLabel
             } else if (hintPhase == RiderPhase.WAIT_COOK) {
                 if (!batchActive) {
-                    batchActive = true
-                    batchStartDistanceKm = distanceKm
-                    batchCompletedOrders = 0
+                    beginBatchLocked(fromCallAccept = false)
                 }
                 batchAcceptedAtMs = 0L
                 pickedUpCurrentOrder = false
@@ -376,10 +443,7 @@ object RiderRideStateBus {
                 pickedUpCurrentOrder = false
                 activeOrderPlatform = ""
                 if (!orderCompleted) {
-                    batchActive = false
-                    batchStartDistanceKm = 0.0
-                    batchCompletedOrders = 0
-                    batchAcceptedAtMs = 0L
+                    resetBatchLocked()
                 }
             }
             if (fromButtonClick) {
@@ -393,8 +457,12 @@ object RiderRideStateBus {
                     (now - lastOrderIncrementMs >= 15_000L) &&
                     (now - lastPickupEventMs >= 4_000L)
                 if (genuinePickup) {
+                    val leg = recordPickupMilestoneLocked()
                     pickedUpNow = true
                     cookWaitSecOut = waitedCook
+                    legDistanceKmOut = leg.legKm
+                    legLabelOut = leg.legLabel
+                    batchDistanceKmOut = leg.totalKm
                     lastPickupEventMs = now
                 }
                 if (lastLat != null && lastLng != null && markers.size < MAX_MARKERS) {
@@ -411,8 +479,12 @@ object RiderRideStateBus {
                 (now - lastOrderIncrementMs >= 15_000L) &&
                 (now - lastPickupEventMs >= 4_000L)
             if (genuinePickup) {
+                val leg = recordPickupMilestoneLocked()
                 pickedUpNow = true
                 cookWaitSecOut = 0L
+                legDistanceKmOut = leg.legKm
+                legLabelOut = leg.legLabel
+                batchDistanceKmOut = leg.totalKm
                 lastPickupEventMs = now
             }
             if (lastLat != null && lastLng != null && markers.size < MAX_MARKERS) {
@@ -433,7 +505,10 @@ object RiderRideStateBus {
             delivered = deliveredNow,
             completedOrders = completedOrders,
             batchDistanceKm = batchDistanceKmOut,
-            batchOrders = batchOrdersOut
+            batchOrders = batchOrdersOut,
+            legDistanceKm = legDistanceKmOut,
+            legLabel = legLabelOut,
+            isBatchFinal = isBatchFinalOut
         )
     }
 

@@ -34,6 +34,10 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-27 #44] `v2.1.30` (`versionCode 44`) 픽업·배달완료 구간별 GPS 주행거리 표시(콜→픽업 · 픽업→픽업 · 픽업→배달 · 배달→배달)
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,DeliveryEventPopup.kt,LocalAccessibilityService.kt,RideTrackerService.kt,MainActivity.kt}}`
+- **내용**: 단건·다건(묶음/연속 배차) 전 구간에서 이전 마일스톤(콜 수락 / 직전 픽업지 / 직전 배달지) 기준 GPS 구간 거리를 계산해 픽업 완료 팝업(`📍 콜→픽업 X.Xkm`, 다건 연속 픽업 `📍 픽업→픽업 X.Xkm (누적 Y.Ykm)`, 배달 후 추가 픽업 `📍 배달→픽업 X.Xkm (누적 Y.Ykm)`)과 배달 완료 팝업(단건 `📍 픽업→배달 X.Xkm (총 Y.Ykm)`, 다건 중간 `📍 픽업→배달 X.Xkm (누적 Y.Ykm)`, 다건 최종 `📍 배달→배달 X.Xkm · N건 총 Y.Ykm`)에 표시. `DELIVER_UPGRADE`/지도 수입 보강 팝업 및 수동 전환에서도 구간 거리를 유지하고, 팝업 미리보기에서 3단계(콜→픽업 · 픽업→픽업 · 픽업→배달) 시퀀스를 확인할 수 있도록 갱신.
+
 ### [2026-12-27 #43] `v2.1.29` (`versionCode 43`) 픽업·배달완료·단속카메라 팝업 박스 확장 및 글자 잘림 해소
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{DeliveryEventPopup.kt,CameraAlertPopup.kt}}`
 - **내용**: 기존 `WRAP_CONTENT` + `maxWidth=275dp` + `maxLines=1` + 시스템 `sp` 배율 조합에서 3줄 완료 팝업 박스가 좁아 글자가 잘리거나 안 보이던 문제를 수정. 화면 폭 기준 넉넉한 카드 너비(`screenW - 20dp`, `300~420dp`) + 텍스트 컬럼 `weight=1f` + `MATCH_PARENT`/`maxLines=2` + `COMPLEX_UNIT_DIP` 폰트 크기·여백 확장으로 큰 글꼴 설정에서도 제목·주행거리·상호명이 잘림 없이 선명하게 보이도록 개선.
