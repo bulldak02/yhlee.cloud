@@ -24,13 +24,23 @@ import java.text.NumberFormat
 import java.util.Locale
 
 /**
- * 배민·쿠팡 앱 위 상단에 3초간 띄웠다가 사라지는 픽업완료(조리대기시간) / 배달완료(가격) 팝업.
+ * 배민·쿠팡 앱 위 상단에 5초간 띄웠다가 사라지는 픽업완료(조리대기시간) / 배달완료(가격) 팝업.
  * - AccessibilityService 연결 시 TYPE_ACCESSIBILITY_OVERLAY를 최우선 사용해
  *   Android 12+ HIDE_NON_SYSTEM_OVERLAY_WINDOWS(배달앱 오버레이 숨김)와 non-visual applicationContext 제약을 우회.
  * - 미연결 시 Android 11+ WindowContext + TYPE_APPLICATION_OVERLAY로 폴백.
  * - alpha=0f 애니메이션 스턱 방지를 위해 즉시 alpha=1f + Animation_Toast로 렌더링.
  */
 object DeliveryEventPopup {
+    private const val PREF_NAME = "delivery_popup_prefs"
+    private const val KEY_DURATION_SEC = "popup_duration_sec"
+    private const val KEY_ALPHA_PCT = "popup_alpha_pct"
+    const val DEFAULT_DURATION_SEC = 5
+    const val MIN_DURATION_SEC = 2
+    const val MAX_DURATION_SEC = 10
+    const val DEFAULT_ALPHA_PCT = 95
+    const val MIN_ALPHA_PCT = 30
+    const val MAX_ALPHA_PCT = 100
+
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile
     private var accessibilityHostRef: WeakReference<Context>? = null
@@ -47,6 +57,39 @@ object DeliveryEventPopup {
         private set
     private var dismissRunnable: Runnable? = null
 
+    fun getDurationSec(context: Context): Int =
+        context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getInt(KEY_DURATION_SEC, DEFAULT_DURATION_SEC)
+            .coerceIn(MIN_DURATION_SEC, MAX_DURATION_SEC)
+
+    fun setDurationSec(context: Context, sec: Int) {
+        context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_DURATION_SEC, sec.coerceIn(MIN_DURATION_SEC, MAX_DURATION_SEC))
+            .apply()
+    }
+
+    fun getDurationMs(context: Context): Long = getDurationSec(context) * 1_000L
+
+    fun getAlphaPct(context: Context): Int =
+        context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getInt(KEY_ALPHA_PCT, DEFAULT_ALPHA_PCT)
+            .coerceIn(MIN_ALPHA_PCT, MAX_ALPHA_PCT)
+
+    fun setAlphaPct(context: Context, pct: Int) {
+        val clamped = pct.coerceIn(MIN_ALPHA_PCT, MAX_ALPHA_PCT)
+        context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_ALPHA_PCT, clamped)
+            .apply()
+        val f = clamped / 100f
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            activeView?.alpha = f
+        } else {
+            mainHandler.post { activeView?.alpha = f }
+        }
+    }
+
     fun setAccessibilityHost(serviceContext: Context?) {
         accessibilityHostRef = if (serviceContext != null) WeakReference(serviceContext) else null
     }
@@ -56,7 +99,7 @@ object DeliveryEventPopup {
         platformLabel: String,
         cookWaitSec: Long,
         storeName: String = "",
-        durationMs: Long = 4_200L,
+        durationMs: Long = -1L,
         legDistanceKm: Double = -1.0,
         legLabel: String = "",
         batchTotalKm: Double = -1.0,
@@ -69,7 +112,9 @@ object DeliveryEventPopup {
             lastShowDetail = "skip:screen_off"
             return false
         }
-        if (activeView != null && activeIsDelivery && System.currentTimeMillis() - activeShownAtMs < 2_800L) {
+        val effectiveDurationMs = if (durationMs > 0L) durationMs else getDurationMs(appCtx)
+        val protectWindowMs = (effectiveDurationMs - 800L).coerceIn(1_200L, 6_000L)
+        if (activeView != null && activeIsDelivery && System.currentTimeMillis() - activeShownAtMs < protectWindowMs) {
             lastShowDetail = "skip:delivery_protected"
             return false
         }
@@ -122,7 +167,7 @@ object DeliveryEventPopup {
                 subColorHex = "#F8FAFC",
                 title = title,
                 subtitle = sub,
-                durationMs = durationMs,
+                durationMs = effectiveDurationMs,
                 isDelivery = false,
                 accentLine = distAccent,
                 accentColorHex = "#7DD3FC",
@@ -144,7 +189,7 @@ object DeliveryEventPopup {
         feeWon: Int,
         completedOrders: Int,
         storeName: String = "",
-        durationMs: Long = 4_200L,
+        durationMs: Long = -1L,
         batchDistanceKm: Double = -1.0,
         batchOrders: Int = 0,
         legDistanceKm: Double = -1.0,
@@ -163,6 +208,7 @@ object DeliveryEventPopup {
             lastShowDetail = "skip:no_overlay_perm"
             return false
         }
+        val effectiveDurationMs = if (durationMs > 0L) durationMs else getDurationMs(appCtx)
 
         val wonFmt = NumberFormat.getNumberInstance(Locale.KOREA)
         val title = when {
@@ -238,7 +284,7 @@ object DeliveryEventPopup {
                 subColorHex = "#E2E8F0",
                 title = title,
                 subtitle = sub,
-                durationMs = durationMs,
+                durationMs = effectiveDurationMs,
                 isDelivery = true,
                 accentLine = distAccent,
                 accentColorHex = "#FDE68A",
@@ -285,7 +331,8 @@ object DeliveryEventPopup {
         summaryLine: String = "",
         summaryColorHex: String = "#93C5FD"
     ): Boolean {
-        if (!isDelivery && activeView != null && activeIsDelivery && System.currentTimeMillis() - activeShownAtMs < 2_800L) {
+        val protectWindowMs = (durationMs - 800L).coerceIn(1_200L, 6_000L)
+        if (!isDelivery && activeView != null && activeIsDelivery && System.currentTimeMillis() - activeShownAtMs < protectWindowMs) {
             lastShowDetail = "skip:delivery_protected"
             return false
         }
@@ -458,7 +505,7 @@ object DeliveryEventPopup {
 
         val hideRun = Runnable { removeActiveView() }
         dismissRunnable = hideRun
-        mainHandler.postDelayed(hideRun, durationMs.coerceIn(1_500L, 6_500L))
+        mainHandler.postDelayed(hideRun, durationMs.coerceIn(1_500L, 12_000L))
         return null
     }
 
@@ -483,12 +530,13 @@ object DeliveryEventPopup {
             accentLine.isNotBlank() || summaryLine.isNotBlank() -> 94
             else -> 76
         }
+        val popupAlpha = getAlphaPct(ctx) / 100f
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             isBaselineAligned = false
             visibility = View.VISIBLE
-            alpha = 1f
+            alpha = popupAlpha
             minimumHeight = dp(ctx, minH)
             setPadding(dp(ctx, 16), dp(ctx, 15), dp(ctx, 16), dp(ctx, 15))
             background = GradientDrawable().apply {

@@ -2021,16 +2021,23 @@ class MainActivity : AppCompatActivity() {
         val alertOn = store.isCameraAlertEnabled()
         val radiusM = store.getCameraAlertRadiusM()
         val hudAlpha = store.getHudAlphaPct()
+        val popupSec = DeliveryEventPopup.getDurationSec(this)
+        val popupAlpha = DeliveryEventPopup.getAlphaPct(this)
         val latestUserCam = db.getLatestUserRearCamera()
         val box = createDialogContainer(
-            "📷 후면단속 · HUD 설정",
-            "등록 지점 ${count}개 · 음성경고 ${if (alertOn) "켜짐 (${radiusM}m 앞)" else "꺼짐"} · HUD 투명도 ${hudAlpha}%"
+            "📷 후면단속 · HUD · 팝업 설정",
+            "등록 ${count}개 · 경고 ${if (alertOn) "${radiusM}m" else "꺼짐"} · HUD ${hudAlpha}% · 팝업 ${popupSec}초/${popupAlpha}%"
         )
         var dlg: AlertDialog? = null
 
         box.addView(makeDialogButton("🪟 HUD 투명도 조절 (현재 ${hudAlpha}% · 슬라이더)", "#0284C7") {
             dlg?.dismiss()
             showHudOpacityDialog()
+        })
+
+        box.addView(makeDialogButton("⏱ 팝업 시간·투명도 설정 (현재 ${popupSec}초 · ${popupAlpha}%)", "#0891B2") {
+            dlg?.dismiss()
+            showPopupSettingsDialog()
         })
 
         box.addView(makeDialogButton("👀 후면카메라 2초 경고 팝업 미리보기", "#D97706") {
@@ -2052,14 +2059,16 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-        box.addView(makeDialogButton("🍳 픽업·배달완료 3초 팝업 미리보기", "#059669") {
+        box.addView(makeDialogButton("🍳 픽업·배달완료 ${popupSec}초 팝업 미리보기", "#059669") {
             dlg?.dismiss()
+            val durMs = DeliveryEventPopup.getDurationMs(this)
+            val stepMs = durMs + 300L
             val ok = DeliveryEventPopup.showPickupComplete(
                 context = this,
                 platformLabel = "배민",
                 cookWaitSec = 205L,
                 storeName = "샘플 피자점",
-                durationMs = 3_500L,
+                durationMs = durMs,
                 legDistanceKm = 1.2,
                 legLabel = "콜→픽업",
                 batchTotalKm = 1.2,
@@ -2078,14 +2087,14 @@ class MainActivity : AppCompatActivity() {
                         platformLabel = "쿠팡",
                         cookWaitSec = 85L,
                         storeName = "샘플 치킨점",
-                        durationMs = 3_500L,
+                        durationMs = durMs,
                         legDistanceKm = 0.8,
                         legLabel = "픽업→픽업",
                         batchTotalKm = 2.0,
                         legDurationSec = 150L,
                         batchDurationSec = 690L
                     )
-                }, 3_800L)
+                }, stepMs)
                 uiHandler.postDelayed({
                     DeliveryEventPopup.showDeliveryComplete(
                         context = this,
@@ -2093,7 +2102,7 @@ class MainActivity : AppCompatActivity() {
                         feeWon = 4390,
                         completedOrders = 12,
                         storeName = "샘플 치킨점",
-                        durationMs = 4_200L,
+                        durationMs = durMs,
                         batchDistanceKm = 4.5,
                         batchOrders = 2,
                         legDistanceKm = 2.5,
@@ -2102,7 +2111,7 @@ class MainActivity : AppCompatActivity() {
                         legDurationSec = 380L,
                         batchDurationSec = 1070L
                     )
-                }, 7_600L)
+                }, stepMs * 2L)
             }
         })
 
@@ -2237,6 +2246,145 @@ class MainActivity : AppCompatActivity() {
 
         AlertDialog.Builder(this)
             .setTitle("🪟 미니 HUD 투명도 조절")
+            .setView(box)
+            .setPositiveButton("완료", null)
+            .show()
+    }
+
+    private fun showPopupSettingsDialog() {
+        val dp = resources.displayMetrics.density
+        val pad = (18 * dp).toInt()
+        val curSec = DeliveryEventPopup.getDurationSec(this)
+        val curAlpha = DeliveryEventPopup.getAlphaPct(this)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+        }
+
+        val tvDur = TextView(this).apply {
+            text = "표시 시간: ${curSec}초 (2초 ~ 10초 · 기본 5초)"
+            setTextColor(Color.parseColor("#FDE68A"))
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, 0, 0, (8 * dp).toInt())
+        }
+        fun applyDuration(sec: Int) {
+            val clamped = sec.coerceIn(DeliveryEventPopup.MIN_DURATION_SEC, DeliveryEventPopup.MAX_DURATION_SEC)
+            DeliveryEventPopup.setDurationSec(this, clamped)
+            tvDur.text = "표시 시간: ${clamped}초 (2초 ~ 10초 · 기본 5초)"
+        }
+        val seekDur = android.widget.SeekBar(this).apply {
+            max = DeliveryEventPopup.MAX_DURATION_SEC - DeliveryEventPopup.MIN_DURATION_SEC
+            progress = (curSec - DeliveryEventPopup.MIN_DURATION_SEC).coerceIn(0, max)
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (fromUser) applyDuration(progress + DeliveryEventPopup.MIN_DURATION_SEC)
+                }
+                override fun onStartTrackingTouch(sb: android.widget.SeekBar?) = Unit
+                override fun onStopTrackingTouch(sb: android.widget.SeekBar?) = Unit
+            })
+        }
+        val durPresetRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, (10 * dp).toInt(), 0, (18 * dp).toInt())
+        }
+        for (s in listOf(3, 5, 7, 10)) {
+            val b = android.widget.Button(this).apply {
+                text = "${s}초"
+                textSize = 12f
+                setTextColor(Color.WHITE)
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#334155"))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = (4 * dp).toInt()
+                }
+                setOnClickListener {
+                    seekDur.progress = (s - DeliveryEventPopup.MIN_DURATION_SEC).coerceIn(0, seekDur.max)
+                    applyDuration(s)
+                }
+            }
+            durPresetRow.addView(b)
+        }
+
+        val tvAlpha = TextView(this).apply {
+            text = "팝업 불투명도: ${curAlpha}% (낮을수록 더 투명)"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, 0, 0, (8 * dp).toInt())
+        }
+        fun applyAlpha(pct: Int) {
+            val clamped = pct.coerceIn(DeliveryEventPopup.MIN_ALPHA_PCT, DeliveryEventPopup.MAX_ALPHA_PCT)
+            DeliveryEventPopup.setAlphaPct(this, clamped)
+            tvAlpha.text = "팝업 불투명도: ${clamped}% (낮을수록 더 투명)"
+        }
+        val seekAlpha = android.widget.SeekBar(this).apply {
+            max = DeliveryEventPopup.MAX_ALPHA_PCT - DeliveryEventPopup.MIN_ALPHA_PCT
+            progress = (curAlpha - DeliveryEventPopup.MIN_ALPHA_PCT).coerceIn(0, max)
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (fromUser) applyAlpha(progress + DeliveryEventPopup.MIN_ALPHA_PCT)
+                }
+                override fun onStartTrackingTouch(sb: android.widget.SeekBar?) = Unit
+                override fun onStopTrackingTouch(sb: android.widget.SeekBar?) = Unit
+            })
+        }
+        val alphaPresetRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, (10 * dp).toInt(), 0, (14 * dp).toInt())
+        }
+        for (p in listOf(40, 60, 80, 100)) {
+            val b = android.widget.Button(this).apply {
+                text = "${p}%"
+                textSize = 12f
+                setTextColor(Color.WHITE)
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#334155"))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = (4 * dp).toInt()
+                }
+                setOnClickListener {
+                    seekAlpha.progress = (p - DeliveryEventPopup.MIN_ALPHA_PCT).coerceIn(0, seekAlpha.max)
+                    applyAlpha(p)
+                }
+            }
+            alphaPresetRow.addView(b)
+        }
+
+        val btnTest = android.widget.Button(this).apply {
+            text = "👀 지금 설정으로 팝업 미리보기"
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            backgroundTintList = ColorStateList.valueOf(Color.parseColor("#059669"))
+            setOnClickListener {
+                val ok = DeliveryEventPopup.showDeliveryComplete(
+                    context = this@MainActivity,
+                    platformLabel = "쿠팡",
+                    feeWon = 4390,
+                    completedOrders = 12,
+                    storeName = "샘플 치킨점",
+                    batchDistanceKm = 4.5,
+                    batchOrders = 2,
+                    legDistanceKm = 2.5,
+                    legLabel = "픽업→배달",
+                    isBatchFinal = true,
+                    legDurationSec = 380L,
+                    batchDurationSec = 1070L
+                )
+                if (!ok) {
+                    toast("팝업 표시 실패 (${DeliveryEventPopup.lastShowDetail}) · '다른 앱 위에 표시' 권한을 확인해 주세요.")
+                }
+            }
+        }
+
+        box.addView(tvDur)
+        box.addView(seekDur)
+        box.addView(durPresetRow)
+        box.addView(tvAlpha)
+        box.addView(seekAlpha)
+        box.addView(alphaPresetRow)
+        box.addView(btnTest)
+
+        AlertDialog.Builder(this)
+            .setTitle("⏱ 팝업 시간·투명도 설정")
             .setView(box)
             .setPositiveButton("완료", null)
             .show()

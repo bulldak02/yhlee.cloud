@@ -229,12 +229,13 @@ object CameraAlertPopup {
         currentSpeedKmh: Int,
         urgent: Boolean
     ): LinearLayout {
+        val popupAlpha = DeliveryEventPopup.getAlphaPct(ctx) / 100f
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             isBaselineAligned = false
             visibility = View.VISIBLE
-            alpha = 1f
+            alpha = popupAlpha
             minimumHeight = dp(ctx, 72)
             setPadding(dp(ctx, 15), dp(ctx, 12), dp(ctx, 16), dp(ctx, 12))
             background = GradientDrawable().apply {

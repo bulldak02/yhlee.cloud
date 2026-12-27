@@ -115,7 +115,7 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
                         context = applicationContext,
                         platformLabel = "수동 전환",
                         cookWaitSec = outcome.cookWaitSec,
-                        durationMs = 3_800L,
+                        durationMs = -1L,
                         legDistanceKm = outcome.legDistanceKm,
                         legLabel = outcome.legLabel,
                         batchTotalKm = outcome.batchDistanceKm,

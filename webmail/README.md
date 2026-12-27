@@ -181,6 +181,11 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2026-12-27 #115] 픽업·배달완료 팝업 기본 5초 연장 및 시간·투명도 설정 UI 추가 (`v2.1.32` · `v1.7.32`)
+- **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{DeliveryEventPopup.kt,CameraAlertPopup.kt,LocalAccessibilityService.kt,RideTrackerService.kt,MainActivity.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{DeliveryEventPopup.kt,CameraAlertPopup.kt,RiderAccessibilityService.kt,RiderRideService.kt,MainActivity.kt}},README.md}`
+- **내용**: 픽업·배달완료 팝업 기본 노출 시간을 `5초`로 늘리고, `delivery_popup_prefs` SharedPreferences 기반으로 표시 시간(`2~10초`, 프리셋 `3/5/7/10초`) 및 불투명도(`30~100%`, 기본 `95%`, 프리셋 `40/60/80/100%`, 실시간 알파 반영 + 다이얼로그 내 미리보기)를 슬라이더로 조절할 수 있는 `⏱ 팝업 시간·투명도 설정` 메뉴를 양쪽 앱에 추가(불투명도는 `CameraAlertPopup`에도 공용 적용).
+- **검증**: Kotlin 구문·OPSEC 검증 후 GitHub `main` 푸시, `.github/workflows/android-release.yml` 자동 빌드·서명 및 `https://delivery.yhlee.cloud` 자동 게시·APK 무결성 확인.
+
 ### [2026-12-27 #114] 픽업·배달완료 팝업 구간별 이동시간·총 소요시간 추가 및 4단 팝업 크기 확장 (`v2.1.31` · `v1.7.31`)
 - **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,DeliveryEventPopup.kt,LocalAccessibilityService.kt,RideTrackerService.kt,MainActivity.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,DeliveryEventPopup.kt,RiderAccessibilityService.kt,RiderRideService.kt,MainActivity.kt}},README.md}`
 - **내용**: `RideStateBus` / `RiderRideStateBus` 1초 타이머에서 구간 순수 이동시간(`batchLegMoveSec`, 조리대기 중 실주행 `>=6km/h` 보정)과 배치 전체 소요시간(`batchElapsedSec`)을 추적하고, `DeliveryEventPopup`을 3~4단 넉넉한 카드(`screenW - 16dp`, 최대 `440dp`, 최소 높이 `112dp/94dp/76dp`, 노출 `4.2초`)로 확장해 구간 거리+이동시간 행과 누적/총 요약 행(`⏱ 누적 ...` / `🏁 N건 총 ...`)을 분리 표시하도록 양쪽 앱 동시 반영.
