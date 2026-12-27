@@ -2799,6 +2799,94 @@ class MainActivity : AppCompatActivity() {
         box.addView(cbBaemin)
         box.addView(cbVolume)
 
+        // 다른 앱 추가 / 관리 섹션
+        val tvCustomTitle = sectionTitle("추가된 다른 앱 (0/${RiderQuickOverlayService.MAX_CUSTOM_APPS}개)", "#C4B5FD")
+        val customListBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        fun refreshCustomAppRows() {
+            customListBox.removeAllViews()
+            val pkgs = RiderQuickOverlayService.getCustomApps(this)
+            tvCustomTitle.text = "추가된 다른 앱 (${pkgs.size}/${RiderQuickOverlayService.MAX_CUSTOM_APPS}개)"
+            if (pkgs.isEmpty()) {
+                customListBox.addView(TextView(this).apply {
+                    text = "티맵·카카오내비·네이버지도·계산기·전화 등 원하는 앱을 추가할 수 있습니다."
+                    setTextColor(Color.parseColor("#94A3B8"))
+                    textSize = 11.5f
+                    setPadding(0, 0, 0, (8 * dp).toInt())
+                })
+            } else {
+                for (pkg in pkgs) {
+                    val appName = RiderQuickOverlayService.getAppDisplayName(this, pkg)
+                    val row = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        val hp = (10 * dp).toInt()
+                        val vp = (7 * dp).toInt()
+                        setPadding(hp, vp, hp, vp)
+                        background = android.graphics.drawable.GradientDrawable().apply {
+                            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                            cornerRadius = 10f * dp
+                            setColor(Color.parseColor("#152238"))
+                            setStroke((1 * dp).toInt().coerceAtLeast(1), Color.parseColor("#3B4F73"))
+                        }
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply { bottomMargin = (6 * dp).toInt() }
+                    }
+                    val iconDrawable = runCatching { packageManager.getApplicationIcon(pkg) }.getOrNull()
+                    if (iconDrawable != null) {
+                        val sz = (28 * dp).toInt()
+                        row.addView(android.widget.ImageView(this).apply {
+                            setImageDrawable(iconDrawable)
+                            scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                            layoutParams = LinearLayout.LayoutParams(sz, sz).apply { marginEnd = (10 * dp).toInt() }
+                        })
+                    }
+                    row.addView(TextView(this).apply {
+                        text = appName
+                        setTextColor(Color.parseColor("#F8FAFC"))
+                        textSize = 13f
+                        setTypeface(null, Typeface.BOLD)
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                    row.addView(Button(this).apply {
+                        text = "삭제"
+                        textSize = 11.5f
+                        setTextColor(Color.WHITE)
+                        minWidth = 0
+                        minimumWidth = 0
+                        setPadding((10 * dp).toInt(), (4 * dp).toInt(), (10 * dp).toInt(), (4 * dp).toInt())
+                        backgroundTintList = ColorStateList.valueOf(Color.parseColor("#B91C1C"))
+                        setOnClickListener {
+                            RiderQuickOverlayService.removeCustomApp(this@MainActivity, pkg)
+                            RiderQuickOverlayService.syncState(this@MainActivity)
+                            refreshCustomAppRows()
+                            refreshHint()
+                        }
+                    })
+                    customListBox.addView(row)
+                }
+            }
+        }
+        val btnAddCustomApps = Button(this).apply {
+            text = "➕ 다른 앱 추가 · 선택 (최대 ${RiderQuickOverlayService.MAX_CUSTOM_APPS}개)"
+            textSize = 12.5f
+            setTextColor(Color.WHITE)
+            backgroundTintList = ColorStateList.valueOf(Color.parseColor("#0D9488"))
+            setOnClickListener {
+                showCustomAppPickerDialog {
+                    refreshCustomAppRows()
+                    refreshHint()
+                }
+            }
+        }
+        box.addView(tvCustomTitle)
+        box.addView(customListBox)
+        box.addView(btnAddCustomApps)
+        refreshCustomAppRows()
+
         // 볼륨 대상 선택
         box.addView(sectionTitle("볼륨 조절 대상", "#93C5FD"))
         val volRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -2967,6 +3055,228 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("완료", null)
             .setOnDismissListener { refreshCameraSettingsSummary() }
             .show()
+    }
+
+    private fun showCustomAppPickerDialog(onSaved: () -> Unit) {
+        val dp = resources.displayMetrics.density
+        val pad = (14 * dp).toInt()
+        val selected = LinkedHashSet(RiderQuickOverlayService.getCustomApps(this))
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#0B1120"))
+            setPadding(pad, pad, pad, (8 * dp).toInt())
+        }
+        val tvCount = TextView(this).apply {
+            text = "선택됨: ${selected.size} / ${RiderQuickOverlayService.MAX_CUSTOM_APPS}개 (불러오는 중...)"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, 0, 0, (8 * dp).toInt())
+        }
+        val etSearch = EditText(this).apply {
+            hint = "🔍 앱 이름 검색 (예: 티맵, 내비, 지도, 계산기)"
+            setHintTextColor(Color.parseColor("#64748B"))
+            setTextColor(Color.parseColor("#F8FAFC"))
+            textSize = 13.5f
+            isSingleLine = true
+            setPadding((12 * dp).toInt(), (10 * dp).toInt(), (12 * dp).toInt(), (10 * dp).toInt())
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                cornerRadius = 10f * dp
+                setColor(Color.parseColor("#152238"))
+                setStroke((1 * dp).toInt().coerceAtLeast(1), Color.parseColor("#3B4F73"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (10 * dp).toInt() }
+        }
+        val scroll = android.widget.ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (380 * dp).toInt()
+            )
+        }
+        val listBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        scroll.addView(listBox)
+        root.addView(tvCount)
+        root.addView(etSearch)
+        root.addView(scroll)
+
+        class AppItem(
+            val pkg: String,
+            val label: String,
+            val icon: android.graphics.drawable.Drawable?,
+            val recommended: Boolean
+        )
+
+        var allApps: List<AppItem> = emptyList()
+        val recommendedTokens = listOf(
+            "tmap", "kimgisa", "nmap", "daum.android.map", "kakao.taxi", "baedalpan",
+            "dreamrider", "calculator", "dialer", "telecom", "messaging", "youtube.music",
+            "melon", "cloud.yhlee"
+        )
+
+        fun renderFiltered(query: String) {
+            listBox.removeAllViews()
+            tvCount.text = "선택됨: ${selected.size} / ${RiderQuickOverlayService.MAX_CUSTOM_APPS}개"
+            val q = query.trim().lowercase(Locale.ROOT)
+            val filtered = if (q.isEmpty()) {
+                allApps
+            } else {
+                allApps.filter {
+                    it.label.lowercase(Locale.ROOT).contains(q) ||
+                        it.pkg.lowercase(Locale.ROOT).contains(q)
+                }
+            }
+            if (filtered.isEmpty()) {
+                listBox.addView(TextView(this).apply {
+                    text = if (allApps.isEmpty()) "설치된 앱 목록을 불러오는 중..." else "검색 결과가 없습니다."
+                    setTextColor(Color.parseColor("#94A3B8"))
+                    textSize = 13f
+                    gravity = Gravity.CENTER
+                    setPadding(0, (24 * dp).toInt(), 0, (24 * dp).toInt())
+                })
+                return
+            }
+            for (item in filtered) {
+                val isCheckedNow = item.pkg in selected
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    val hp = (10 * dp).toInt()
+                    val vp = (8 * dp).toInt()
+                    setPadding(hp, vp, hp, vp)
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                        cornerRadius = 10f * dp
+                        setColor(Color.parseColor(if (isCheckedNow) "#1E2F52" else "#131F35"))
+                        setStroke(
+                            (1 * dp).toInt().coerceAtLeast(1),
+                            Color.parseColor(if (isCheckedNow) "#6366F1" else "#2A3B5E")
+                        )
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = (6 * dp).toInt() }
+                }
+                val iconSz = (34 * dp).toInt()
+                if (item.icon != null) {
+                    row.addView(android.widget.ImageView(this).apply {
+                        setImageDrawable(item.icon)
+                        scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                        layoutParams = LinearLayout.LayoutParams(iconSz, iconSz).apply { marginEnd = (10 * dp).toInt() }
+                    })
+                }
+                val textCol = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                textCol.addView(TextView(this).apply {
+                    text = if (item.recommended) "${item.label}  ★" else item.label
+                    setTextColor(Color.parseColor("#F8FAFC"))
+                    textSize = 13.5f
+                    setTypeface(null, Typeface.BOLD)
+                })
+                textCol.addView(TextView(this).apply {
+                    text = item.pkg
+                    setTextColor(Color.parseColor("#64748B"))
+                    textSize = 10.5f
+                    maxLines = 1
+                })
+                row.addView(textCol)
+                val cb = android.widget.CheckBox(this).apply {
+                    isChecked = isCheckedNow
+                    isClickable = false
+                    isFocusable = false
+                }
+                row.addView(cb)
+                row.setOnClickListener {
+                    if (item.pkg in selected) {
+                        selected.remove(item.pkg)
+                        cb.isChecked = false
+                    } else {
+                        if (selected.size >= RiderQuickOverlayService.MAX_CUSTOM_APPS) {
+                            toast("최대 ${RiderQuickOverlayService.MAX_CUSTOM_APPS}개까지 추가할 수 있습니다.")
+                            return@setOnClickListener
+                        }
+                        selected.add(item.pkg)
+                        cb.isChecked = true
+                    }
+                    val onNow = item.pkg in selected
+                    (row.background as? android.graphics.drawable.GradientDrawable)?.apply {
+                        setColor(Color.parseColor(if (onNow) "#1E2F52" else "#131F35"))
+                        setStroke(
+                            (1 * dp).toInt().coerceAtLeast(1),
+                            Color.parseColor(if (onNow) "#6366F1" else "#2A3B5E")
+                        )
+                    }
+                    tvCount.text = "선택됨: ${selected.size} / ${RiderQuickOverlayService.MAX_CUSTOM_APPS}개"
+                }
+                listBox.addView(row)
+            }
+        }
+
+        etSearch.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: android.text.Editable?) {
+                renderFiltered(s?.toString().orEmpty())
+            }
+        })
+
+        renderFiltered("")
+
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("➕ 퀵 오버레이 앱 선택")
+            .setView(root)
+            .setNegativeButton("취소", null)
+            .setPositiveButton("저장 및 적용") { _, _ ->
+                RiderQuickOverlayService.setCustomApps(this, selected.toList())
+                RiderQuickOverlayService.syncState(this)
+                refreshCameraSettingsSummary()
+                onSaved()
+            }
+            .create()
+        dlg.show()
+
+        ioExecutor.execute {
+            val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+            }
+            val resolved = runCatching { packageManager.queryIntentActivities(mainIntent, 0) }.getOrDefault(emptyList())
+            val seen = HashSet<String>()
+            val items = ArrayList<AppItem>()
+            for (ri in resolved) {
+                val pkg = ri.activityInfo?.packageName ?: continue
+                if (pkg == RiderQuickOverlayService.PKG_COUPANG || pkg == RiderQuickOverlayService.PKG_BAEMIN) continue
+                if (!seen.add(pkg)) continue
+                val lbl = runCatching { ri.loadLabel(packageManager).toString().trim() }.getOrNull().orEmpty()
+                    .ifBlank { pkg.substringAfterLast('.') }
+                val ico = runCatching { ri.loadIcon(packageManager) }.getOrNull()
+                val lowPkg = pkg.lowercase(Locale.ROOT)
+                val lowLbl = lbl.lowercase(Locale.ROOT)
+                val rec = recommendedTokens.any { lowPkg.contains(it) } ||
+                    lowLbl.contains("티맵") || lowLbl.contains("내비") || lowLbl.contains("지도") ||
+                    lowLbl.contains("계산기") || lowLbl.contains("전화") || lowLbl.contains("배달")
+                items.add(AppItem(pkg, lbl, ico, rec))
+            }
+            items.sortWith(
+                compareByDescending<AppItem> { it.pkg in selected }
+                    .thenByDescending { it.recommended }
+                    .thenBy { it.label.lowercase(Locale.KOREA) }
+            )
+            runOnUiThread {
+                if (dlg.isShowing) {
+                    allApps = items
+                    renderFiltered(etSearch.text?.toString().orEmpty())
+                }
+            }
+        }
     }
 
     private fun deleteCameraBothLocalAndServer(cam: RearCameraRecord, onDone: () -> Unit) {

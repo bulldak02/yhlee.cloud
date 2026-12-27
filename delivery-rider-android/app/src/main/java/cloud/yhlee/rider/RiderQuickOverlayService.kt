@@ -100,7 +100,8 @@ class RiderQuickOverlayService : Service() {
         val showCoupang = isShowCoupang(this)
         val showBaemin = isShowBaemin(this)
         val showVolume = isShowVolume(this)
-        if (!showCoupang && !showBaemin && !showVolume) {
+        val customApps = getCustomApps(this)
+        if (!showCoupang && !showBaemin && !showVolume && customApps.isEmpty()) {
             stopSelf()
             return
         }
@@ -110,7 +111,7 @@ class RiderQuickOverlayService : Service() {
         val (screenW, screenH) = getScreenSizePx()
 
         if (getLayoutMode(this) == LAYOUT_DOCK) {
-            buildDockOverlay(showCoupang, showBaemin, showVolume, sizePx, alphaF, screenW, screenH)
+            buildDockOverlay(showCoupang, showBaemin, showVolume, customApps, sizePx, alphaF, screenW, screenH)
         } else {
             if (showCoupang) {
                 val defX = ((screenW * 0.28f).toInt()).coerceAtLeast(dp(12))
@@ -162,6 +163,36 @@ class RiderQuickOverlayService : Service() {
                     exactWindowSize = true
                 )
             }
+            customApps.forEachIndexed { idx, pkg ->
+                val appName = getAppDisplayName(this, pkg)
+                val colIdx = idx % 3
+                val rowIdx = idx / 3
+                val defX = (dp(18) + colIdx * (sizePx + dp(14)))
+                    .coerceIn(dp(12), (screenW - sizePx - dp(12)).coerceAtLeast(dp(12)))
+                val defY = ((screenH * 0.48f).toInt() - rowIdx * (sizePx + dp(14)))
+                    .coerceIn(dp(96), (screenH - sizePx - dp(48)).coerceAtLeast(dp(96)))
+                val btn = createAppBubble(
+                    pkg = pkg,
+                    fallbackText = appName.take(2).ifBlank { "앱" },
+                    fallbackBgHex = "#334155",
+                    fallbackTextHex = "#F8FAFC",
+                    ringHex = "#A78BFA",
+                    sizePx = sizePx
+                )
+                addFloatingWindow(
+                    root = btn,
+                    posKey = "${KEY_POS_CUSTOM_PREFIX}$pkg",
+                    defX = defX,
+                    defY = defY,
+                    estW = sizePx,
+                    estH = sizePx,
+                    alphaF = alphaF,
+                    screenW = screenW,
+                    screenH = screenH,
+                    touchTargets = listOf(btn to { launchTargetApp(pkg, appName) }),
+                    exactWindowSize = true
+                )
+            }
             if (showVolume) {
                 val volSize = (sizePx * 0.88f).toInt().coerceAtLeast(dp(38))
                 val gap = dp(8)
@@ -204,6 +235,7 @@ class RiderQuickOverlayService : Service() {
         showCoupang: Boolean,
         showBaemin: Boolean,
         showVolume: Boolean,
+        customApps: List<String>,
         sizePx: Int,
         alphaF: Float,
         screenW: Int,
@@ -211,7 +243,7 @@ class RiderQuickOverlayService : Service() {
     ) {
         val pad = dp(6)
         val gap = dp(6)
-        val itemSize = (sizePx * 0.90f).toInt().coerceAtLeast(dp(38))
+        val itemSize = (sizePx * 0.88f).toInt().coerceAtLeast(dp(38))
         val volSize = (itemSize * 0.88f).toInt().coerceAtLeast(dp(36))
 
         val dock = LinearLayout(this).apply {
@@ -220,7 +252,7 @@ class RiderQuickOverlayService : Service() {
             setPadding(pad, dp(8), pad, dp(8))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(28).toFloat()
+                cornerRadius = dp(24).toFloat()
                 setColor(Color.parseColor("#DD0F172A"))
                 setStroke(dp(1) + 1, Color.parseColor("#475569"))
             }
@@ -233,7 +265,7 @@ class RiderQuickOverlayService : Service() {
                 cornerRadius = dp(3).toFloat()
                 setColor(Color.parseColor("#94A3B8"))
             }
-            layoutParams = LinearLayout.LayoutParams(dp(24), dp(4)).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(26), dp(4)).apply {
                 bottomMargin = dp(7)
             }
         }
@@ -243,7 +275,7 @@ class RiderQuickOverlayService : Service() {
         targets.add(dock to null)
         targets.add(handle to null)
 
-        var estHeight = dp(26)
+        val appViews = ArrayList<View>()
         if (showCoupang) {
             val btn = createAppBubble(
                 pkg = PKG_COUPANG,
@@ -252,14 +284,9 @@ class RiderQuickOverlayService : Service() {
                 fallbackTextHex = "#FFFFFF",
                 ringHex = "#38BDF8",
                 sizePx = itemSize
-            ).apply {
-                layoutParams = LinearLayout.LayoutParams(itemSize, itemSize).apply {
-                    bottomMargin = gap
-                }
-            }
-            dock.addView(btn)
+            )
+            appViews.add(btn)
             targets.add(btn to { launchTargetApp(PKG_COUPANG, "쿠팡이츠 배달파트너") })
-            estHeight += itemSize + gap
         }
         if (showBaemin) {
             val btn = createAppBubble(
@@ -269,44 +296,124 @@ class RiderQuickOverlayService : Service() {
                 fallbackTextHex = "#0F172A",
                 ringHex = "#5EEAD4",
                 sizePx = itemSize
-            ).apply {
-                layoutParams = LinearLayout.LayoutParams(itemSize, itemSize).apply {
-                    bottomMargin = if (showVolume) gap + dp(2) else 0
-                }
-            }
-            dock.addView(btn)
+            )
+            appViews.add(btn)
             targets.add(btn to { launchTargetApp(PKG_BAEMIN, "배민커넥트") })
-            estHeight += itemSize + gap
         }
-        if (showVolume) {
-            if (showCoupang || showBaemin) {
-                val divider = View(this).apply {
-                    setBackgroundColor(Color.parseColor("#334155"))
-                    layoutParams = LinearLayout.LayoutParams(dp(26), dp(1)).apply {
+        for (pkg in customApps) {
+            val appName = getAppDisplayName(this, pkg)
+            val btn = createAppBubble(
+                pkg = pkg,
+                fallbackText = appName.take(2).ifBlank { "앱" },
+                fallbackBgHex = "#334155",
+                fallbackTextHex = "#F8FAFC",
+                ringHex = "#A78BFA",
+                sizePx = itemSize
+            )
+            appViews.add(btn)
+            targets.add(btn to { launchTargetApp(pkg, appName) })
+        }
+
+        val totalItemCount = appViews.size + (if (showVolume) 2 else 0)
+        val useTwoCols = totalItemCount > 6
+        var estHeight = dp(26)
+
+        if (useTwoCols) {
+            val rows = (appViews.size + 1) / 2
+            for (r in 0 until rows) {
+                val rowLayout = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        bottomMargin = if (r < rows - 1 || showVolume) gap else 0
+                    }
+                }
+                val first = appViews[r * 2].apply {
+                    layoutParams = LinearLayout.LayoutParams(itemSize, itemSize).apply {
+                        if (r * 2 + 1 < appViews.size) marginEnd = gap
+                    }
+                }
+                rowLayout.addView(first)
+                if (r * 2 + 1 < appViews.size) {
+                    val second = appViews[r * 2 + 1].apply {
+                        layoutParams = LinearLayout.LayoutParams(itemSize, itemSize)
+                    }
+                    rowLayout.addView(second)
+                }
+                dock.addView(rowLayout)
+                estHeight += itemSize + gap
+            }
+            if (showVolume) {
+                if (appViews.isNotEmpty()) {
+                    val divider = View(this).apply {
+                        setBackgroundColor(Color.parseColor("#334155"))
+                        layoutParams = LinearLayout.LayoutParams(itemSize * 2, dp(1)).apply {
+                            bottomMargin = gap
+                        }
+                    }
+                    dock.addView(divider)
+                    estHeight += gap + dp(1)
+                }
+                val volRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                }
+                val btnPlus = createVolumeBubble("+", "#2563EB", volSize).apply {
+                    layoutParams = LinearLayout.LayoutParams(volSize, volSize).apply {
+                        marginEnd = gap
+                    }
+                }
+                val btnMinus = createVolumeBubble("−", "#1D4ED8", volSize).apply {
+                    layoutParams = LinearLayout.LayoutParams(volSize, volSize)
+                }
+                volRow.addView(btnPlus)
+                volRow.addView(btnMinus)
+                dock.addView(volRow)
+                targets.add(btnPlus to { adjustVolume(+1) })
+                targets.add(btnMinus to { adjustVolume(-1) })
+                estHeight += volSize
+            }
+        } else {
+            appViews.forEachIndexed { idx, btn ->
+                btn.layoutParams = LinearLayout.LayoutParams(itemSize, itemSize).apply {
+                    bottomMargin = if (idx < appViews.lastIndex || showVolume) gap else 0
+                }
+                dock.addView(btn)
+                estHeight += itemSize + gap
+            }
+            if (showVolume) {
+                if (appViews.isNotEmpty()) {
+                    val divider = View(this).apply {
+                        setBackgroundColor(Color.parseColor("#334155"))
+                        layoutParams = LinearLayout.LayoutParams(dp(26), dp(1)).apply {
+                            bottomMargin = gap
+                        }
+                    }
+                    dock.addView(divider)
+                    estHeight += gap + dp(1)
+                }
+                val btnPlus = createVolumeBubble("+", "#2563EB", volSize).apply {
+                    layoutParams = LinearLayout.LayoutParams(volSize, volSize).apply {
                         bottomMargin = gap
                     }
                 }
-                dock.addView(divider)
-                estHeight += gap + dp(1)
-            }
-            val btnPlus = createVolumeBubble("+", "#2563EB", volSize).apply {
-                layoutParams = LinearLayout.LayoutParams(volSize, volSize).apply {
-                    bottomMargin = gap
+                val btnMinus = createVolumeBubble("−", "#1D4ED8", volSize).apply {
+                    layoutParams = LinearLayout.LayoutParams(volSize, volSize)
                 }
+                dock.addView(btnPlus)
+                dock.addView(btnMinus)
+                targets.add(btnPlus to { adjustVolume(+1) })
+                targets.add(btnMinus to { adjustVolume(-1) })
+                estHeight += volSize * 2 + gap
             }
-            val btnMinus = createVolumeBubble("−", "#1D4ED8", volSize).apply {
-                layoutParams = LinearLayout.LayoutParams(volSize, volSize)
-            }
-            dock.addView(btnPlus)
-            dock.addView(btnMinus)
-            targets.add(btnPlus to { adjustVolume(+1) })
-            targets.add(btnMinus to { adjustVolume(-1) })
-            estHeight += volSize * 2 + gap
         }
 
-        val estW = itemSize + pad * 2
+        val estW = if (useTwoCols) (itemSize * 2 + gap + pad * 2) else (itemSize + pad * 2)
         val defX = (screenW - estW - dp(10)).coerceAtLeast(dp(10))
-        val defY = ((screenH * 0.30f).toInt()).coerceAtLeast(dp(96))
+        val defY = ((screenH * 0.28f).toInt()).coerceAtLeast(dp(96))
         addFloatingWindow(
             root = dock,
             posKey = KEY_POS_DOCK,
@@ -572,6 +679,7 @@ class RiderQuickOverlayService : Service() {
         const val MIN_ALPHA_PCT = 25
         const val MAX_ALPHA_PCT = 100
         const val DEFAULT_ALPHA_PCT = 85
+        const val MAX_CUSTOM_APPS = 8
 
         private const val PREF_NAME = "rider_quick_overlay_prefs"
         private const val KEY_ENABLED = "enabled"
@@ -580,6 +688,7 @@ class RiderQuickOverlayService : Service() {
         private const val KEY_SHOW_COUPANG = "show_coupang"
         private const val KEY_SHOW_BAEMIN = "show_baemin"
         private const val KEY_SHOW_VOLUME = "show_volume"
+        private const val KEY_CUSTOM_APPS = "custom_apps_csv"
         private const val KEY_VOLUME_STREAM = "volume_stream"
         private const val KEY_SIZE_DP = "size_dp"
         private const val KEY_ALPHA_PCT = "alpha_pct"
@@ -589,6 +698,7 @@ class RiderQuickOverlayService : Service() {
         private const val KEY_POS_BAEMIN = "pos_baemin"
         private const val KEY_POS_VOLUME = "pos_volume"
         private const val KEY_POS_DOCK = "pos_dock"
+        private const val KEY_POS_CUSTOM_PREFIX = "pos_custom_"
 
         @Volatile
         var isShowing: Boolean = false
@@ -633,6 +743,45 @@ class RiderQuickOverlayService : Service() {
             prefs(ctx).edit().putBoolean(KEY_SHOW_VOLUME, show).apply()
         }
 
+        fun getCustomApps(ctx: Context): List<String> {
+            val raw = prefs(ctx).getString(KEY_CUSTOM_APPS, "").orEmpty()
+            if (raw.isBlank()) return emptyList()
+            val out = LinkedHashSet<String>()
+            for (part in raw.split(",")) {
+                val pkg = part.trim()
+                if (pkg.isNotEmpty() && pkg != PKG_COUPANG && pkg != PKG_BAEMIN) {
+                    out.add(pkg)
+                    if (out.size >= MAX_CUSTOM_APPS) break
+                }
+            }
+            return out.toList()
+        }
+
+        fun setCustomApps(ctx: Context, pkgs: List<String>) {
+            val cleaned = LinkedHashSet<String>()
+            for (raw in pkgs) {
+                val pkg = raw.trim()
+                if (pkg.isNotEmpty() && pkg != PKG_COUPANG && pkg != PKG_BAEMIN) {
+                    cleaned.add(pkg)
+                    if (cleaned.size >= MAX_CUSTOM_APPS) break
+                }
+            }
+            prefs(ctx).edit().putString(KEY_CUSTOM_APPS, cleaned.joinToString(",")).apply()
+        }
+
+        fun removeCustomApp(ctx: Context, pkg: String) {
+            val next = getCustomApps(ctx).filterNot { it == pkg }
+            setCustomApps(ctx, next)
+        }
+
+        fun getAppDisplayName(ctx: Context, pkg: String): String {
+            return runCatching {
+                val pm = ctx.applicationContext.packageManager
+                val ai = pm.getApplicationInfo(pkg, 0)
+                pm.getApplicationLabel(ai).toString().trim()
+            }.getOrNull().orEmpty().ifBlank { pkg.substringAfterLast('.') }
+        }
+
         fun getVolumeStream(ctx: Context): String = when (prefs(ctx).getString(KEY_VOLUME_STREAM, STREAM_MUSIC)) {
             STREAM_RING -> STREAM_RING
             STREAM_NOTIF -> STREAM_NOTIF
@@ -668,12 +817,18 @@ class RiderQuickOverlayService : Service() {
         }
 
         fun resetPositions(ctx: Context) {
-            prefs(ctx).edit()
+            val p = prefs(ctx)
+            val ed = p.edit()
                 .remove("${KEY_POS_COUPANG}_x").remove("${KEY_POS_COUPANG}_y")
                 .remove("${KEY_POS_BAEMIN}_x").remove("${KEY_POS_BAEMIN}_y")
                 .remove("${KEY_POS_VOLUME}_x").remove("${KEY_POS_VOLUME}_y")
                 .remove("${KEY_POS_DOCK}_x").remove("${KEY_POS_DOCK}_y")
-                .apply()
+            for (k in p.all.keys) {
+                if (k.startsWith(KEY_POS_CUSTOM_PREFIX)) {
+                    ed.remove(k)
+                }
+            }
+            ed.apply()
         }
 
         private fun loadPos(ctx: Context, key: String, defX: Int, defY: Int): Pair<Int, Int> {
@@ -689,13 +844,15 @@ class RiderQuickOverlayService : Service() {
             if (!isEnabled(ctx)) return "꺼짐"
             val lay = if (getLayoutMode(ctx) == LAYOUT_DOCK) "묶음바" else "자유배치"
             val disp = if (getDisplayMode(ctx) == MODE_ALWAYS) "상시" else "운행중"
-            return "켜짐 · $lay · $disp"
+            val extra = getCustomApps(ctx).size
+            val extraTag = if (extra > 0) " · +${extra}앱" else ""
+            return "켜짐 · $lay · $disp$extraTag"
         }
 
         fun shouldBeVisible(ctx: Context): Boolean {
             if (!isEnabled(ctx)) return false
             if (!Settings.canDrawOverlays(ctx.applicationContext)) return false
-            if (!isShowCoupang(ctx) && !isShowBaemin(ctx) && !isShowVolume(ctx)) return false
+            if (!isShowCoupang(ctx) && !isShowBaemin(ctx) && !isShowVolume(ctx) && getCustomApps(ctx).isEmpty()) return false
             return getDisplayMode(ctx) == MODE_ALWAYS || RiderRideStateBus.isRunning
         }
 

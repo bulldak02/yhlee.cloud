@@ -16,6 +16,10 @@
     <queries>
         <package android:name="com.coupang.mobile.eats.courier" />
         <package android:name="com.woowahan.bros" />
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application

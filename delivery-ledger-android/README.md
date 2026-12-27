@@ -34,6 +34,10 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-27 #50] `v2.1.36` (`versionCode 50`) 퀵 오버레이 다른 앱 자유 추가·검색 선택 목록 지원 (최대 8개)
+- **변경 파일**: `app/{build.gradle.kts,src/main/AndroidManifest.xml,src/main/java/cloud/yhlee/ledger/{QuickOverlayService.kt,MainActivity.kt}}`
+- **내용**: `AndroidManifest.xml` `<queries>`에 `MAIN/LAUNCHER` 인텐트 쿼리를 추가해 설치된 모든 앱(티맵·카카오내비·네이버지도·계산기·전화 등)을 검색·선택(최대 8개, 추천 앱 상단 정렬, 실제 앱 아이콘 표시)하여 퀵 오버레이에 자유 추가/삭제 가능. 자유 배치(개별 드래그 위치 저장)와 묶음 바(7개 이상 시 자동 2열 컴팩트 그리드) 양쪽 모두 지원.
+
 ### [2026-12-27 #49] `v2.1.35` (`versionCode 49`) 전용 `⚙️ 설정` 화면 신설 및 테두리 카드 정리
 - **변경 파일**: `app/{build.gradle.kts,src/main/res/layout/activity_main.xml,src/main/java/cloud/yhlee/ledger/MainActivity.kt}`
 - **내용**: 기존에 길게 누르기·대시보드 여기저기 흩어져 있던 설정을 한곳에 모아 상단 우측 `⚙️ 설정` 버튼으로 진입하는 전용 `settingsSection` 화면 신설. 6개 테두리 카드(🎛 퀵 오버레이 / ⏱ 알림 팝업·🪟 HUD / 📷 후면단속 / 📱 자동수집 / 💰 세금·목표·백업 / 🔄 앱 업데이트·계정)와 내부 구분선으로 모든 설정에 원탭 접근 및 뒤로가기 복귀 지원.

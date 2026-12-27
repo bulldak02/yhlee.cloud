@@ -36,6 +36,10 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-27 #53] `v1.7.36` (`versionCode 55`) 퀵 오버레이 다른 앱 자유 추가·검색 선택 목록 지원 (최대 8개)
+- **변경 파일**: `app/{build.gradle.kts,src/main/AndroidManifest.xml,src/main/java/cloud/yhlee/rider/{RiderQuickOverlayService.kt,MainActivity.kt}}`
+- **내용**: `AndroidManifest.xml` `<queries>`에 `MAIN/LAUNCHER` 인텐트 쿼리를 추가해 설치된 모든 앱(티맵·카카오내비·네이버지도·계산기·전화 등)을 검색·선택(최대 8개, 추천 앱 상단 정렬, 실제 앱 아이콘 표시)하여 퀵 오버레이에 자유 추가/삭제 가능. 자유 배치(개별 드래그 위치 저장)와 묶음 바(7개 이상 시 자동 2열 컴팩트 그리드) 양쪽 모두 지원.
+
 ### [2026-12-27 #52] `v1.7.35` (`versionCode 54`) 설정 화면 카드 테두리·구분선 정비 및 퀵 오버레이/팝업 최상단 분리
 - **변경 파일**: `app/{build.gradle.kts,src/main/res/drawable/{bg_settings_card.xml,bg_settings_card_highlight.xml},src/main/res/layout/activity_main.xml,src/main/java/cloud/yhlee/rider/MainActivity.kt}`
 - **내용**: 평면 단색 블록이던 `page_settings_hub` 전체 카드에 둥근 테두리(`bg_settings_card` / `bg_settings_card_highlight`)와 내부 구분선을 적용하고, 최상단에 **🎛 퀵 오버레이 · 팝업 · 미니 HUD** 전용 카드를 배치. 또한 경계선이 없던 `showCameraHubDialog()`의 `AlertDialog.setItems` 목록을 섹션 헤더 + 테두리·색상이 구분된 둥근 버튼 카드 목록으로 전면 개편.

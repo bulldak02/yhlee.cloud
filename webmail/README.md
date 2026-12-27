@@ -181,6 +181,11 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2026-12-27 #119] 퀵 오버레이 다른 앱 자유 추가·검색 선택 목록 양쪽 앱 지원 (`v2.1.36` · `v1.7.36`)
+- **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/AndroidManifest.xml,src/main/java/cloud/yhlee/ledger/{QuickOverlayService.kt,MainActivity.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/AndroidManifest.xml,src/main/java/cloud/yhlee/rider/{RiderQuickOverlayService.kt,MainActivity.kt}},README.md}`
+- **내용**: Android 11+ 공식 `<queries>` `MAIN/LAUNCHER` 쿼리를 추가해 추가 권한 없이 휴대폰의 모든 실행 가능 앱을 검색·체크(최대 8개, 라이더 추천 앱 ★ 상단 우선 정렬, 실제 앱 아이콘 표시)해 퀵 오버레이에 추가/삭제할 수 있도록 구현. 자유 배치(개별 드래그·좌표 저장) 및 묶음 바(항목 7개 이상 시 자동 2열 컴팩트 그리드) 모두 지원.
+- **검증**: XML·Kotlin 구문·OPSEC 검증 후 GitHub `main` 푸시, `.github/workflows/android-release.yml` 자동 빌드·서명 및 `https://delivery.yhlee.cloud` 자동 게시·APK 무결성 확인.
+
 ### [2026-12-27 #118] 로컬 앱 전용 `⚙️ 설정` 화면 신설 & 웹앱 설정 경계선·버튼 구분 개편 (`v2.1.35` · `v1.7.35`)
 - **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/res/layout/activity_main.xml,src/main/java/cloud/yhlee/ledger/MainActivity.kt},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/res/drawable/{bg_settings_card.xml,bg_settings_card_highlight.xml},src/main/res/layout/activity_main.xml,src/main/java/cloud/yhlee/rider/MainActivity.kt},README.md}`
 - **내용**: 로컬 앱 상단 헤더에 `⚙️ 설정` 버튼과 6개 테두리 카드로 구성된 전용 `settingsSection` 화면(뒤로가기 지원)을 신설해 퀵 오버레이·팝업·HUD·단속·자동수집·세금/백업·업데이트 설정을 한눈에 찾도록 개선. 웹앱은 `page_settings_hub` 모든 카드에 테두리 drawable(`bg_settings_card`·`bg_settings_card_highlight`)과 내부 구분선을 적용하고 최상단에 퀵 오버레이/팝업/HUD 카드를 배치했으며, 경계선 없던 `showCameraHubDialog()` 목록을 섹션별 테두리 버튼 카드로 교체.
