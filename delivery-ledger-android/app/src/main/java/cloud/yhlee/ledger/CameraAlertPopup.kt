@@ -12,6 +12,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Display
 import android.view.Gravity
 import android.view.View
@@ -178,8 +179,18 @@ object CameraAlertPopup {
         val wm = uiCtx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
             ?: return "$tag:no_wm"
         val card = buildPopupView(uiCtx, roadName, distanceM, speedLimit, currentSpeedKmh, urgent)
+        val screenW = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { wm.currentWindowMetrics.bounds.width() }.getOrDefault(0)
+        } else {
+            0
+        }.let { if (it > 0) it else uiCtx.resources.displayMetrics.widthPixels }
+        val cardWidth = if (screenW > 0) {
+            (screenW - dp(uiCtx, 20)).coerceAtLeast(dp(uiCtx, 240)).coerceAtMost(dp(uiCtx, 420))
+        } else {
+            WindowManager.LayoutParams.MATCH_PARENT
+        }
         val lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            cardWidth,
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -221,9 +232,11 @@ object CameraAlertPopup {
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
             visibility = View.VISIBLE
             alpha = 1f
-            setPadding(dp(ctx, 14), dp(ctx, 10), dp(ctx, 18), dp(ctx, 10))
+            minimumHeight = dp(ctx, 72)
+            setPadding(dp(ctx, 15), dp(ctx, 12), dp(ctx, 16), dp(ctx, 12))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(ctx, 20).toFloat()
@@ -233,17 +246,18 @@ object CameraAlertPopup {
             elevation = dp(ctx, 12).toFloat()
         }
 
-        val badgeSize = dp(ctx, 48)
+        val badgeSize = dp(ctx, 50)
         val signView = TextView(ctx).apply {
             text = "${speedLimit.coerceIn(20, 120)}"
             setTextColor(Color.parseColor("#0F172A"))
-            textSize = 18f
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17f)
             setTypeface(null, Typeface.BOLD)
+            maxLines = 1
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.WHITE)
-                setStroke(dp(ctx, 5), Color.parseColor("#EF4444"))
+                setStroke(dp(ctx, 4), Color.parseColor("#EF4444"))
             }
             layoutParams = LinearLayout.LayoutParams(badgeSize, badgeSize).apply {
                 marginEnd = dp(ctx, 12)
@@ -254,8 +268,9 @@ object CameraAlertPopup {
         val textCol = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
+                0,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+                1f
             )
         }
 
@@ -263,11 +278,14 @@ object CameraAlertPopup {
         val titleView = TextView(ctx).apply {
             text = if (urgent) "🚨 후면 단속 · 감속하세요! ($distText)" else "📷 $distText · 후면 단속카메라"
             setTextColor(Color.parseColor(if (urgent) "#FEF2F2" else "#FDE68A"))
-            textSize = 14.5f
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.5f)
             setTypeface(null, Typeface.BOLD)
-            maxLines = 1
+            maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
-            maxWidth = dp(ctx, 245)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
         }
         textCol.addView(titleView)
 
@@ -276,11 +294,14 @@ object CameraAlertPopup {
         val subView = TextView(ctx).apply {
             text = "$cleanRoad$speedSuffix"
             setTextColor(Color.parseColor(if (urgent) "#FECACA" else "#E2E8F0"))
-            textSize = 12f
-            maxLines = 1
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f)
+            maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
-            maxWidth = dp(ctx, 245)
-            setPadding(0, dp(ctx, 2), 0, 0)
+            setPadding(0, dp(ctx, 3), 0, 0)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
         }
         textCol.addView(subView)
 

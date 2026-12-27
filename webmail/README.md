@@ -181,6 +181,11 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2026-12-27 #112] 픽업·배달완료·후면카메라 팝업 박스 확장 및 글자 잘림 수정 (`v2.1.29` · `v1.7.29`)
+- **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{DeliveryEventPopup.kt,CameraAlertPopup.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{DeliveryEventPopup.kt,CameraAlertPopup.kt}},README.md}`
+- **내용**: `WRAP_CONTENT` + 고정 `maxWidth` + `maxLines=1` + 시스템 `sp` 배율 조합으로 3줄 완료 팝업(금액·주행거리·상호명)이 좁아 글자가 잘리던 문제를 해결. 화면 폭 기준 카드 너비(`screenW - 20dp`, `300~420dp`), 텍스트 컬럼 `weight=1f`, `maxLines=2`, `COMPLEX_UNIT_DIP` 폰트 크기·최소 높이(`88dp`/`74dp`) 및 여백을 양쪽 앱 `DeliveryEventPopup`·`CameraAlertPopup`에 일괄 적용.
+- **검증**: GitHub `main` 푸시 후 `.github/workflows/android-release.yml` 클라우드 자동 서명 빌드 및 `https://delivery.yhlee.cloud` 자동 게시·무결성 검증.
+
 ### [2026-12-27 #111] 배달 수락~최종 완료 주행거리 계산 및 마지막 완료 팝업 표시 (`v2.1.28` · `v1.7.28`)
 - **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,DeliveryEventPopup.kt,LocalAccessibilityService.kt,MainActivity.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,DeliveryEventPopup.kt,RiderAccessibilityService.kt,MainActivity.kt}},README.md}`
 - **내용**: 콜 수락(`주문 수락`/`배차수락`) 또는 `콜대기 → 배달중/조리대기` 진입 시점의 GPS 누적 거리를 기준으로 최종 배달 완료 시점까지의 실제 이동 거리를 계산해 마지막 완료 팝업에 강조 줄(`📍 주행 X.Xkm` / 2건 이상 묶음은 중간 건에서 리셋하지 않고 마지막 건 종료 시 `📍 N건 주행 X.Xkm`)로 표시. 금액 업그레이드 팝업(`DELIVER_UPGRADE`/지도 차액 보강)에서도 주행거리를 보존하고, 미성사 수락 자동 정리(`clearStaleUnstartedBatch`) 및 미리보기·진단 로그(`dist=`) 반영.

@@ -12,6 +12,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Display
 import android.view.Gravity
 import android.view.View
@@ -218,7 +219,7 @@ object DeliveryEventPopup {
         cancelTimers()
         removeActiveView()
 
-        val topOffsetDp = if (CameraAlertPopup.isShowing()) 172 else 96
+        val topOffsetDp = if (CameraAlertPopup.isShowing()) 188 else 92
         val errors = ArrayList<String>(3)
 
         // 1순위: AccessibilityService 컨텍스트의 TYPE_ACCESSIBILITY_OVERLAY
@@ -337,8 +338,18 @@ object DeliveryEventPopup {
             accentLine = accentLine,
             accentColorHex = accentColorHex
         )
+        val screenW = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { wm.currentWindowMetrics.bounds.width() }.getOrDefault(0)
+        } else {
+            0
+        }.let { if (it > 0) it else uiCtx.resources.displayMetrics.widthPixels }
+        val cardWidth = if (screenW > 0) {
+            (screenW - dp(uiCtx, 20)).coerceAtLeast(dp(uiCtx, 240)).coerceAtMost(dp(uiCtx, 420))
+        } else {
+            WindowManager.LayoutParams.MATCH_PARENT
+        }
         val lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            cardWidth,
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -367,7 +378,7 @@ object DeliveryEventPopup {
 
         val hideRun = Runnable { removeActiveView() }
         dismissRunnable = hideRun
-        mainHandler.postDelayed(hideRun, durationMs.coerceIn(1_500L, 5_500L))
+        mainHandler.postDelayed(hideRun, durationMs.coerceIn(1_500L, 6_000L))
         return null
     }
 
@@ -388,9 +399,11 @@ object DeliveryEventPopup {
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
             visibility = View.VISIBLE
             alpha = 1f
-            setPadding(dp(ctx, 15), dp(ctx, 12), dp(ctx, 19), dp(ctx, 12))
+            minimumHeight = dp(ctx, if (accentLine.isNotBlank()) 88 else 74)
+            setPadding(dp(ctx, 16), dp(ctx, 14), dp(ctx, 18), dp(ctx, 14))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(ctx, 20).toFloat()
@@ -400,19 +413,20 @@ object DeliveryEventPopup {
             elevation = dp(ctx, 12).toFloat()
         }
 
-        val badgeSize = dp(ctx, 48)
+        val badgeSize = dp(ctx, 50)
         val badgeView = TextView(ctx).apply {
             text = badgeText
             setTextColor(Color.parseColor(badgeTextHex))
-            textSize = 14f
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f)
             setTypeface(null, Typeface.BOLD)
+            maxLines = 1
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.parseColor(badgeBgHex))
             }
             layoutParams = LinearLayout.LayoutParams(badgeSize, badgeSize).apply {
-                marginEnd = dp(ctx, 12)
+                marginEnd = dp(ctx, 13)
             }
         }
         root.addView(badgeView)
@@ -420,19 +434,24 @@ object DeliveryEventPopup {
         val textCol = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
+                0,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+                1f
             )
         }
 
         val titleView = TextView(ctx).apply {
             text = title
             setTextColor(Color.parseColor(titleColorHex))
-            textSize = 16f
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17f)
             setTypeface(null, Typeface.BOLD)
-            maxLines = 1
+            maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
-            maxWidth = dp(ctx, 275)
+            setLineSpacing(dp(ctx, 2).toFloat(), 1f)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
         }
         textCol.addView(titleView)
 
@@ -440,12 +459,16 @@ object DeliveryEventPopup {
             val accentView = TextView(ctx).apply {
                 text = accentLine
                 setTextColor(Color.parseColor(accentColorHex))
-                textSize = 13.5f
+                setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f)
                 setTypeface(null, Typeface.BOLD)
-                maxLines = 1
+                maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
-                maxWidth = dp(ctx, 275)
-                setPadding(0, dp(ctx, 2), 0, 0)
+                setLineSpacing(dp(ctx, 2).toFloat(), 1f)
+                setPadding(0, dp(ctx, 4), 0, 0)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
             }
             textCol.addView(accentView)
         }
@@ -453,11 +476,15 @@ object DeliveryEventPopup {
         val subView = TextView(ctx).apply {
             text = subtitle
             setTextColor(Color.parseColor(subColorHex))
-            textSize = if (accentLine.isNotBlank()) 12.5f else 13f
-            maxLines = 1
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, if (accentLine.isNotBlank()) 13.5f else 14f)
+            maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
-            maxWidth = dp(ctx, 275)
-            setPadding(0, dp(ctx, 2), 0, 0)
+            setLineSpacing(dp(ctx, 2).toFloat(), 1f)
+            setPadding(0, dp(ctx, 3), 0, 0)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
         }
         textCol.addView(subView)
 

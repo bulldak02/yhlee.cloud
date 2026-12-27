@@ -34,6 +34,10 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-27 #43] `v2.1.29` (`versionCode 43`) 픽업·배달완료·단속카메라 팝업 박스 확장 및 글자 잘림 해소
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{DeliveryEventPopup.kt,CameraAlertPopup.kt}}`
+- **내용**: 기존 `WRAP_CONTENT` + `maxWidth=275dp` + `maxLines=1` + 시스템 `sp` 배율 조합에서 3줄 완료 팝업 박스가 좁아 글자가 잘리거나 안 보이던 문제를 수정. 화면 폭 기준 넉넉한 카드 너비(`screenW - 20dp`, `300~420dp`) + 텍스트 컬럼 `weight=1f` + `MATCH_PARENT`/`maxLines=2` + `COMPLEX_UNIT_DIP` 폰트 크기·여백 확장으로 큰 글꼴 설정에서도 제목·주행거리·상호명이 잘림 없이 선명하게 보이도록 개선.
+
 ### [2026-12-27 #42] `v2.1.28` (`versionCode 42`) 배달 수락~최종 완료 주행거리 자동 계산 및 완료 팝업 표시 (단건·다건 묶음 지원)
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,DeliveryEventPopup.kt,LocalAccessibilityService.kt,MainActivity.kt}}`
 - **내용**:

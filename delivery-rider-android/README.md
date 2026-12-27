@@ -36,6 +36,10 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-27 #46] `v1.7.29` (`versionCode 48`) 픽업·배달완료·단속카메라 팝업 박스 확장 및 글자 잘림 해소
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{DeliveryEventPopup.kt,CameraAlertPopup.kt}}`
+- **내용**: 로컬 `v2.1.29`와 동일하게 `DeliveryEventPopup`·`CameraAlertPopup` 창 너비를 화면 폭(`screenW - 20dp`, `300~420dp`) 기준으로 확장하고, 텍스트 영역 `weight=1f`·`maxLines=2`·`COMPLEX_UNIT_DIP` 크기·최소 높이/여백을 보강해 3줄 완료 팝업과 주행거리 문구가 잘리지 않도록 개선.
+
 ### [2026-12-27 #45] `v1.7.28` (`versionCode 47`) 배달 수락~최종 완료 주행거리 자동 계산 및 완료 팝업 표시 (단건·다건 묶음 지원)
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,DeliveryEventPopup.kt,RiderAccessibilityService.kt,MainActivity.kt}}`
 - **내용**: 로컬 `v2.1.28`과 동일하게 콜 수락(`주문 수락`/`배차수락`) 또는 배차 진입 시점부터 최종 배달 완료(`WAIT_CALL` 복귀)까지의 실제 GPS 주행거리를 계산해 마지막 완료 팝업에 `📍 주행 X.Xkm`(2건 이상 묶음은 중간 완료 건은 누적 유지 후 마지막 건 종료 시 `📍 N건 주행 X.Xkm`) 강조 줄로 표시하고, 미리보기 및 `[POPUP]` 덤프(`dist=...km`)에도 반영.
