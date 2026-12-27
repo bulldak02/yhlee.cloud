@@ -181,6 +181,11 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2026-12-27 #111] 배달 수락~최종 완료 주행거리 계산 및 마지막 완료 팝업 표시 (`v2.1.28` · `v1.7.28`)
+- **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,DeliveryEventPopup.kt,LocalAccessibilityService.kt,MainActivity.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,DeliveryEventPopup.kt,RiderAccessibilityService.kt,MainActivity.kt}},README.md}`
+- **내용**: 콜 수락(`주문 수락`/`배차수락`) 또는 `콜대기 → 배달중/조리대기` 진입 시점의 GPS 누적 거리를 기준으로 최종 배달 완료 시점까지의 실제 이동 거리를 계산해 마지막 완료 팝업에 강조 줄(`📍 주행 X.Xkm` / 2건 이상 묶음은 중간 건에서 리셋하지 않고 마지막 건 종료 시 `📍 N건 주행 X.Xkm`)로 표시. 금액 업그레이드 팝업(`DELIVER_UPGRADE`/지도 차액 보강)에서도 주행거리를 보존하고, 미성사 수락 자동 정리(`clearStaleUnstartedBatch`) 및 미리보기·진단 로그(`dist=`) 반영.
+- **검증**: GitHub `main` 푸시 후 `.github/workflows/android-release.yml` 클라우드 자동 서명 빌드 및 `https://delivery.yhlee.cloud` 자동 게시·무결성 검증.
+
 ### [2026-12-26 #110] 쿠팡 복귀 직후 기본 대기 지도 순간 노출 가짜 배달완료 원천 차단 & 상호명 `'원'` 파서 수정 (`v2.1.27` · `v1.7.27`)
 - **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/LocalAccessibilityService.kt},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/RiderAccessibilityService.kt},README.md}`
 - **내용**: ① 쿠팡 복귀 시 `오프라인` 스켈레톤 직후 ~1초간 기본 대기 지도(`온라인 상태입니다`/`대기 주문 탭`)가 깜빡일 때 `isWaitingScreen`이 가짜 `배달 완료(0원)`를 띄우던 문제를 4.5초 복귀 가드 + 8초 연속 유지 디바운스 + 실제 촬영·전달 제출(`배달 완료 사진`/`밀어서 배달 완료`/`촬영`/`직접 전달했나요`) 또는 지도 수입(`￦`/`오늘 수입`) 증가 근거 필수 조건으로 원천 차단 ② `extractStoreName`에서 `contains("원")`을 `WON_REGEX`로 바꾸고 UI 라벨(`주문 번호` 등)을 제외해 `'원'`이 포함된 매장명이 정상 표시되도록 수정.

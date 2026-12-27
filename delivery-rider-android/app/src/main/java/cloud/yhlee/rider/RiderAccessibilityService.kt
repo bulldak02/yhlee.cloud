@@ -72,6 +72,8 @@ class RiderAccessibilityService : AccessibilityService() {
     private var lastDeliveryPopupOrders: Int = 0
     private var lastDeliveryPopupStore: String = ""
     private var lastDeliveryPopupFeeSig: String = ""
+    private var lastDeliveryPopupBatchDistKm: Double = -1.0
+    private var lastDeliveryPopupBatchOrders: Int = 0
     private var lastCoupangTodayMapDate: String = ""
     private var lastCoupangTodayMapPay: Int = 0
     private var lastWaitingDiagDumpAtMs: Long = 0L
@@ -629,6 +631,11 @@ class RiderAccessibilityService : AccessibilityService() {
         val isPhotoStep = compact.contains("사진") || compact.contains("촬영")
         val isQrStep = isQrPickupActionText(compact)
 
+        if (compact in setOf("주문수락", "배차수락", "모두수락", "콜수락", "수락하기", "수락후경로변경") ||
+            (compact.length <= 12 && compact.contains("배차수락"))
+        ) {
+            RiderRideStateBus.markCallAccepted(label)
+        }
         if (compact == "촬영" ||
             (isPhotoStep && (compact.contains("전달") || compact.contains("배달"))) ||
             (!isPhotoStep && isDeliverCompleteActionText(compact))
@@ -1255,6 +1262,7 @@ class RiderAccessibilityService : AccessibilityService() {
             val curPhase = RiderRideStateBus.snapshot().phase
             if (curPhase == RiderPhase.WAIT_CALL) {
                 waitingScreenFirstSeenAtMs = 0L
+                RiderRideStateBus.clearStaleUnstartedBatch()
                 return
             }
             val nowMs = System.currentTimeMillis()
@@ -1445,17 +1453,26 @@ class RiderAccessibilityService : AccessibilityService() {
             lastDeliveryPopupOrders = outcome.completedOrders
             lastDeliveryPopupStore = storeName
             lastDeliveryPopupFeeSig = if (feeWon > 0) "$platformLabel|$completionKey|$feeWon" else ""
+            lastDeliveryPopupBatchDistKm = outcome.batchDistanceKm
+            lastDeliveryPopupBatchOrders = outcome.batchOrders
             val shown = DeliveryEventPopup.showDeliveryComplete(
                 context = this,
                 platformLabel = platformLabel,
                 feeWon = feeWon,
                 completedOrders = outcome.completedOrders,
                 storeName = storeName,
-                durationMs = 3_500L
+                durationMs = 3_500L,
+                batchDistanceKm = outcome.batchDistanceKm,
+                batchOrders = outcome.batchOrders
             )
             if (isDiagModeEnabled(applicationContext)) {
                 val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
-                appendDump(applicationContext, "[$ts] [POPUP][웹] DELIVER $platformLabel | fee=${feeWon}원 | orders=${outcome.completedOrders} | store=$storeName | shown=$shown (${DeliveryEventPopup.lastShowDetail})\n")
+                val distTag = if (outcome.batchDistanceKm >= 0.0) {
+                    " | dist=${String.format(Locale.US, "%.2f", outcome.batchDistanceKm)}km(${outcome.batchOrders}건)"
+                } else {
+                    ""
+                }
+                appendDump(applicationContext, "[$ts] [POPUP][웹] DELIVER $platformLabel | fee=${feeWon}원 | orders=${outcome.completedOrders}$distTag | store=$storeName | shown=$shown (${DeliveryEventPopup.lastShowDetail})\n")
             }
             return
         }
@@ -1475,7 +1492,9 @@ class RiderAccessibilityService : AccessibilityService() {
                     feeWon = feeWon,
                     completedOrders = orders,
                     storeName = storeName.ifBlank { lastDeliveryPopupStore },
-                    durationMs = 3_500L
+                    durationMs = 3_500L,
+                    batchDistanceKm = lastDeliveryPopupBatchDistKm,
+                    batchOrders = lastDeliveryPopupBatchOrders
                 )
                 if (isDiagModeEnabled(applicationContext)) {
                     val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
@@ -1527,7 +1546,9 @@ class RiderAccessibilityService : AccessibilityService() {
                     feeWon = delta,
                     completedOrders = orders,
                     storeName = lastDeliveryPopupStore,
-                    durationMs = 3_500L
+                    durationMs = 3_500L,
+                    batchDistanceKm = lastDeliveryPopupBatchDistKm,
+                    batchOrders = lastDeliveryPopupBatchOrders
                 )
             }
         }
@@ -1908,7 +1929,9 @@ class RiderAccessibilityService : AccessibilityService() {
                             feeWon = delta,
                             completedOrders = orders,
                             storeName = lastDeliveryPopupStore,
-                            durationMs = 3_500L
+                            durationMs = 3_500L,
+                            batchDistanceKm = lastDeliveryPopupBatchDistKm,
+                            batchOrders = lastDeliveryPopupBatchOrders
                         )
                     }
                 }

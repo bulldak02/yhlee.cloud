@@ -34,6 +34,13 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-27 #42] `v2.1.28` (`versionCode 42`) 배달 수락~최종 완료 주행거리 자동 계산 및 완료 팝업 표시 (단건·다건 묶음 지원)
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,DeliveryEventPopup.kt,LocalAccessibilityService.kt,MainActivity.kt}}`
+- **내용**:
+  - **배차 수락~최종 완료 GPS 주행거리 추적**: `RideStateBus`에 배치 시작 누적거리(`batchStartDistanceKm`)·배치 완료 건수(`batchCompletedOrders`)를 추가해 `주문 수락`/`배차수락` 클릭(`markCallAccepted`) 또는 `콜대기 → 배달중/조리대기` 진입 시점부터 누적 GPS 거리를 기록.
+  - **2건 이상 동시/묶음배달 최종 종료 시 합산 표시**: 중간 건 완료(`다음 배달 시작하기`/`배달 이어서 하기`, `DELIVERING` 유지)에서는 거리를 리셋하지 않고 이어서 누적하며, **마지막 건 종료(`WAIT_CALL` 복귀)** 팝업에만 `📍 2건 주행 X.Xkm · 오늘 N건 완료` (단건은 `📍 주행 X.Xkm · 오늘 N건 완료`) 강조 줄로 표시(배너/지도 금액 업그레이드 팝업에서도 유지).
+  - 수락 실패 후 12초 이상 콜대기 유지 시 `clearStaleUnstartedBatch`로 미시작 배치를 정리하고, 미리보기 버튼에도 2건 주행거리 예시(`3.8km`)를 반영.
+
 ### [2026-12-26 #41] `v2.1.27` (`versionCode 41`) 앱 복귀 직후 기본 대기 지도 순간 노출로 인한 가짜 배달완료 원천 차단 & 상호명 `'원'` 오필터 수정
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/LocalAccessibilityService.kt}`
 - **원인 및 수정**:

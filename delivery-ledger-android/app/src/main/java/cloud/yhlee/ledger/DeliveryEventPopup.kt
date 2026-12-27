@@ -113,7 +113,9 @@ object DeliveryEventPopup {
         feeWon: Int,
         completedOrders: Int,
         storeName: String = "",
-        durationMs: Long = 3_500L
+        durationMs: Long = 3_500L,
+        batchDistanceKm: Double = -1.0,
+        batchOrders: Int = 0
     ): Boolean {
         val appCtx = context.applicationContext
         val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -135,10 +137,22 @@ object DeliveryEventPopup {
         val cleanPlat = platformLabel.trim().ifBlank { "배달" }
         val cleanStore = storeName.trim()
         val countPart = if (completedOrders > 0) "오늘 ${completedOrders}건 완료" else "수고하셨습니다"
-        val sub = when {
-            cleanStore.isNotBlank() && feeWon > 0 -> "[로컬] $cleanPlat · $cleanStore · $countPart"
-            cleanStore.isNotBlank() -> "[로컬] $cleanPlat · $cleanStore"
-            else -> "[로컬] $cleanPlat · $countPart"
+        val hasDist = batchDistanceKm >= 0.0
+        val distAccent = if (hasDist) {
+            val distText = formatDistanceKm(batchDistanceKm)
+            val prefix = if (batchOrders >= 2) "📍 ${batchOrders}건 주행 $distText" else "📍 주행 $distText"
+            "$prefix · $countPart"
+        } else {
+            ""
+        }
+        val sub = if (hasDist) {
+            if (cleanStore.isNotBlank()) "[로컬] $cleanPlat · $cleanStore" else "[로컬] $cleanPlat · 수고하셨습니다"
+        } else {
+            when {
+                cleanStore.isNotBlank() && feeWon > 0 -> "[로컬] $cleanPlat · $cleanStore · $countPart"
+                cleanStore.isNotBlank() -> "[로컬] $cleanPlat · $cleanStore"
+                else -> "[로컬] $cleanPlat · $countPart"
+            }
         }
 
         val showAction = {
@@ -151,11 +165,13 @@ object DeliveryEventPopup {
                 cardBgHex = "#F506281E",
                 borderHex = "#34D399",
                 titleColorHex = "#A7F3D0",
-                subColorHex = "#F1F5F9",
+                subColorHex = "#E2E8F0",
                 title = title,
                 subtitle = sub,
                 durationMs = durationMs,
-                isDelivery = true
+                isDelivery = true,
+                accentLine = distAccent,
+                accentColorHex = "#FDE68A"
             )
         }
         return if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -191,7 +207,9 @@ object DeliveryEventPopup {
         title: String,
         subtitle: String,
         durationMs: Long,
-        isDelivery: Boolean
+        isDelivery: Boolean,
+        accentLine: String = "",
+        accentColorHex: String = "#FDE68A"
     ): Boolean {
         if (!isDelivery && activeView != null && activeIsDelivery && System.currentTimeMillis() - activeShownAtMs < 2_800L) {
             lastShowDetail = "skip:delivery_protected"
@@ -222,7 +240,9 @@ object DeliveryEventPopup {
                 subtitle = subtitle,
                 durationMs = durationMs,
                 isDelivery = isDelivery,
-                tag = "a11y"
+                tag = "a11y",
+                accentLine = accentLine,
+                accentColorHex = accentColorHex
             )
             if (res == null) return true
             errors.add(res)
@@ -252,7 +272,9 @@ object DeliveryEventPopup {
                 subtitle = subtitle,
                 durationMs = durationMs,
                 isDelivery = isDelivery,
-                tag = "overlay"
+                tag = "overlay",
+                accentLine = accentLine,
+                accentColorHex = accentColorHex
             )
             if (res == null) return true
             errors.add(res)
@@ -295,7 +317,9 @@ object DeliveryEventPopup {
         subtitle: String,
         durationMs: Long,
         isDelivery: Boolean,
-        tag: String
+        tag: String,
+        accentLine: String = "",
+        accentColorHex: String = "#FDE68A"
     ): String? {
         val wm = uiCtx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
             ?: return "$tag:no_wm"
@@ -309,7 +333,9 @@ object DeliveryEventPopup {
             titleColorHex = titleColorHex,
             subColorHex = subColorHex,
             title = title,
-            subtitle = subtitle
+            subtitle = subtitle,
+            accentLine = accentLine,
+            accentColorHex = accentColorHex
         )
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -355,7 +381,9 @@ object DeliveryEventPopup {
         titleColorHex: String,
         subColorHex: String,
         title: String,
-        subtitle: String
+        subtitle: String,
+        accentLine: String = "",
+        accentColorHex: String = "#FDE68A"
     ): LinearLayout {
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -404,23 +432,46 @@ object DeliveryEventPopup {
             setTypeface(null, Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            maxWidth = dp(ctx, 260)
+            maxWidth = dp(ctx, 275)
         }
         textCol.addView(titleView)
+
+        if (accentLine.isNotBlank()) {
+            val accentView = TextView(ctx).apply {
+                text = accentLine
+                setTextColor(Color.parseColor(accentColorHex))
+                textSize = 13.5f
+                setTypeface(null, Typeface.BOLD)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                maxWidth = dp(ctx, 275)
+                setPadding(0, dp(ctx, 2), 0, 0)
+            }
+            textCol.addView(accentView)
+        }
 
         val subView = TextView(ctx).apply {
             text = subtitle
             setTextColor(Color.parseColor(subColorHex))
-            textSize = 13f
+            textSize = if (accentLine.isNotBlank()) 12.5f else 13f
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            maxWidth = dp(ctx, 260)
+            maxWidth = dp(ctx, 275)
             setPadding(0, dp(ctx, 2), 0, 0)
         }
         textCol.addView(subView)
 
         root.addView(textCol)
         return root
+    }
+
+    private fun formatDistanceKm(km: Double): String {
+        val safe = km.coerceAtLeast(0.0)
+        return if (safe in 0.005..0.099) {
+            "${(safe * 1000.0).toInt()}m"
+        } else {
+            String.format(Locale.US, "%.1fkm", safe)
+        }
     }
 
     private fun formatCookWait(sec: Long): String {

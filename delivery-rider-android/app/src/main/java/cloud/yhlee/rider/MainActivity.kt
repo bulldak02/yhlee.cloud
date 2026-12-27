@@ -2239,7 +2239,9 @@ class MainActivity : AppCompatActivity() {
                                     feeWon = 4390,
                                     completedOrders = 12,
                                     storeName = "샘플 치킨점",
-                                    durationMs = 3_500L
+                                    durationMs = 3_500L,
+                                    batchDistanceKm = 3.8,
+                                    batchOrders = 2
                                 )
                             }, 3_700L)
                         }
