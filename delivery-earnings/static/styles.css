@@ -350,17 +350,17 @@ body {
 
 .showcase-tabs {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 7px;
 }
 
 .showcase-tab {
-  padding: 9px 10px;
+  padding: 9px 6px;
   border-radius: 12px;
   border: 1px solid rgba(148, 163, 184, 0.22);
   background: rgba(15, 23, 42, 0.8);
   color: #94a3b8;
-  font-size: 0.8rem;
+  font-size: 0.76rem;
   font-weight: 700;
   cursor: pointer;
   transition: all 0.18s ease;
@@ -612,7 +612,7 @@ body {
 
 .guide-features-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 14px;
 }
 
@@ -637,6 +637,8 @@ body {
 }
 
 .feat-teal { background: rgba(20, 184, 166, 0.18); border: 1px solid rgba(45, 212, 191, 0.35); }
+.feat-cyan { background: rgba(6, 182, 212, 0.18); border: 1px solid rgba(34, 211, 238, 0.38); }
+.feat-indigo { background: rgba(99, 102, 241, 0.2); border: 1px solid rgba(129, 140, 248, 0.4); }
 .feat-blue { background: rgba(59, 130, 246, 0.18); border: 1px solid rgba(96, 165, 250, 0.35); }
 .feat-rose { background: rgba(244, 63, 94, 0.18); border: 1px solid rgba(251, 113, 133, 0.35); }
 .feat-amber { background: rgba(245, 158, 11, 0.18); border: 1px solid rgba(251, 191, 36, 0.35); }
@@ -770,6 +772,9 @@ body {
   }
   .showcase-tabs {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .showcase-tab:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
   }
   .guide-steps-grid,
   .guide-features-grid {

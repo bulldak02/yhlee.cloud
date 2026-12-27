@@ -36,6 +36,7 @@ const STYLES_CSS: &str = include_str!("../static/styles.css");
 const APP_JS: &str = include_str!("../static/app.js");
 const PREVIEW_DASHBOARD_PNG: &[u8] = include_bytes!("../static/previews/dashboard.png");
 const PREVIEW_ROUTE_MAP_PNG: &[u8] = include_bytes!("../static/previews/route-map.png");
+const PREVIEW_OVERLAY_POPUP_PNG: &[u8] = include_bytes!("../static/previews/overlay-popup.png");
 const PREVIEW_CAMERA_HUD_PNG: &[u8] = include_bytes!("../static/previews/camera-hud.png");
 const PREVIEW_AUTOMATION_PNG: &[u8] = include_bytes!("../static/previews/automation.png");
 
@@ -43,6 +44,7 @@ pub async fn serve_preview_image(Path(name): Path<String>) -> impl IntoResponse 
     let bytes: Option<&'static [u8]> = match name.as_str() {
         "dashboard.png" => Some(PREVIEW_DASHBOARD_PNG),
         "route-map.png" => Some(PREVIEW_ROUTE_MAP_PNG),
+        "overlay-popup.png" => Some(PREVIEW_OVERLAY_POPUP_PNG),
         "camera-hud.png" => Some(PREVIEW_CAMERA_HUD_PNG),
         "automation.png" => Some(PREVIEW_AUTOMATION_PNG),
         _ => None,
