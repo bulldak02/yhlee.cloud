@@ -36,6 +36,10 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-27 #51] `v1.7.34` (`versionCode 53`) 퀵 오버레이 쿠팡·배민 아이콘 전체화면 확대 긴급 수정
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/RiderQuickOverlayService.kt}`
+- **내용**: `FrameLayout` 내부 `ImageView`/`ringOverlay`의 `MATCH_PARENT`가 `WindowManager.LayoutParams(WRAP_CONTENT)`와 결합해 쿠팡·배민 버튼이 화면 전체 크기로 팽창하던 버그를 수정. 내부 자식 뷰 모두 명시적 `sizePx × sizePx` 픽셀 레이아웃 + 자유 배치 창에 `exactWindowSize = true` 적용으로 정확한 정원(`40~68dp`) 크기로 고정.
+
 ### [2026-12-27 #50] `v1.7.33` (`versionCode 52`) 쿠팡이츠·배민커넥트 원탭 전환 + 볼륨 조절(+/-) 퀵 오버레이 추가
 - **변경 파일**: `app/{build.gradle.kts,src/main/AndroidManifest.xml,src/main/java/cloud/yhlee/rider/{RiderQuickOverlayService.kt,MainActivity.kt,RiderRideService.kt,RiderAccessibilityService.kt}}`
 - **내용**: 별도 오버레이 앱 없이 우리 앱 안에서 쿠팡이츠 배달파트너·배민커넥트(실제 앱 아이콘 로드, Android 11+ `<queries>` 선언) 원탭 전환 및 `AudioManager` 볼륨 조절(`+`/`−`) 플로팅 버튼을 띄우는 `RiderQuickOverlayService` 구현. **자유 배치(개별 드래그)**와 **묶음 바(일괄 드래그)** 양쪽 레이아웃, **운행 중 자동 / 항상 표시(상시)** 전환, 버튼별 ON/OFF, 볼륨 스트림(미디어/벨소리/알림음), 크기(`40~68dp`)·불투명도(`25~100%`) 실시간 슬라이더, 위치 잠금 및 위치 초기화 옵션을 `🎛 퀵 오버레이` 설정 창에 제공(기본 꺼짐으로 두 앱 동시 설치 시 중복 방지).

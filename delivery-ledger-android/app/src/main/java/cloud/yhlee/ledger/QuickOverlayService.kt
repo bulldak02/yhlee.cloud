@@ -133,7 +133,8 @@ class QuickOverlayService : Service() {
                     alphaF = alphaF,
                     screenW = screenW,
                     screenH = screenH,
-                    touchTargets = listOf(btn to { launchTargetApp(PKG_COUPANG, "쿠팡이츠 배달파트너") })
+                    touchTargets = listOf(btn to { launchTargetApp(PKG_COUPANG, "쿠팡이츠 배달파트너") }),
+                    exactWindowSize = true
                 )
             }
             if (showBaemin) {
@@ -157,7 +158,8 @@ class QuickOverlayService : Service() {
                     alphaF = alphaF,
                     screenW = screenW,
                     screenH = screenH,
-                    touchTargets = listOf(btn to { launchTargetApp(PKG_BAEMIN, "배민커넥트") })
+                    touchTargets = listOf(btn to { launchTargetApp(PKG_BAEMIN, "배민커넥트") }),
+                    exactWindowSize = true
                 )
             }
             if (showVolume) {
@@ -329,6 +331,8 @@ class QuickOverlayService : Service() {
     ): View {
         val container = FrameLayout(this).apply {
             layoutParams = FrameLayout.LayoutParams(sizePx, sizePx)
+            minimumWidth = sizePx
+            minimumHeight = sizePx
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.parseColor(fallbackBgHex))
@@ -343,10 +347,7 @@ class QuickOverlayService : Service() {
             val iv = ImageView(this).apply {
                 setImageDrawable(icon)
                 scaleType = ImageView.ScaleType.CENTER_CROP
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                )
+                layoutParams = FrameLayout.LayoutParams(sizePx, sizePx)
             }
             container.addView(iv)
         } else {
@@ -356,10 +357,7 @@ class QuickOverlayService : Service() {
                 setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f)
                 setTypeface(null, Typeface.BOLD)
                 gravity = Gravity.CENTER
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                )
+                layoutParams = FrameLayout.LayoutParams(sizePx, sizePx)
             }
             container.addView(tv)
         }
@@ -370,10 +368,7 @@ class QuickOverlayService : Service() {
                 setColor(Color.TRANSPARENT)
                 setStroke(dp(2), Color.parseColor(ringHex))
             }
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
+            layoutParams = FrameLayout.LayoutParams(sizePx, sizePx)
         }
         container.addView(ringOverlay)
         return container
@@ -407,7 +402,8 @@ class QuickOverlayService : Service() {
         alphaF: Float,
         screenW: Int,
         screenH: Int,
-        touchTargets: List<Pair<View, (() -> Unit)?>>
+        touchTargets: List<Pair<View, (() -> Unit)?>>,
+        exactWindowSize: Boolean = false
     ) {
         val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -420,8 +416,8 @@ class QuickOverlayService : Service() {
         val clampedY = savedY.coerceIn(dp(24), (screenH - estH).coerceAtLeast(dp(24)))
 
         val lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            if (exactWindowSize) estW else WindowManager.LayoutParams.WRAP_CONTENT,
+            if (exactWindowSize) estH else WindowManager.LayoutParams.WRAP_CONTENT,
             overlayType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
