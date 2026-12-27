@@ -122,6 +122,7 @@ class RiderAccessibilityService : AccessibilityService() {
         activeInstance = WeakReference(this)
         DeliveryEventPopup.setAccessibilityHost(this)
         CameraAlertPopup.setAccessibilityHost(this)
+        RiderQuickOverlayService.syncState(applicationContext)
         val prefs = getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         lastBaeminTodayMapDate = prefs.getString(KEY_BAEMIN_MAP_DATE, "").orEmpty()
         lastBaeminTodayMapPay = prefs.getInt(KEY_BAEMIN_MAP_PAY, 0)

@@ -36,6 +36,10 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-27 #50] `v1.7.33` (`versionCode 52`) 쿠팡이츠·배민커넥트 원탭 전환 + 볼륨 조절(+/-) 퀵 오버레이 추가
+- **변경 파일**: `app/{build.gradle.kts,src/main/AndroidManifest.xml,src/main/java/cloud/yhlee/rider/{RiderQuickOverlayService.kt,MainActivity.kt,RiderRideService.kt,RiderAccessibilityService.kt}}`
+- **내용**: 별도 오버레이 앱 없이 우리 앱 안에서 쿠팡이츠 배달파트너·배민커넥트(실제 앱 아이콘 로드, Android 11+ `<queries>` 선언) 원탭 전환 및 `AudioManager` 볼륨 조절(`+`/`−`) 플로팅 버튼을 띄우는 `RiderQuickOverlayService` 구현. **자유 배치(개별 드래그)**와 **묶음 바(일괄 드래그)** 양쪽 레이아웃, **운행 중 자동 / 항상 표시(상시)** 전환, 버튼별 ON/OFF, 볼륨 스트림(미디어/벨소리/알림음), 크기(`40~68dp`)·불투명도(`25~100%`) 실시간 슬라이더, 위치 잠금 및 위치 초기화 옵션을 `🎛 퀵 오버레이` 설정 창에 제공(기본 꺼짐으로 두 앱 동시 설치 시 중복 방지).
+
 ### [2026-12-27 #49] `v1.7.32` (`versionCode 51`) 픽업·배달완료 팝업 기본 5초 연장 및 시간·투명도 슬라이더 설정 추가
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{DeliveryEventPopup.kt,CameraAlertPopup.kt,RiderAccessibilityService.kt,RiderRideService.kt,MainActivity.kt}}`
 - **내용**: 픽업·배달완료 팝업 기본 노출 시간을 `5초`로 늘리고, `후면단속 · HUD · 팝업 설정` 메뉴에 **⏱ 팝업 시간·투명도 설정** 다이얼로그를 추가. 표시 시간(`2~10초`, 프리셋 `3/5/7/10초`)과 팝업 불투명도(`30~100%`, 기본 `95%`, 프리셋 `40/60/80/100%`, 실시간 반영 및 다이얼로그 내 즉시 미리보기)를 슬라이더로 자유롭게 조절 가능하며, 불투명도 설정은 후면단속 경고 팝업에도 함께 적용.

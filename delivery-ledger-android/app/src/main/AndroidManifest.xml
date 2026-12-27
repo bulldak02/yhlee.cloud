@@ -11,6 +11,11 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <queries>
+        <package android:name="com.coupang.mobile.eats.courier" />
+        <package android:name="com.woowahan.bros" />
+    </queries>
+
     <application
         android:allowBackup="false"
         android:fullBackupContent="false"
@@ -61,6 +66,10 @@
 
         <service
             android:name=".FloatingHudService"
+            android:exported="false" />
+
+        <service
+            android:name=".QuickOverlayService"
             android:exported="false" />
 
         <provider

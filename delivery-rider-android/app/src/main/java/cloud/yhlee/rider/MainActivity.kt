@@ -588,6 +588,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        RiderQuickOverlayService.syncState(this)
         refreshUi()
         if (pendingInstallAfterPerm) {
             pendingInstallAfterPerm = false
@@ -2183,8 +2184,10 @@ class MainActivity : AppCompatActivity() {
         val hudAlpha = store.getHudAlphaPct()
         val popupSec = DeliveryEventPopup.getDurationSec(this)
         val popupAlpha = DeliveryEventPopup.getAlphaPct(this)
+        val quickSummary = RiderQuickOverlayService.statusSummary(this)
         val latestUserCam = db.getLatestUserRearCamera()
         val items = mutableListOf(
+            "🎛 퀵 오버레이 (쿠팡·배민·볼륨) [$quickSummary]",
             "🪟 HUD 투명도 조절 (현재 ${hudAlpha}% · 슬라이더)",
             "⏱ 팝업 시간·투명도 설정 (현재 ${popupSec}초 · ${popupAlpha}%)",
             "👀 후면카메라 2초 경고 팝업 미리보기",
@@ -2196,13 +2199,14 @@ class MainActivity : AppCompatActivity() {
             "📏 경고 거리 변경 (현재 ${radius}m → 200/300/500m)"
         )
         if (latestUserCam != null) {
-            items.add(2, "↩️ 방금 제보 취소 (${latestUserCam.roadName.take(18)})")
+            items.add(3, "↩️ 방금 제보 취소 (${latestUserCam.roadName.take(18)})")
         }
         AlertDialog.Builder(this)
             .setTitle("📷 후면단속 · HUD · 팝업 설정")
             .setItems(items.toTypedArray()) { _, which ->
                 val picked = items[which]
                 when {
+                    picked.startsWith("🎛") -> showQuickOverlaySettingsDialog()
                     picked.startsWith("🪟") -> showHudOpacityDialog()
                     picked.startsWith("⏱") -> showPopupSettingsDialog()
                     picked.startsWith("👀") -> {
@@ -2517,6 +2521,346 @@ class MainActivity : AppCompatActivity() {
         AlertDialog.Builder(this)
             .setTitle("⏱ 팝업 시간·투명도 설정")
             .setView(box)
+            .setPositiveButton("완료", null)
+            .show()
+    }
+
+    private fun showQuickOverlaySettingsDialog() {
+        val dp = resources.displayMetrics.density
+        val pad = (16 * dp).toInt()
+        val scroll = android.widget.ScrollView(this)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+        }
+        scroll.addView(box)
+
+        fun sectionTitle(text: String, colorHex: String = "#93C5FD", topDp: Int = 12): TextView =
+            TextView(this).apply {
+                this.text = text
+                setTextColor(Color.parseColor(colorHex))
+                textSize = 13f
+                setTypeface(null, Typeface.BOLD)
+                setPadding(0, (topDp * dp).toInt(), 0, (6 * dp).toInt())
+            }
+
+        val tvHint = TextView(this).apply {
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, (4 * dp).toInt(), 0, (8 * dp).toInt())
+        }
+
+        fun refreshHint() {
+            val on = RiderQuickOverlayService.isEnabled(this)
+            val mode = RiderQuickOverlayService.getDisplayMode(this)
+            tvHint.text = when {
+                !on -> "꺼짐 상태입니다. 켜면 쿠팡·배민 원탭 전환과 볼륨(+/-) 버튼을 화면 위에 띄웁니다."
+                mode == RiderQuickOverlayService.MODE_RIDE_ONLY && !RiderRideStateBus.isRunning ->
+                    "※ '운행 중 자동' 선택됨: 운행 시작 시 자동 표시됩니다. 지금 바로 보려면 '항상 표시'를 선택하세요."
+                else ->
+                    "현재 화면에 표시 중입니다. 버튼을 드래그해 원하는 위치에 놓으세요."
+            }
+        }
+
+        val swMaster = android.widget.Switch(this).apply {
+            text = "퀵 오버레이 사용 (켜기 / 끄기)"
+            setTextColor(Color.parseColor("#F8FAFC"))
+            textSize = 14.5f
+            setTypeface(null, Typeface.BOLD)
+            isChecked = RiderQuickOverlayService.isEnabled(this@MainActivity)
+            setOnCheckedChangeListener { buttonView, isChecked ->
+                if (isChecked && !Settings.canDrawOverlays(this@MainActivity)) {
+                    buttonView.isChecked = false
+                    toast("'다른 앱 위에 표시' 권한을 먼저 허용해 주세요.")
+                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                    return@setOnCheckedChangeListener
+                }
+                RiderQuickOverlayService.setEnabled(this@MainActivity, isChecked)
+                RiderQuickOverlayService.syncState(this@MainActivity)
+                refreshHint()
+            }
+        }
+        box.addView(swMaster)
+        box.addView(tvHint)
+        refreshHint()
+
+        // 표시 시점 선택
+        box.addView(sectionTitle("표시 시점", "#FDE68A", 6))
+        val dispRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        lateinit var btnRideOnly: Button
+        lateinit var btnAlways: Button
+        fun styleDispButtons() {
+            val isAlways = RiderQuickOverlayService.getDisplayMode(this) == RiderQuickOverlayService.MODE_ALWAYS
+            btnRideOnly.backgroundTintList = ColorStateList.valueOf(Color.parseColor(if (!isAlways) "#0284C7" else "#334155"))
+            btnAlways.backgroundTintList = ColorStateList.valueOf(Color.parseColor(if (isAlways) "#0284C7" else "#334155"))
+        }
+        btnRideOnly = Button(this).apply {
+            text = "🛵 운행 중 자동"
+            textSize = 12.5f
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = (6 * dp).toInt() }
+            setOnClickListener {
+                RiderQuickOverlayService.setDisplayMode(this@MainActivity, RiderQuickOverlayService.MODE_RIDE_ONLY)
+                styleDispButtons()
+                RiderQuickOverlayService.syncState(this@MainActivity)
+                refreshHint()
+            }
+        }
+        btnAlways = Button(this).apply {
+            text = "📌 항상 표시"
+            textSize = 12.5f
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                RiderQuickOverlayService.setDisplayMode(this@MainActivity, RiderQuickOverlayService.MODE_ALWAYS)
+                styleDispButtons()
+                RiderQuickOverlayService.syncState(this@MainActivity)
+                refreshHint()
+            }
+        }
+        styleDispButtons()
+        dispRow.addView(btnRideOnly)
+        dispRow.addView(btnAlways)
+        box.addView(dispRow)
+
+        // 배치 방식 선택
+        box.addView(sectionTitle("배치 방식", "#7DD3FC"))
+        val layRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        lateinit var btnFree: Button
+        lateinit var btnDock: Button
+        fun styleLayButtons() {
+            val isDock = RiderQuickOverlayService.getLayoutMode(this) == RiderQuickOverlayService.LAYOUT_DOCK
+            btnFree.backgroundTintList = ColorStateList.valueOf(Color.parseColor(if (!isDock) "#7C3AED" else "#334155"))
+            btnDock.backgroundTintList = ColorStateList.valueOf(Color.parseColor(if (isDock) "#7C3AED" else "#334155"))
+        }
+        btnFree = Button(this).apply {
+            text = "✨ 자유 배치 (개별)"
+            textSize = 12.5f
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = (6 * dp).toInt() }
+            setOnClickListener {
+                RiderQuickOverlayService.setLayoutMode(this@MainActivity, RiderQuickOverlayService.LAYOUT_FREE)
+                styleLayButtons()
+                RiderQuickOverlayService.syncState(this@MainActivity)
+            }
+        }
+        btnDock = Button(this).apply {
+            text = "📦 묶음 바 (일괄)"
+            textSize = 12.5f
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                RiderQuickOverlayService.setLayoutMode(this@MainActivity, RiderQuickOverlayService.LAYOUT_DOCK)
+                styleLayButtons()
+                RiderQuickOverlayService.syncState(this@MainActivity)
+            }
+        }
+        styleLayButtons()
+        layRow.addView(btnFree)
+        layRow.addView(btnDock)
+        box.addView(layRow)
+
+        // 표시할 버튼 체크박스
+        box.addView(sectionTitle("표시할 버튼 선택", "#A7F3D0"))
+        val cbCoupang = android.widget.CheckBox(this).apply {
+            text = "쿠팡이츠 배달파트너 원탭 전환"
+            setTextColor(Color.parseColor("#E2E8F0"))
+            textSize = 13f
+            isChecked = RiderQuickOverlayService.isShowCoupang(this@MainActivity)
+            setOnCheckedChangeListener { _, checked ->
+                RiderQuickOverlayService.setShowCoupang(this@MainActivity, checked)
+                RiderQuickOverlayService.syncState(this@MainActivity)
+            }
+        }
+        val cbBaemin = android.widget.CheckBox(this).apply {
+            text = "배민커넥트 원탭 전환"
+            setTextColor(Color.parseColor("#E2E8F0"))
+            textSize = 13f
+            isChecked = RiderQuickOverlayService.isShowBaemin(this@MainActivity)
+            setOnCheckedChangeListener { _, checked ->
+                RiderQuickOverlayService.setShowBaemin(this@MainActivity, checked)
+                RiderQuickOverlayService.syncState(this@MainActivity)
+            }
+        }
+        val cbVolume = android.widget.CheckBox(this).apply {
+            text = "볼륨 조절 (+ / − 버튼)"
+            setTextColor(Color.parseColor("#E2E8F0"))
+            textSize = 13f
+            isChecked = RiderQuickOverlayService.isShowVolume(this@MainActivity)
+            setOnCheckedChangeListener { _, checked ->
+                RiderQuickOverlayService.setShowVolume(this@MainActivity, checked)
+                RiderQuickOverlayService.syncState(this@MainActivity)
+            }
+        }
+        box.addView(cbCoupang)
+        box.addView(cbBaemin)
+        box.addView(cbVolume)
+
+        // 볼륨 대상 선택
+        box.addView(sectionTitle("볼륨 조절 대상", "#93C5FD"))
+        val volRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        lateinit var btnMusic: Button
+        lateinit var btnRing: Button
+        lateinit var btnNotif: Button
+        fun styleVolButtons() {
+            val st = RiderQuickOverlayService.getVolumeStream(this)
+            btnMusic.backgroundTintList = ColorStateList.valueOf(Color.parseColor(if (st == RiderQuickOverlayService.STREAM_MUSIC) "#2563EB" else "#334155"))
+            btnRing.backgroundTintList = ColorStateList.valueOf(Color.parseColor(if (st == RiderQuickOverlayService.STREAM_RING) "#2563EB" else "#334155"))
+            btnNotif.backgroundTintList = ColorStateList.valueOf(Color.parseColor(if (st == RiderQuickOverlayService.STREAM_NOTIF) "#2563EB" else "#334155"))
+        }
+        btnMusic = Button(this).apply {
+            text = "미디어"
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = (4 * dp).toInt() }
+            setOnClickListener {
+                RiderQuickOverlayService.setVolumeStream(this@MainActivity, RiderQuickOverlayService.STREAM_MUSIC)
+                styleVolButtons()
+            }
+        }
+        btnRing = Button(this).apply {
+            text = "벨소리"
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = (4 * dp).toInt() }
+            setOnClickListener {
+                RiderQuickOverlayService.setVolumeStream(this@MainActivity, RiderQuickOverlayService.STREAM_RING)
+                styleVolButtons()
+            }
+        }
+        btnNotif = Button(this).apply {
+            text = "알림음"
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                RiderQuickOverlayService.setVolumeStream(this@MainActivity, RiderQuickOverlayService.STREAM_NOTIF)
+                styleVolButtons()
+            }
+        }
+        styleVolButtons()
+        volRow.addView(btnMusic)
+        volRow.addView(btnRing)
+        volRow.addView(btnNotif)
+        box.addView(volRow)
+
+        // 크기 슬라이더
+        val curSize = RiderQuickOverlayService.getSizeDp(this)
+        val tvSize = sectionTitle("버튼 크기: ${curSize}dp (40~68dp)", "#FDE68A")
+        fun applySize(sz: Int) {
+            val clamped = sz.coerceIn(RiderQuickOverlayService.MIN_SIZE_DP, RiderQuickOverlayService.MAX_SIZE_DP)
+            RiderQuickOverlayService.setSizeDp(this, clamped)
+            tvSize.text = "버튼 크기: ${clamped}dp (40~68dp)"
+            RiderQuickOverlayService.syncState(this)
+        }
+        val seekSize = android.widget.SeekBar(this).apply {
+            max = RiderQuickOverlayService.MAX_SIZE_DP - RiderQuickOverlayService.MIN_SIZE_DP
+            progress = (curSize - RiderQuickOverlayService.MIN_SIZE_DP).coerceIn(0, max)
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (fromUser) {
+                        val sz = progress + RiderQuickOverlayService.MIN_SIZE_DP
+                        tvSize.text = "버튼 크기: ${sz}dp (40~68dp)"
+                    }
+                }
+                override fun onStartTrackingTouch(sb: android.widget.SeekBar?) = Unit
+                override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {
+                    applySize((sb?.progress ?: 0) + RiderQuickOverlayService.MIN_SIZE_DP)
+                }
+            })
+        }
+        val sizePresetRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, (6 * dp).toInt(), 0, 0)
+        }
+        for ((lbl, sz) in listOf("작게 44" to 44, "보통 52" to 52, "크게 62" to 62)) {
+            val b = Button(this).apply {
+                text = lbl
+                textSize = 11.5f
+                setTextColor(Color.WHITE)
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#334155"))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = (4 * dp).toInt() }
+                setOnClickListener {
+                    seekSize.progress = (sz - RiderQuickOverlayService.MIN_SIZE_DP).coerceIn(0, seekSize.max)
+                    applySize(sz)
+                }
+            }
+            sizePresetRow.addView(b)
+        }
+        box.addView(tvSize)
+        box.addView(seekSize)
+        box.addView(sizePresetRow)
+
+        // 불투명도 슬라이더
+        val curAlpha = RiderQuickOverlayService.getAlphaPct(this)
+        val tvAlpha = sectionTitle("불투명도: ${curAlpha}% (낮을수록 투명)", "#7DD3FC")
+        fun applyAlpha(pct: Int) {
+            val clamped = pct.coerceIn(RiderQuickOverlayService.MIN_ALPHA_PCT, RiderQuickOverlayService.MAX_ALPHA_PCT)
+            RiderQuickOverlayService.setAlphaPct(this, clamped)
+            tvAlpha.text = "불투명도: ${clamped}% (낮을수록 투명)"
+            RiderQuickOverlayService.updateLiveAlpha(this)
+        }
+        val seekAlpha = android.widget.SeekBar(this).apply {
+            max = RiderQuickOverlayService.MAX_ALPHA_PCT - RiderQuickOverlayService.MIN_ALPHA_PCT
+            progress = (curAlpha - RiderQuickOverlayService.MIN_ALPHA_PCT).coerceIn(0, max)
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (fromUser) applyAlpha(progress + RiderQuickOverlayService.MIN_ALPHA_PCT)
+                }
+                override fun onStartTrackingTouch(sb: android.widget.SeekBar?) = Unit
+                override fun onStopTrackingTouch(sb: android.widget.SeekBar?) = Unit
+            })
+        }
+        val alphaPresetRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, (6 * dp).toInt(), 0, (12 * dp).toInt())
+        }
+        for (p in listOf(30, 50, 75, 100)) {
+            val b = Button(this).apply {
+                text = "${p}%"
+                textSize = 11.5f
+                setTextColor(Color.WHITE)
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#334155"))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = (4 * dp).toInt() }
+                setOnClickListener {
+                    seekAlpha.progress = (p - RiderQuickOverlayService.MIN_ALPHA_PCT).coerceIn(0, seekAlpha.max)
+                    applyAlpha(p)
+                }
+            }
+            alphaPresetRow.addView(b)
+        }
+        box.addView(tvAlpha)
+        box.addView(seekAlpha)
+        box.addView(alphaPresetRow)
+
+        // 위치 잠금 & 초기화
+        val swLock = android.widget.Switch(this).apply {
+            text = "🔒 위치 잠금 (주행 중 드래그 방지)"
+            setTextColor(Color.parseColor("#E2E8F0"))
+            textSize = 13f
+            isChecked = RiderQuickOverlayService.isLocked(this@MainActivity)
+            setPadding(0, (4 * dp).toInt(), 0, (10 * dp).toInt())
+            setOnCheckedChangeListener { _, checked ->
+                RiderQuickOverlayService.setLocked(this@MainActivity, checked)
+            }
+        }
+        val btnResetPos = Button(this).apply {
+            text = "↺ 버튼 위치 기본값으로 초기화"
+            textSize = 12.5f
+            setTextColor(Color.WHITE)
+            backgroundTintList = ColorStateList.valueOf(Color.parseColor("#475569"))
+            setOnClickListener {
+                RiderQuickOverlayService.resetPositions(this@MainActivity)
+                RiderQuickOverlayService.syncState(this@MainActivity)
+                toast("퀵 오버레이 위치를 기본값으로 초기화했습니다.")
+            }
+        }
+        box.addView(swLock)
+        box.addView(btnResetPos)
+
+        AlertDialog.Builder(this)
+            .setTitle("🎛 퀵 오버레이 (쿠팡·배민·볼륨)")
+            .setView(scroll)
             .setPositiveButton("완료", null)
             .show()
     }

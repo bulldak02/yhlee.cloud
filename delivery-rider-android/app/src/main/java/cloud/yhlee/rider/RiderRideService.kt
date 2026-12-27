@@ -161,6 +161,7 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
                     handler.postDelayed(ticker, 1000L)
                     RiderAccessibilityService.requestImmediatePhaseScan()
                     handler.postDelayed({ RiderAccessibilityService.requestImmediatePhaseScan() }, 800L)
+                    RiderQuickOverlayService.syncState(applicationContext)
                     speak("배달 운행을 시작합니다. 안전 운행하세요.")
                 }
                 return START_STICKY
@@ -450,6 +451,7 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
         runCatching { locationManager?.removeUpdates(this) }
         val workDate = RiderRideStateBus.getStartedWorkDate()
         val exported = RiderRideStateBus.finishAndExport()
+        RiderQuickOverlayService.syncState(applicationContext)
         if (exported != null) {
             val (snap, jsonPair) = exported
             speak("운행을 종료하고 웹 대시보드로 기록을 전송합니다.")
