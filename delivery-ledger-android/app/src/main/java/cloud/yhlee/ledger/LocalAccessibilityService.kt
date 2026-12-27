@@ -74,6 +74,8 @@ class LocalAccessibilityService : AccessibilityService() {
     private var lastDeliveryPopupLegDistKm: Double = -1.0
     private var lastDeliveryPopupLegLabel: String = ""
     private var lastDeliveryPopupIsFinal: Boolean = true
+    private var lastDeliveryPopupLegDurSec: Long = -1L
+    private var lastDeliveryPopupBatchDurSec: Long = -1L
     private var lastCoupangTodayMapDate: String = ""
     private var lastCoupangTodayMapPay: Int = 0
     private var lastWaitingDiagDumpAtMs: Long = 0L
@@ -1067,7 +1069,9 @@ class LocalAccessibilityService : AccessibilityService() {
                                 storeName = cookWaitStoreName.ifBlank { lastSeenStoreName },
                                 legDistanceKm = pickupLeg.legKm,
                                 legLabel = pickupLeg.legLabel,
-                                batchTotalKm = pickupLeg.totalKm
+                                batchTotalKm = pickupLeg.totalKm,
+                                legDurationSec = pickupLeg.legDurationSec,
+                                batchDurationSec = pickupLeg.totalDurationSec
                             )
                             cookWaitOrderCode = currentOrderCode
                             cookWaitStoreName = detectedStore
@@ -1222,7 +1226,9 @@ class LocalAccessibilityService : AccessibilityService() {
                     storeName = cookWaitStoreName.ifBlank { lastSeenStoreName },
                     legDistanceKm = pickupLeg.legKm,
                     legLabel = pickupLeg.legLabel,
-                    batchTotalKm = pickupLeg.totalKm
+                    batchTotalKm = pickupLeg.totalKm,
+                    legDurationSec = pickupLeg.legDurationSec,
+                    batchDurationSec = pickupLeg.totalDurationSec
                 )
                 cookWaitOrderCode = currentOrderCode
                 cookWaitStoreName = detectedStore
@@ -1497,23 +1503,27 @@ class LocalAccessibilityService : AccessibilityService() {
         storeName: String,
         legDistanceKm: Double = -1.0,
         legLabel: String = "",
-        batchTotalKm: Double = -1.0
+        batchTotalKm: Double = -1.0,
+        legDurationSec: Long = -1L,
+        batchDurationSec: Long = -1L
     ) {
         val shown = DeliveryEventPopup.showPickupComplete(
             context = this,
             platformLabel = platformLabel,
             cookWaitSec = cookWaitSec,
             storeName = storeName,
-            durationMs = 3_500L,
+            durationMs = 4_200L,
             legDistanceKm = legDistanceKm,
             legLabel = legLabel,
-            batchTotalKm = batchTotalKm
+            batchTotalKm = batchTotalKm,
+            legDurationSec = legDurationSec,
+            batchDurationSec = batchDurationSec
         )
         if (isDiagModeEnabled(applicationContext)) {
             val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
-            val distTag = if (legDistanceKm >= 0.0) {
-                val totPart = if (batchTotalKm >= 0.0) "/tot=${String.format(Locale.US, "%.2f", batchTotalKm)}km" else ""
-                " | leg=${legLabel.ifBlank { "콜→픽업" }}:${String.format(Locale.US, "%.2f", legDistanceKm)}km$totPart"
+            val distTag = if (legDistanceKm >= 0.0 || legDurationSec > 0L) {
+                val totPart = if (batchTotalKm >= 0.0) "/tot=${String.format(Locale.US, "%.2f", batchTotalKm)}km(${batchDurationSec}s)" else ""
+                " | leg=${legLabel.ifBlank { "콜→픽업" }}:${String.format(Locale.US, "%.2f", legDistanceKm.coerceAtLeast(0.0))}km/${legDurationSec}s$totPart"
             } else {
                 ""
             }
@@ -1544,27 +1554,31 @@ class LocalAccessibilityService : AccessibilityService() {
             lastDeliveryPopupLegDistKm = outcome.legDistanceKm
             lastDeliveryPopupLegLabel = outcome.legLabel
             lastDeliveryPopupIsFinal = outcome.isBatchFinal
+            lastDeliveryPopupLegDurSec = outcome.legDurationSec
+            lastDeliveryPopupBatchDurSec = outcome.batchDurationSec
             val shown = DeliveryEventPopup.showDeliveryComplete(
                 context = this,
                 platformLabel = platformLabel,
                 feeWon = feeWon,
                 completedOrders = outcome.completedOrders,
                 storeName = storeName,
-                durationMs = 3_500L,
+                durationMs = 4_200L,
                 batchDistanceKm = outcome.batchDistanceKm,
                 batchOrders = outcome.batchOrders,
                 legDistanceKm = outcome.legDistanceKm,
                 legLabel = outcome.legLabel,
-                isBatchFinal = outcome.isBatchFinal
+                isBatchFinal = outcome.isBatchFinal,
+                legDurationSec = outcome.legDurationSec,
+                batchDurationSec = outcome.batchDurationSec
             )
             if (isDiagModeEnabled(applicationContext)) {
                 val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
                 val distTag = buildString {
-                    if (outcome.legDistanceKm >= 0.0) {
-                        append(" | leg=${outcome.legLabel.ifBlank { "픽업→배달" }}:${String.format(Locale.US, "%.2f", outcome.legDistanceKm)}km")
+                    if (outcome.legDistanceKm >= 0.0 || outcome.legDurationSec > 0L) {
+                        append(" | leg=${outcome.legLabel.ifBlank { "픽업→배달" }}:${String.format(Locale.US, "%.2f", outcome.legDistanceKm.coerceAtLeast(0.0))}km/${outcome.legDurationSec}s")
                     }
                     if (outcome.batchDistanceKm >= 0.0) {
-                        append(" | tot=${String.format(Locale.US, "%.2f", outcome.batchDistanceKm)}km(${outcome.batchOrders}건,final=${outcome.isBatchFinal})")
+                        append(" | tot=${String.format(Locale.US, "%.2f", outcome.batchDistanceKm)}km/${outcome.batchDurationSec}s(${outcome.batchOrders}건,final=${outcome.isBatchFinal})")
                     }
                 }
                 appendDump(applicationContext, "[$ts] [POPUP][로컬] DELIVER $platformLabel | fee=${feeWon}원 | orders=${outcome.completedOrders}$distTag | store=$storeName | shown=$shown (${DeliveryEventPopup.lastShowDetail})\n")
@@ -1588,12 +1602,14 @@ class LocalAccessibilityService : AccessibilityService() {
                     feeWon = feeWon,
                     completedOrders = orders,
                     storeName = storeName.ifBlank { lastDeliveryPopupStore },
-                    durationMs = 3_500L,
+                    durationMs = 4_200L,
                     batchDistanceKm = lastDeliveryPopupBatchDistKm,
                     batchOrders = lastDeliveryPopupBatchOrders,
                     legDistanceKm = lastDeliveryPopupLegDistKm,
                     legLabel = lastDeliveryPopupLegLabel,
-                    isBatchFinal = lastDeliveryPopupIsFinal
+                    isBatchFinal = lastDeliveryPopupIsFinal,
+                    legDurationSec = lastDeliveryPopupLegDurSec,
+                    batchDurationSec = lastDeliveryPopupBatchDurSec
                 )
                 if (isDiagModeEnabled(applicationContext)) {
                     val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
@@ -1610,7 +1626,9 @@ class LocalAccessibilityService : AccessibilityService() {
                 storeName = storeName,
                 legDistanceKm = outcome.legDistanceKm,
                 legLabel = outcome.legLabel,
-                batchTotalKm = outcome.batchDistanceKm
+                batchTotalKm = outcome.batchDistanceKm,
+                legDurationSec = outcome.legDurationSec,
+                batchDurationSec = outcome.batchDurationSec
             )
         }
     }
@@ -1652,12 +1670,14 @@ class LocalAccessibilityService : AccessibilityService() {
                     feeWon = delta,
                     completedOrders = orders,
                     storeName = lastDeliveryPopupStore,
-                    durationMs = 3_500L,
+                    durationMs = 4_200L,
                     batchDistanceKm = lastDeliveryPopupBatchDistKm,
                     batchOrders = lastDeliveryPopupBatchOrders,
                     legDistanceKm = lastDeliveryPopupLegDistKm,
                     legLabel = lastDeliveryPopupLegLabel,
-                    isBatchFinal = lastDeliveryPopupIsFinal
+                    isBatchFinal = lastDeliveryPopupIsFinal,
+                    legDurationSec = lastDeliveryPopupLegDurSec,
+                    batchDurationSec = lastDeliveryPopupBatchDurSec
                 )
             }
         }
@@ -1982,12 +2002,14 @@ class LocalAccessibilityService : AccessibilityService() {
                             feeWon = delta,
                             completedOrders = orders,
                             storeName = lastDeliveryPopupStore,
-                            durationMs = 3_500L,
+                            durationMs = 4_200L,
                             batchDistanceKm = lastDeliveryPopupBatchDistKm,
                             batchOrders = lastDeliveryPopupBatchOrders,
                             legDistanceKm = lastDeliveryPopupLegDistKm,
                             legLabel = lastDeliveryPopupLegLabel,
-                            isBatchFinal = lastDeliveryPopupIsFinal
+                            isBatchFinal = lastDeliveryPopupIsFinal,
+                            legDurationSec = lastDeliveryPopupLegDurSec,
+                            batchDurationSec = lastDeliveryPopupBatchDurSec
                         )
                     }
                 }

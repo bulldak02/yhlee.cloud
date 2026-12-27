@@ -56,10 +56,12 @@ object DeliveryEventPopup {
         platformLabel: String,
         cookWaitSec: Long,
         storeName: String = "",
-        durationMs: Long = 3_500L,
+        durationMs: Long = 4_200L,
         legDistanceKm: Double = -1.0,
         legLabel: String = "",
-        batchTotalKm: Double = -1.0
+        batchTotalKm: Double = -1.0,
+        legDurationSec: Long = -1L,
+        batchDurationSec: Long = -1L
     ): Boolean {
         val appCtx = context.applicationContext
         val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -81,21 +83,28 @@ object DeliveryEventPopup {
         val cleanPlat = platformLabel.trim().ifBlank { "배달" }
         val cleanStore = storeName.trim()
         val hasDist = legDistanceKm >= 0.0
-        val distAccent = if (hasDist) {
-            val cleanLeg = legLabel.trim().ifBlank { "콜→픽업" }
-            val legText = formatDistanceKm(legDistanceKm)
-            val showCumulative = batchTotalKm >= 0.0 &&
-                (cleanLeg == "픽업→픽업" || cleanLeg == "배달→픽업" || (batchTotalKm - legDistanceKm) >= 0.05)
-            if (showCumulative) {
-                "📍 $cleanLeg $legText (누적 ${formatDistanceKm(batchTotalKm)})"
+        val cleanLeg = legLabel.trim().ifBlank { "콜→픽업" }
+        val legTimeText = formatMoveDuration(legDurationSec)
+        val distAccent = when {
+            hasDist && legTimeText.isNotEmpty() -> "📍 $cleanLeg ${formatDistanceKm(legDistanceKm)} · 이동 $legTimeText"
+            hasDist -> "📍 $cleanLeg ${formatDistanceKm(legDistanceKm)}"
+            legTimeText.isNotEmpty() -> "📍 $cleanLeg · 이동 $legTimeText"
+            else -> ""
+        }
+        val showCumulative = hasDist && batchTotalKm >= 0.0 &&
+            (cleanLeg == "픽업→픽업" || cleanLeg == "배달→픽업" || (batchTotalKm - legDistanceKm) >= 0.05)
+        val summaryLine = if (showCumulative) {
+            val totTimeText = formatMoveDuration(batchDurationSec)
+            if (totTimeText.isNotEmpty()) {
+                "⏱ 누적 ${formatDistanceKm(batchTotalKm)} · $totTimeText"
             } else {
-                "📍 $cleanLeg $legText"
+                "⏱ 누적 ${formatDistanceKm(batchTotalKm)}"
             }
         } else {
             ""
         }
         val sub = if (cleanStore.isNotBlank()) {
-            if (hasDist) "[웹] $cleanPlat · $cleanStore · 배달 시작" else "[웹] $cleanPlat · $cleanStore · 배달을 시작합니다"
+            if (distAccent.isNotEmpty()) "[웹] $cleanPlat · $cleanStore · 배달 시작" else "[웹] $cleanPlat · $cleanStore · 배달을 시작합니다"
         } else {
             "[웹] $cleanPlat · 배달중으로 전환되었습니다"
         }
@@ -116,7 +125,9 @@ object DeliveryEventPopup {
                 durationMs = durationMs,
                 isDelivery = false,
                 accentLine = distAccent,
-                accentColorHex = "#7DD3FC"
+                accentColorHex = "#7DD3FC",
+                summaryLine = summaryLine,
+                summaryColorHex = "#FCD34D"
             )
         }
         return if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -133,12 +144,14 @@ object DeliveryEventPopup {
         feeWon: Int,
         completedOrders: Int,
         storeName: String = "",
-        durationMs: Long = 3_500L,
+        durationMs: Long = 4_200L,
         batchDistanceKm: Double = -1.0,
         batchOrders: Int = 0,
         legDistanceKm: Double = -1.0,
         legLabel: String = "",
-        isBatchFinal: Boolean = true
+        isBatchFinal: Boolean = true,
+        legDurationSec: Long = -1L,
+        batchDurationSec: Long = -1L
     ): Boolean {
         val appCtx = context.applicationContext
         val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -162,28 +175,46 @@ object DeliveryEventPopup {
         val countPart = if (completedOrders > 0) "오늘 ${completedOrders}건 완료" else "수고하셨습니다"
         val hasLeg = legDistanceKm >= 0.0
         val hasTotal = batchDistanceKm >= 0.0
-        val hasDist = hasLeg || hasTotal
+        val legTimeText = formatMoveDuration(legDurationSec)
+        val totTimeText = formatMoveDuration(batchDurationSec)
+        val cleanLeg = legLabel.trim().ifBlank { if (batchOrders >= 2 && isBatchFinal) "배달→배달" else "픽업→배달" }
+
         val distAccent = when {
-            hasLeg -> {
-                val cleanLeg = legLabel.trim().ifBlank { if (batchOrders >= 2 && isBatchFinal) "배달→배달" else "픽업→배달" }
-                val legText = formatDistanceKm(legDistanceKm)
-                when {
-                    isBatchFinal && batchOrders >= 2 && hasTotal ->
-                        "📍 $cleanLeg $legText · ${batchOrders}건 총 ${formatDistanceKm(batchDistanceKm)}"
-                    !isBatchFinal && hasTotal && (batchDistanceKm - legDistanceKm) >= 0.05 ->
-                        "📍 $cleanLeg $legText (누적 ${formatDistanceKm(batchDistanceKm)})"
-                    isBatchFinal && hasTotal && (batchDistanceKm - legDistanceKm) >= 0.05 ->
-                        "📍 $cleanLeg $legText (총 ${formatDistanceKm(batchDistanceKm)})"
-                    else ->
-                        "📍 $cleanLeg $legText"
-                }
+            hasLeg && legTimeText.isNotEmpty() -> "📍 $cleanLeg ${formatDistanceKm(legDistanceKm)} · 이동 $legTimeText"
+            hasLeg -> "📍 $cleanLeg ${formatDistanceKm(legDistanceKm)}"
+            hasTotal && totTimeText.isNotEmpty() -> {
+                val pfx = if (batchOrders >= 2) "${batchOrders}건 총" else "주행"
+                "📍 $pfx ${formatDistanceKm(batchDistanceKm)} · $totTimeText"
             }
             hasTotal -> {
-                val distText = formatDistanceKm(batchDistanceKm)
-                if (batchOrders >= 2) "📍 ${batchOrders}건 총 $distText" else "📍 주행 $distText"
+                val pfx = if (batchOrders >= 2) "${batchOrders}건 총" else "주행"
+                "📍 $pfx ${formatDistanceKm(batchDistanceKm)}"
             }
+            legTimeText.isNotEmpty() -> "📍 $cleanLeg · 이동 $legTimeText"
             else -> ""
         }
+
+        val hasDistinctTotal = hasLeg && hasTotal && (
+            (isBatchFinal && batchOrders >= 2) ||
+                (!isBatchFinal && ((batchDistanceKm - legDistanceKm) >= 0.05 || (batchDurationSec - legDurationSec) >= 15L)) ||
+                (isBatchFinal && ((batchDistanceKm - legDistanceKm) >= 0.05 || (batchDurationSec - legDurationSec) >= 15L))
+            )
+        val summaryLine = if (hasDistinctTotal) {
+            val totDistStr = formatDistanceKm(batchDistanceKm)
+            val timeSuffix = if (totTimeText.isNotEmpty()) " · 총 $totTimeText" else ""
+            when {
+                isBatchFinal && batchOrders >= 2 -> "🏁 ${batchOrders}건 총 $totDistStr$timeSuffix"
+                !isBatchFinal -> {
+                    val cumTimeSuffix = if (totTimeText.isNotEmpty()) " · $totTimeText" else ""
+                    "⏱ 누적 $totDistStr$cumTimeSuffix"
+                }
+                else -> "🏁 총 $totDistStr$timeSuffix"
+            }
+        } else {
+            ""
+        }
+
+        val hasDist = distAccent.isNotEmpty()
         val sub = if (hasDist) {
             if (cleanStore.isNotBlank()) "[웹] $cleanPlat · $cleanStore · $countPart" else "[웹] $cleanPlat · $countPart"
         } else {
@@ -210,7 +241,9 @@ object DeliveryEventPopup {
                 durationMs = durationMs,
                 isDelivery = true,
                 accentLine = distAccent,
-                accentColorHex = "#FDE68A"
+                accentColorHex = "#FDE68A",
+                summaryLine = summaryLine,
+                summaryColorHex = "#93C5FD"
             )
         }
         return if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -248,7 +281,9 @@ object DeliveryEventPopup {
         durationMs: Long,
         isDelivery: Boolean,
         accentLine: String = "",
-        accentColorHex: String = "#FDE68A"
+        accentColorHex: String = "#FDE68A",
+        summaryLine: String = "",
+        summaryColorHex: String = "#93C5FD"
     ): Boolean {
         if (!isDelivery && activeView != null && activeIsDelivery && System.currentTimeMillis() - activeShownAtMs < 2_800L) {
             lastShowDetail = "skip:delivery_protected"
@@ -257,7 +292,7 @@ object DeliveryEventPopup {
         cancelTimers()
         removeActiveView()
 
-        val topOffsetDp = if (CameraAlertPopup.isShowing()) 188 else 92
+        val topOffsetDp = if (CameraAlertPopup.isShowing()) 192 else 90
         val errors = ArrayList<String>(3)
 
         // 1순위: AccessibilityService 컨텍스트의 TYPE_ACCESSIBILITY_OVERLAY
@@ -280,7 +315,9 @@ object DeliveryEventPopup {
                 isDelivery = isDelivery,
                 tag = "a11y",
                 accentLine = accentLine,
-                accentColorHex = accentColorHex
+                accentColorHex = accentColorHex,
+                summaryLine = summaryLine,
+                summaryColorHex = summaryColorHex
             )
             if (res == null) return true
             errors.add(res)
@@ -312,7 +349,9 @@ object DeliveryEventPopup {
                 isDelivery = isDelivery,
                 tag = "overlay",
                 accentLine = accentLine,
-                accentColorHex = accentColorHex
+                accentColorHex = accentColorHex,
+                summaryLine = summaryLine,
+                summaryColorHex = summaryColorHex
             )
             if (res == null) return true
             errors.add(res)
@@ -357,7 +396,9 @@ object DeliveryEventPopup {
         isDelivery: Boolean,
         tag: String,
         accentLine: String = "",
-        accentColorHex: String = "#FDE68A"
+        accentColorHex: String = "#FDE68A",
+        summaryLine: String = "",
+        summaryColorHex: String = "#93C5FD"
     ): String? {
         val wm = uiCtx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
             ?: return "$tag:no_wm"
@@ -373,7 +414,9 @@ object DeliveryEventPopup {
             title = title,
             subtitle = subtitle,
             accentLine = accentLine,
-            accentColorHex = accentColorHex
+            accentColorHex = accentColorHex,
+            summaryLine = summaryLine,
+            summaryColorHex = summaryColorHex
         )
         val screenW = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             runCatching { wm.currentWindowMetrics.bounds.width() }.getOrDefault(0)
@@ -381,7 +424,7 @@ object DeliveryEventPopup {
             0
         }.let { if (it > 0) it else uiCtx.resources.displayMetrics.widthPixels }
         val cardWidth = if (screenW > 0) {
-            (screenW - dp(uiCtx, 20)).coerceAtLeast(dp(uiCtx, 240)).coerceAtMost(dp(uiCtx, 420))
+            (screenW - dp(uiCtx, 16)).coerceAtLeast(dp(uiCtx, 260)).coerceAtMost(dp(uiCtx, 440))
         } else {
             WindowManager.LayoutParams.MATCH_PARENT
         }
@@ -415,7 +458,7 @@ object DeliveryEventPopup {
 
         val hideRun = Runnable { removeActiveView() }
         dismissRunnable = hideRun
-        mainHandler.postDelayed(hideRun, durationMs.coerceIn(1_500L, 6_000L))
+        mainHandler.postDelayed(hideRun, durationMs.coerceIn(1_500L, 6_500L))
         return null
     }
 
@@ -431,16 +474,23 @@ object DeliveryEventPopup {
         title: String,
         subtitle: String,
         accentLine: String = "",
-        accentColorHex: String = "#FDE68A"
+        accentColorHex: String = "#FDE68A",
+        summaryLine: String = "",
+        summaryColorHex: String = "#93C5FD"
     ): LinearLayout {
+        val minH = when {
+            accentLine.isNotBlank() && summaryLine.isNotBlank() -> 112
+            accentLine.isNotBlank() || summaryLine.isNotBlank() -> 94
+            else -> 76
+        }
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             isBaselineAligned = false
             visibility = View.VISIBLE
             alpha = 1f
-            minimumHeight = dp(ctx, if (accentLine.isNotBlank()) 88 else 74)
-            setPadding(dp(ctx, 16), dp(ctx, 14), dp(ctx, 18), dp(ctx, 14))
+            minimumHeight = dp(ctx, minH)
+            setPadding(dp(ctx, 16), dp(ctx, 15), dp(ctx, 16), dp(ctx, 15))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(ctx, 20).toFloat()
@@ -450,11 +500,11 @@ object DeliveryEventPopup {
             elevation = dp(ctx, 12).toFloat()
         }
 
-        val badgeSize = dp(ctx, 50)
+        val badgeSize = dp(ctx, 52)
         val badgeView = TextView(ctx).apply {
             text = badgeText
             setTextColor(Color.parseColor(badgeTextHex))
-            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f)
             setTypeface(null, Typeface.BOLD)
             maxLines = 1
             gravity = Gravity.CENTER
@@ -496,7 +546,7 @@ object DeliveryEventPopup {
             val accentView = TextView(ctx).apply {
                 text = accentLine
                 setTextColor(Color.parseColor(accentColorHex))
-                setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f)
+                setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.5f)
                 setTypeface(null, Typeface.BOLD)
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
@@ -510,10 +560,28 @@ object DeliveryEventPopup {
             textCol.addView(accentView)
         }
 
+        if (summaryLine.isNotBlank()) {
+            val summaryView = TextView(ctx).apply {
+                text = summaryLine
+                setTextColor(Color.parseColor(summaryColorHex))
+                setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f)
+                setTypeface(null, Typeface.BOLD)
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                setLineSpacing(dp(ctx, 2).toFloat(), 1f)
+                setPadding(0, dp(ctx, 3), 0, 0)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            }
+            textCol.addView(summaryView)
+        }
+
         val subView = TextView(ctx).apply {
             text = subtitle
             setTextColor(Color.parseColor(subColorHex))
-            setTextSize(TypedValue.COMPLEX_UNIT_DIP, if (accentLine.isNotBlank()) 13.5f else 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, if (summaryLine.isNotBlank()) 13f else if (accentLine.isNotBlank()) 13.5f else 14f)
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
             setLineSpacing(dp(ctx, 2).toFloat(), 1f)
@@ -527,6 +595,20 @@ object DeliveryEventPopup {
 
         root.addView(textCol)
         return root
+    }
+
+    private fun formatMoveDuration(sec: Long): String {
+        if (sec <= 0L) return ""
+        val h = sec / 3600L
+        val m = (sec % 3600L) / 60L
+        val s = sec % 60L
+        return when {
+            h > 0L && m > 0L -> "${h}시간 ${m}분"
+            h > 0L -> "${h}시간"
+            m > 0L && s > 0L -> "${m}분 ${s}초"
+            m > 0L -> "${m}분"
+            else -> "${s}초"
+        }
     }
 
     private fun formatDistanceKm(km: Double): String {

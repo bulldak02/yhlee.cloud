@@ -36,6 +36,10 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-27 #48] `v1.7.31` (`versionCode 50`) 구간별 이동시간·총 소요시간 표시 및 4단 팝업 레이아웃 확장
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,DeliveryEventPopup.kt,RiderAccessibilityService.kt,RiderRideService.kt,MainActivity.kt}}`
+- **내용**: `RiderRideStateBus.tickOneSecond()`에서 배치 전체 소요시간(`batchElapsedSec`)과 구간 순수 이동시간(`batchLegMoveSec`, 조리대기 중 실제 주행 시 `>=6km/h` 보정 포함)을 초 단위로 추적해 픽업·배달완료 팝업에 구간 거리와 이동시간을 함께 표시(`📍 콜→픽업 1.2km · 이동 4분 10초`, `📍 픽업→배달 2.5km · 이동 6분 20초`). 누적/총 거리·총 소요시간은 별도 요약 행(`⏱ 누적 ...` / `🏁 N건 총 ...`)으로 분리하고, 팝업 카드 폭(`최대 440dp`)·최소 높이(`112dp/94dp/76dp`)·배지(`52dp`)·노출시간(`4.2초`)을 넉넉하게 확장.
+
 ### [2026-12-27 #47] `v1.7.30` (`versionCode 49`) 픽업·배달완료 구간별 GPS 주행거리 표시(콜→픽업 · 픽업→픽업 · 픽업→배달 · 배달→배달)
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,DeliveryEventPopup.kt,RiderAccessibilityService.kt,RiderRideService.kt,MainActivity.kt}}`
 - **내용**: 단건·다건(묶음/연속 배차) 전 구간에서 이전 마일스톤(콜 수락 / 직전 픽업지 / 직전 배달지) 기준 GPS 구간 거리를 계산해 픽업 완료 팝업(`📍 콜→픽업 X.Xkm`, 다건 연속 픽업 `📍 픽업→픽업 X.Xkm (누적 Y.Ykm)`, 배달 후 추가 픽업 `📍 배달→픽업 X.Xkm (누적 Y.Ykm)`)과 배달 완료 팝업(단건 `📍 픽업→배달 X.Xkm (총 Y.Ykm)`, 다건 중간 `📍 픽업→배달 X.Xkm (누적 Y.Ykm)`, 다건 최종 `📍 배달→배달 X.Xkm · N건 총 Y.Ykm`)에 표시. `DELIVER_UPGRADE`/지도 수입 보강 팝업 및 수동 전환에서도 구간 거리를 유지하고, 팝업 미리보기에서 3단계(콜→픽업 · 픽업→픽업 · 픽업→배달) 시퀀스를 확인할 수 있도록 갱신.

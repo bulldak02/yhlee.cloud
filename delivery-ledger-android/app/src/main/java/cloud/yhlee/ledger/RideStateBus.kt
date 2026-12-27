@@ -31,7 +31,9 @@ data class PickupLegDistance(
     val legKm: Double = -1.0,
     val totalKm: Double = -1.0,
     val legLabel: String = "",
-    val pickupCount: Int = 0
+    val pickupCount: Int = 0,
+    val legDurationSec: Long = -1L,
+    val totalDurationSec: Long = -1L
 )
 
 data class PhaseHintOutcome(
@@ -44,7 +46,9 @@ data class PhaseHintOutcome(
     val batchOrders: Int = 0,
     val legDistanceKm: Double = -1.0,
     val legLabel: String = "",
-    val isBatchFinal: Boolean = true
+    val isBatchFinal: Boolean = true,
+    val legDurationSec: Long = -1L,
+    val batchDurationSec: Long = -1L
 )
 
 data class LiveRideSnapshot(
@@ -111,6 +115,9 @@ object RideStateBus {
     private var batchActive: Boolean = false
     private var batchStartDistanceKm: Double = 0.0
     private var batchLegStartDistanceKm: Double = 0.0
+    private var batchElapsedSec: Long = 0L
+    private var batchLegMoveSec: Long = 0L
+    private var batchLegElapsedSec: Long = 0L
     private var batchLastMilestone: BatchMilestone = BatchMilestone.NONE
     private var batchPickupCount: Int = 0
     private var batchCompletedOrders: Int = 0
@@ -123,6 +130,9 @@ object RideStateBus {
         batchActive = true
         batchStartDistanceKm = distanceKm
         batchLegStartDistanceKm = distanceKm
+        batchElapsedSec = 0L
+        batchLegMoveSec = 0L
+        batchLegElapsedSec = 0L
         batchLastMilestone = BatchMilestone.CALL
         batchPickupCount = 0
         batchCompletedOrders = 0
@@ -133,6 +143,9 @@ object RideStateBus {
         batchActive = false
         batchStartDistanceKm = 0.0
         batchLegStartDistanceKm = 0.0
+        batchElapsedSec = 0L
+        batchLegMoveSec = 0L
+        batchLegElapsedSec = 0L
         batchLastMilestone = BatchMilestone.NONE
         batchPickupCount = 0
         batchCompletedOrders = 0
@@ -145,6 +158,12 @@ object RideStateBus {
         }
         val legKm = (distanceKm - batchLegStartDistanceKm).coerceAtLeast(0.0)
         val totalKm = (distanceKm - batchStartDistanceKm).coerceAtLeast(0.0)
+        val legDurSec = when {
+            batchLegMoveSec > 0L -> batchLegMoveSec
+            legKm >= 0.05 && batchLegElapsedSec > 0L -> batchLegElapsedSec
+            else -> 0L
+        }
+        val totalDurSec = batchElapsedSec.coerceAtLeast(legDurSec)
         val label = when (batchLastMilestone) {
             BatchMilestone.PICKUP -> "픽업→픽업"
             BatchMilestone.DELIVER -> "배달→픽업"
@@ -152,13 +171,17 @@ object RideStateBus {
         }
         batchPickupCount += 1
         batchLegStartDistanceKm = distanceKm
+        batchLegMoveSec = 0L
+        batchLegElapsedSec = 0L
         batchLastMilestone = BatchMilestone.PICKUP
         batchAcceptedAtMs = 0L
         return PickupLegDistance(
             legKm = legKm,
             totalKm = totalKm,
             legLabel = label,
-            pickupCount = batchPickupCount
+            pickupCount = batchPickupCount,
+            legDurationSec = legDurSec,
+            totalDurationSec = totalDurSec
         )
     }
 
@@ -210,6 +233,13 @@ object RideStateBus {
             RidePhase.WAIT_COOK -> waitCookSec += 1L
             RidePhase.DELIVERING -> deliveringSec += 1L
             else -> Unit
+        }
+        if (batchActive) {
+            batchElapsedSec += 1L
+            batchLegElapsedSec += 1L
+            if (phase != RidePhase.WAIT_COOK || currentSpeedKmh >= 6) {
+                batchLegMoveSec += 1L
+            }
         }
     }
 
@@ -270,7 +300,9 @@ object RideStateBus {
             completedOrders = completedOrders,
             batchDistanceKm = pickupLeg.totalKm,
             legDistanceKm = pickupLeg.legKm,
-            legLabel = pickupLeg.legLabel
+            legLabel = pickupLeg.legLabel,
+            legDurationSec = pickupLeg.legDurationSec,
+            batchDurationSec = pickupLeg.totalDurationSec
         )
     }
 
@@ -382,6 +414,8 @@ object RideStateBus {
         var legDistanceKmOut = -1.0
         var legLabelOut = ""
         var isBatchFinalOut = true
+        var legDurationSecOut = -1L
+        var batchDurationSecOut = -1L
         if (orderCompleted) {
             val canCount = if (completionKey.isNotBlank()) {
                 completionKey !in recordedCompletionKeys
@@ -405,6 +439,8 @@ object RideStateBus {
                 batchCompletedOrders += 1
                 legDistanceKmOut = (distanceKm - batchLegStartDistanceKm).coerceAtLeast(0.0)
                 batchDistanceKmOut = (distanceKm - batchStartDistanceKm).coerceAtLeast(0.0)
+                legDurationSecOut = if (batchLegMoveSec > 0L) batchLegMoveSec else batchLegElapsedSec
+                batchDurationSecOut = batchElapsedSec.coerceAtLeast(legDurationSecOut)
                 legLabelOut = when (batchLastMilestone) {
                     BatchMilestone.DELIVER -> "배달→배달"
                     BatchMilestone.PICKUP -> "픽업→배달"
@@ -417,6 +453,8 @@ object RideStateBus {
                     resetBatchLocked()
                 } else {
                     batchLegStartDistanceKm = distanceKm
+                    batchLegMoveSec = 0L
+                    batchLegElapsedSec = 0L
                     batchLastMilestone = BatchMilestone.DELIVER
                     batchAcceptedAtMs = 0L
                 }
@@ -476,6 +514,8 @@ object RideStateBus {
                     legDistanceKmOut = leg.legKm
                     legLabelOut = leg.legLabel
                     batchDistanceKmOut = leg.totalKm
+                    legDurationSecOut = leg.legDurationSec
+                    batchDurationSecOut = leg.totalDurationSec
                     lastPickupEventMs = now
                 }
                 if (lastLat != null && lastLng != null && markers.size < MAX_MARKERS) {
@@ -498,6 +538,8 @@ object RideStateBus {
                 legDistanceKmOut = leg.legKm
                 legLabelOut = leg.legLabel
                 batchDistanceKmOut = leg.totalKm
+                legDurationSecOut = leg.legDurationSec
+                batchDurationSecOut = leg.totalDurationSec
                 lastPickupEventMs = now
             }
             if (lastLat != null && lastLng != null && markers.size < MAX_MARKERS) {
@@ -521,7 +563,9 @@ object RideStateBus {
             batchOrders = batchOrdersOut,
             legDistanceKm = legDistanceKmOut,
             legLabel = legLabelOut,
-            isBatchFinal = isBatchFinalOut
+            isBatchFinal = isBatchFinalOut,
+            legDurationSec = legDurationSecOut,
+            batchDurationSec = batchDurationSecOut
         )
     }
 

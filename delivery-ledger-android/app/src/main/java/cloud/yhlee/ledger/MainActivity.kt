@@ -2059,10 +2059,12 @@ class MainActivity : AppCompatActivity() {
                 platformLabel = "배민",
                 cookWaitSec = 205L,
                 storeName = "샘플 피자점",
-                durationMs = 3_000L,
+                durationMs = 3_500L,
                 legDistanceKm = 1.2,
                 legLabel = "콜→픽업",
-                batchTotalKm = 1.2
+                batchTotalKm = 1.2,
+                legDurationSec = 250L,
+                batchDurationSec = 455L
             )
             if (!ok) {
                 toast("팝업 표시 실패 (${DeliveryEventPopup.lastShowDetail}) · '다른 앱 위에 표시' 권한을 확인해 주세요.")
@@ -2076,12 +2078,14 @@ class MainActivity : AppCompatActivity() {
                         platformLabel = "쿠팡",
                         cookWaitSec = 85L,
                         storeName = "샘플 치킨점",
-                        durationMs = 3_000L,
+                        durationMs = 3_500L,
                         legDistanceKm = 0.8,
                         legLabel = "픽업→픽업",
-                        batchTotalKm = 2.0
+                        batchTotalKm = 2.0,
+                        legDurationSec = 150L,
+                        batchDurationSec = 690L
                     )
-                }, 3_200L)
+                }, 3_800L)
                 uiHandler.postDelayed({
                     DeliveryEventPopup.showDeliveryComplete(
                         context = this,
@@ -2089,14 +2093,16 @@ class MainActivity : AppCompatActivity() {
                         feeWon = 4390,
                         completedOrders = 12,
                         storeName = "샘플 치킨점",
-                        durationMs = 3_500L,
+                        durationMs = 4_200L,
                         batchDistanceKm = 4.5,
                         batchOrders = 2,
                         legDistanceKm = 2.5,
                         legLabel = "픽업→배달",
-                        isBatchFinal = true
+                        isBatchFinal = true,
+                        legDurationSec = 380L,
+                        batchDurationSec = 1070L
                     )
-                }, 6_400L)
+                }, 7_600L)
             }
         })
 
