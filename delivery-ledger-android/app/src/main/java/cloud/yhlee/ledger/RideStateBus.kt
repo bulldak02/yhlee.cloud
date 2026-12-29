@@ -33,7 +33,10 @@ data class PickupLegDistance(
     val legLabel: String = "",
     val pickupCount: Int = 0,
     val legDurationSec: Long = -1L,
-    val totalDurationSec: Long = -1L
+    val totalDurationSec: Long = -1L,
+    val orderCode: String = "",
+    val orderDistanceKm: Double = -1.0,
+    val orderDurationSec: Long = -1L
 )
 
 data class PhaseHintOutcome(
@@ -48,7 +51,10 @@ data class PhaseHintOutcome(
     val legLabel: String = "",
     val isBatchFinal: Boolean = true,
     val legDurationSec: Long = -1L,
-    val batchDurationSec: Long = -1L
+    val batchDurationSec: Long = -1L,
+    val orderCode: String = "",
+    val orderDistanceKm: Double = -1.0,
+    val orderDurationSec: Long = -1L
 )
 
 data class LiveRideSnapshot(
@@ -109,6 +115,17 @@ object RideStateBus {
     private var lastButtonClickMs: Long = 0L
     private var lastButtonClickFromPhase: RidePhase? = null
     private enum class BatchMilestone { NONE, CALL, PICKUP, DELIVER }
+    private data class TrackedOrder(
+        val orderKey: String,
+        val platform: String,
+        val displayCode: String,
+        val firstSeenKm: Double,
+        val firstSeenDurationSec: Long,
+        var pickedUp: Boolean = false,
+        var pickedUpKm: Double = -1.0,
+        var pickedUpDurationSec: Long = -1L,
+        var storeName: String = ""
+    )
 
     private var pickedUpCurrentOrder: Boolean = false
     private var activeOrderPlatform: String = ""
@@ -125,6 +142,56 @@ object RideStateBus {
     private var pickupSeq: Int = 0
     private var deliverSeq: Int = 0
     private val recordedCompletionKeys = LinkedHashSet<String>()
+    private val trackedOrders = LinkedHashMap<String, TrackedOrder>()
+
+    private fun formatDisplayOrderCode(rawOrderCode: String): String {
+        val t = rawOrderCode.trim()
+        if (t.isBlank() || t.startsWith("store:", ignoreCase = true)) return ""
+        val short = if (t.contains('-')) t.substringAfterLast('-').trim() else t
+        return short.ifBlank { t }.take(12)
+    }
+
+    private fun makeOrderKey(platformLabel: String, rawOrderCode: String): String {
+        val t = rawOrderCode.trim()
+        if (t.isBlank() || t.startsWith("store:", ignoreCase = true)) return ""
+        return "${platformLabel.trim()}|$t"
+    }
+
+    fun noteOrderSeen(platformLabel: String, rawOrderCode: String, storeName: String = "") = synchronized(lock) {
+        if (!isRunning) return@synchronized
+        val key = makeOrderKey(platformLabel, rawOrderCode)
+        if (key.isEmpty()) return@synchronized
+        val disp = formatDisplayOrderCode(rawOrderCode)
+        if (disp.isEmpty()) return@synchronized
+        val cleanStore = storeName.trim()
+        val existing = trackedOrders[key]
+        if (existing != null) {
+            if (cleanStore.isNotBlank() && existing.storeName.isBlank()) {
+                existing.storeName = cleanStore
+            }
+            return@synchronized
+        }
+        val useBatchOrigin = batchActive && batchPickupCount == 0 && trackedOrders.isEmpty()
+        val startKm = if (useBatchOrigin) batchStartDistanceKm else distanceKm
+        val startDur = if (useBatchOrigin) (durationSec - batchElapsedSec).coerceAtLeast(0L) else durationSec
+        if (trackedOrders.size >= 30) {
+            val it = trackedOrders.entries.iterator()
+            if (it.hasNext()) { it.next(); it.remove() }
+        }
+        trackedOrders[key] = TrackedOrder(
+            orderKey = key,
+            platform = platformLabel.trim(),
+            displayCode = disp,
+            firstSeenKm = startKm,
+            firstSeenDurationSec = startDur,
+            storeName = cleanStore
+        )
+    }
+
+    fun removeTrackedOrder(platformLabel: String, rawOrderCode: String) = synchronized(lock) {
+        val key = makeOrderKey(platformLabel, rawOrderCode)
+        if (key.isNotEmpty()) trackedOrders.remove(key)
+    }
 
     private fun beginBatchLocked(fromCallAccept: Boolean) {
         batchActive = true
@@ -150,9 +217,14 @@ object RideStateBus {
         batchPickupCount = 0
         batchCompletedOrders = 0
         batchAcceptedAtMs = 0L
+        trackedOrders.clear()
     }
 
-    private fun recordPickupMilestoneLocked(): PickupLegDistance {
+    private fun recordPickupMilestoneLocked(
+        platformLabel: String = "",
+        rawOrderCode: String = "",
+        storeName: String = ""
+    ): PickupLegDistance {
         if (!batchActive) {
             beginBatchLocked(fromCallAccept = false)
         }
@@ -169,6 +241,49 @@ object RideStateBus {
             BatchMilestone.DELIVER -> "배달→픽업"
             BatchMilestone.CALL, BatchMilestone.NONE -> "콜→픽업"
         }
+
+        // 주문번호별 픽업 기준점 스탬프(배달 완료 시 '픽업→완료' 계산용) + 접수→픽업 집계
+        var outOrderCode = formatDisplayOrderCode(rawOrderCode)
+        var outOrderKm = -1.0
+        var outOrderDurSec = -1L
+        val key = makeOrderKey(platformLabel, rawOrderCode)
+        val cleanStore = storeName.trim()
+        if (key.isNotEmpty() && outOrderCode.isNotEmpty()) {
+            val existing = trackedOrders[key]
+            val entry = if (existing != null) {
+                if (cleanStore.isNotBlank() && existing.storeName.isBlank()) existing.storeName = cleanStore
+                existing
+            } else {
+                val initKm = if (batchPickupCount == 0) batchStartDistanceKm else batchLegStartDistanceKm
+                val initDur = if (batchPickupCount == 0) {
+                    (durationSec - batchElapsedSec).coerceAtLeast(0L)
+                } else {
+                    (durationSec - batchLegElapsedSec).coerceAtLeast(0L)
+                }
+                if (trackedOrders.size >= 30) {
+                    val it = trackedOrders.entries.iterator()
+                    if (it.hasNext()) { it.next(); it.remove() }
+                }
+                TrackedOrder(
+                    orderKey = key,
+                    platform = platformLabel.trim(),
+                    displayCode = outOrderCode,
+                    firstSeenKm = initKm,
+                    firstSeenDurationSec = initDur,
+                    storeName = cleanStore
+                ).also { trackedOrders[key] = it }
+            }
+            val rawDist = (distanceKm - entry.firstSeenKm).coerceAtLeast(0.0)
+            val rawDur = (durationSec - entry.firstSeenDurationSec).coerceAtLeast(0L)
+            outOrderKm = if (rawDist < 0.01 && legKm >= 0.05) legKm else rawDist
+            outOrderDurSec = rawDur.coerceAtLeast(legDurSec)
+            entry.pickedUp = true
+            entry.pickedUpKm = distanceKm
+            entry.pickedUpDurationSec = durationSec
+        } else {
+            outOrderCode = ""
+        }
+
         batchPickupCount += 1
         batchLegStartDistanceKm = distanceKm
         batchLegMoveSec = 0L
@@ -181,8 +296,63 @@ object RideStateBus {
             legLabel = label,
             pickupCount = batchPickupCount,
             legDurationSec = legDurSec,
-            totalDurationSec = totalDurSec
+            totalDurationSec = totalDurSec,
+            orderCode = outOrderCode,
+            orderDistanceKm = outOrderKm,
+            orderDurationSec = outOrderDurSec
         )
+    }
+
+    /**
+     * 배달 완료 시 해당 주문번호의 '픽업 완료 → 배달 완료' 거리·소요시간을 계산하고 추적 목록에서 제거.
+     */
+    private fun consumeOrderDeliveryMetricsLocked(
+        platformLabel: String,
+        rawOrderCode: String,
+        storeName: String,
+        fallbackLegKm: Double,
+        fallbackLegDurSec: Long
+    ): Triple<String, Double, Long> {
+        val plat = platformLabel.trim()
+        val cleanStore = storeName.trim()
+        val directKey = makeOrderKey(plat, rawOrderCode)
+        val directEntry = if (directKey.isNotEmpty()) trackedOrders[directKey] else null
+
+        // 다건 완료 배너 직전에 다음 주문 화면이 스쳤을 때 매장명이 일치하는 픽업 완료 주문을 우선 매칭
+        val matchedEntry: TrackedOrder? = when {
+            directEntry != null && (cleanStore.isBlank() || directEntry.storeName.isBlank() || directEntry.storeName == cleanStore) -> directEntry
+            cleanStore.isNotBlank() -> {
+                trackedOrders.values.firstOrNull {
+                    it.platform == plat && it.pickedUp && it.storeName == cleanStore
+                } ?: directEntry ?: trackedOrders.values.firstOrNull {
+                    it.platform == plat && it.storeName == cleanStore
+                }
+            }
+            directEntry != null -> directEntry
+            else -> trackedOrders.values.firstOrNull { it.platform == plat && it.pickedUp }
+        }
+
+        if (matchedEntry != null) {
+            trackedOrders.remove(matchedEntry.orderKey)
+            val ordKm: Double
+            val ordDur: Long
+            if (matchedEntry.pickedUp && matchedEntry.pickedUpKm >= 0.0) {
+                ordKm = (distanceKm - matchedEntry.pickedUpKm).coerceAtLeast(0.0)
+                ordDur = (durationSec - matchedEntry.pickedUpDurationSec).coerceAtLeast(0L)
+            } else {
+                val rawKm = (distanceKm - matchedEntry.firstSeenKm).coerceAtLeast(0.0)
+                val rawDur = (durationSec - matchedEntry.firstSeenDurationSec).coerceAtLeast(0L)
+                ordKm = if (rawKm < 0.01 && fallbackLegKm >= 0.05) fallbackLegKm else rawKm
+                ordDur = rawDur.coerceAtLeast(fallbackLegDurSec.coerceAtLeast(0L))
+            }
+            return Triple(matchedEntry.displayCode, ordKm, ordDur)
+        }
+
+        val disp = formatDisplayOrderCode(rawOrderCode)
+        if (disp.isNotEmpty()) {
+            return Triple(disp, fallbackLegKm.coerceAtLeast(0.0), fallbackLegDurSec.coerceAtLeast(0L))
+        }
+        return Triple("", -1.0, -1L)
     }
 
     private val trackPoints = ArrayList<DoubleArray>() // [lat, lng]
@@ -332,11 +502,16 @@ object RideStateBus {
         }
     }
 
-    fun recordDirectPickupMilestone(platformLabel: String, cookWaitSec: Long = 0L): PickupLegDistance = synchronized(lock) {
+    fun recordDirectPickupMilestone(
+        platformLabel: String,
+        cookWaitSec: Long = 0L,
+        orderCode: String = "",
+        storeName: String = ""
+    ): PickupLegDistance = synchronized(lock) {
         if (!isRunning) return@synchronized PickupLegDistance()
         val now = System.currentTimeMillis()
         lastPickupEventMs = now
-        val leg = recordPickupMilestoneLocked()
+        val leg = recordPickupMilestoneLocked(platformLabel, orderCode, storeName)
         if (lastLat != null && lastLng != null && markers.size < MAX_MARKERS) {
             pickupSeq += 1
             val idx = (trackPoints.size - 1).coerceAtLeast(0)
@@ -362,7 +537,9 @@ object RideStateBus {
         markPickedUp: Boolean = (hintPhase == RidePhase.DELIVERING),
         completionKey: String = "",
         bypassClickHold: Boolean = false,
-        allowPickupPopup: Boolean = false
+        allowPickupPopup: Boolean = false,
+        orderCode: String = "",
+        storeName: String = ""
     ): Boolean = onAccessibilityPhaseHintDetailed(
         hintPhase = hintPhase,
         orderCompleted = orderCompleted,
@@ -371,7 +548,9 @@ object RideStateBus {
         markPickedUp = markPickedUp,
         completionKey = completionKey,
         bypassClickHold = bypassClickHold,
-        allowPickupPopup = allowPickupPopup
+        allowPickupPopup = allowPickupPopup,
+        orderCode = orderCode,
+        storeName = storeName
     ).changed
 
     fun onAccessibilityPhaseHintDetailed(
@@ -382,7 +561,9 @@ object RideStateBus {
         markPickedUp: Boolean = (hintPhase == RidePhase.DELIVERING),
         completionKey: String = "",
         bypassClickHold: Boolean = false,
-        allowPickupPopup: Boolean = false
+        allowPickupPopup: Boolean = false,
+        orderCode: String = "",
+        storeName: String = ""
     ): PhaseHintOutcome = synchronized(lock) {
         if (!isRunning) return PhaseHintOutcome(false)
         val now = System.currentTimeMillis()
@@ -416,6 +597,9 @@ object RideStateBus {
         var isBatchFinalOut = true
         var legDurationSecOut = -1L
         var batchDurationSecOut = -1L
+        var orderCodeOut = ""
+        var orderDistanceKmOut = -1.0
+        var orderDurationSecOut = -1L
         if (orderCompleted) {
             val canCount = if (completionKey.isNotBlank()) {
                 completionKey !in recordedCompletionKeys
@@ -448,6 +632,16 @@ object RideStateBus {
                 }
                 batchOrdersOut = batchCompletedOrders.coerceAtLeast(1)
                 isBatchFinalOut = (hintPhase == RidePhase.WAIT_CALL)
+                val (ordCode, ordKm, ordDur) = consumeOrderDeliveryMetricsLocked(
+                    platformLabel = platformLabel,
+                    rawOrderCode = orderCode,
+                    storeName = storeName,
+                    fallbackLegKm = legDistanceKmOut,
+                    fallbackLegDurSec = legDurationSecOut
+                )
+                orderCodeOut = ordCode
+                orderDistanceKmOut = ordKm
+                orderDurationSecOut = ordDur
                 if (hintPhase == RidePhase.WAIT_CALL) {
                     pickedUpCurrentOrder = false
                     resetBatchLocked()
@@ -508,7 +702,7 @@ object RideStateBus {
                     (now - lastOrderIncrementMs >= 15_000L) &&
                     (now - lastPickupEventMs >= 4_000L)
                 if (genuinePickup) {
-                    val leg = recordPickupMilestoneLocked()
+                    val leg = recordPickupMilestoneLocked(platformLabel, orderCode, storeName)
                     pickedUpNow = true
                     cookWaitSecOut = waitedCook
                     legDistanceKmOut = leg.legKm
@@ -516,6 +710,9 @@ object RideStateBus {
                     batchDistanceKmOut = leg.totalKm
                     legDurationSecOut = leg.legDurationSec
                     batchDurationSecOut = leg.totalDurationSec
+                    orderCodeOut = leg.orderCode
+                    orderDistanceKmOut = leg.orderDistanceKm
+                    orderDurationSecOut = leg.orderDurationSec
                     lastPickupEventMs = now
                 }
                 if (lastLat != null && lastLng != null && markers.size < MAX_MARKERS) {
@@ -532,7 +729,7 @@ object RideStateBus {
                 (now - lastOrderIncrementMs >= 15_000L) &&
                 (now - lastPickupEventMs >= 4_000L)
             if (genuinePickup) {
-                val leg = recordPickupMilestoneLocked()
+                val leg = recordPickupMilestoneLocked(platformLabel, orderCode, storeName)
                 pickedUpNow = true
                 cookWaitSecOut = 0L
                 legDistanceKmOut = leg.legKm
@@ -540,6 +737,9 @@ object RideStateBus {
                 batchDistanceKmOut = leg.totalKm
                 legDurationSecOut = leg.legDurationSec
                 batchDurationSecOut = leg.totalDurationSec
+                orderCodeOut = leg.orderCode
+                orderDistanceKmOut = leg.orderDistanceKm
+                orderDurationSecOut = leg.orderDurationSec
                 lastPickupEventMs = now
             }
             if (lastLat != null && lastLng != null && markers.size < MAX_MARKERS) {
@@ -565,7 +765,10 @@ object RideStateBus {
             legLabel = legLabelOut,
             isBatchFinal = isBatchFinalOut,
             legDurationSec = legDurationSecOut,
-            batchDurationSec = batchDurationSecOut
+            batchDurationSec = batchDurationSecOut,
+            orderCode = orderCodeOut,
+            orderDistanceKm = orderDistanceKmOut,
+            orderDurationSec = orderDurationSecOut
         )
     }
 

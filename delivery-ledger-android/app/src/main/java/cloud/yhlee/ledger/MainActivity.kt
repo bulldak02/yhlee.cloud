@@ -535,7 +535,10 @@ class MainActivity : AppCompatActivity() {
             legLabel = "콜→픽업",
             batchTotalKm = 1.2,
             legDurationSec = 250L,
-            batchDurationSec = 455L
+            batchDurationSec = 455L,
+            orderCode = "T2IV0000-6DW1",
+            orderDistanceKm = 1.2,
+            orderDurationSec = 455L
         )
         if (!ok) {
             toast("팝업 표시 실패 (${DeliveryEventPopup.lastShowDetail}) · '다른 앱 위에 표시' 권한을 확인해 주세요.")
@@ -554,7 +557,10 @@ class MainActivity : AppCompatActivity() {
                     legLabel = "픽업→픽업",
                     batchTotalKm = 2.0,
                     legDurationSec = 150L,
-                    batchDurationSec = 690L
+                    batchDurationSec = 690L,
+                    orderCode = "0JG3MD",
+                    orderDistanceKm = 1.1,
+                    orderDurationSec = 255L
                 )
             }, stepMs)
             uiHandler.postDelayed({
@@ -567,11 +573,14 @@ class MainActivity : AppCompatActivity() {
                     durationMs = durMs,
                     batchDistanceKm = 4.5,
                     batchOrders = 2,
-                    legDistanceKm = 2.5,
-                    legLabel = "픽업→배달",
+                    legDistanceKm = 1.3,
+                    legLabel = "배달→배달",
                     isBatchFinal = true,
-                    legDurationSec = 380L,
-                    batchDurationSec = 1070L
+                    legDurationSec = 230L,
+                    batchDurationSec = 1070L,
+                    orderCode = "2771KD",
+                    orderDistanceKm = 2.9,
+                    orderDurationSec = 550L
                 )
             }, stepMs * 2L)
         }
@@ -2264,58 +2273,7 @@ class MainActivity : AppCompatActivity() {
 
         box.addView(makeDialogButton("🍳 픽업·배달완료 ${popupSec}초 팝업 미리보기", "#059669") {
             dlg?.dismiss()
-            val durMs = DeliveryEventPopup.getDurationMs(this)
-            val stepMs = durMs + 300L
-            val ok = DeliveryEventPopup.showPickupComplete(
-                context = this,
-                platformLabel = "배민",
-                cookWaitSec = 205L,
-                storeName = "샘플 피자점",
-                durationMs = durMs,
-                legDistanceKm = 1.2,
-                legLabel = "콜→픽업",
-                batchTotalKm = 1.2,
-                legDurationSec = 250L,
-                batchDurationSec = 455L
-            )
-            if (!ok) {
-                toast("팝업 표시 실패 (${DeliveryEventPopup.lastShowDetail}) · '다른 앱 위에 표시' 권한을 확인해 주세요.")
-                if (!Settings.canDrawOverlays(this)) {
-                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-                }
-            } else {
-                uiHandler.postDelayed({
-                    DeliveryEventPopup.showPickupComplete(
-                        context = this,
-                        platformLabel = "쿠팡",
-                        cookWaitSec = 85L,
-                        storeName = "샘플 치킨점",
-                        durationMs = durMs,
-                        legDistanceKm = 0.8,
-                        legLabel = "픽업→픽업",
-                        batchTotalKm = 2.0,
-                        legDurationSec = 150L,
-                        batchDurationSec = 690L
-                    )
-                }, stepMs)
-                uiHandler.postDelayed({
-                    DeliveryEventPopup.showDeliveryComplete(
-                        context = this,
-                        platformLabel = "쿠팡",
-                        feeWon = 4390,
-                        completedOrders = 12,
-                        storeName = "샘플 치킨점",
-                        durationMs = durMs,
-                        batchDistanceKm = 4.5,
-                        batchOrders = 2,
-                        legDistanceKm = 2.5,
-                        legLabel = "픽업→배달",
-                        isBatchFinal = true,
-                        legDurationSec = 380L,
-                        batchDurationSec = 1070L
-                    )
-                }, stepMs * 2L)
-            }
+            runDeliveryPopupPreviewSequence()
         })
 
         if (latestUserCam != null) {
@@ -2569,11 +2527,14 @@ class MainActivity : AppCompatActivity() {
                     storeName = "샘플 치킨점",
                     batchDistanceKm = 4.5,
                     batchOrders = 2,
-                    legDistanceKm = 2.5,
-                    legLabel = "픽업→배달",
+                    legDistanceKm = 1.3,
+                    legLabel = "배달→배달",
                     isBatchFinal = true,
-                    legDurationSec = 380L,
-                    batchDurationSec = 1070L
+                    legDurationSec = 230L,
+                    batchDurationSec = 1070L,
+                    orderCode = "2771KD",
+                    orderDistanceKm = 2.9,
+                    orderDurationSec = 550L
                 )
                 if (!ok) {
                     toast("팝업 표시 실패 (${DeliveryEventPopup.lastShowDetail}) · '다른 앱 위에 표시' 권한을 확인해 주세요.")

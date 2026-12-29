@@ -36,6 +36,10 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-29 #54] `v1.7.37` (`versionCode 56`) 팝업 B안(좌우 2칸 비교형) 개편 및 주문번호별 픽업→완료 거리·시간 추적
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,DeliveryEventPopup.kt,RiderAccessibilityService.kt,MainActivity.kt}}`
+- **내용**: 픽업·배달완료 팝업을 **B안(상단 우측 주문번호 칩 `#2771KD`/`#6DW1` + 중간 좌우 2칸 비교 카드)**으로 개편. 좌측 칸은 기존 구간별 GPS 거리·순수 이동시간(`콜→픽업`·`픽업→픽업`·`픽업→배달`·`배달→배달`)을 유지하고, 우측 칸은 기존 배치 총거리 대신 **주문번호별 독립 추적(`RiderRideStateBus.trackedOrders`)**으로 픽업 시 `접수→픽업`, 배달완료 시 **`픽업→완료` 실배달 거리·소요시간**을 표시(주문번호 미감지 시 기존 총거리 자동 폴백). 다건 완료 배너·지도 수입 증가 업그레이드 경로 및 미리보기에도 주문번호 표시 연동.
+
 ### [2026-12-27 #53] `v1.7.36` (`versionCode 55`) 퀵 오버레이 다른 앱 자유 추가·검색 선택 목록 지원 (최대 8개)
 - **변경 파일**: `app/{build.gradle.kts,src/main/AndroidManifest.xml,src/main/java/cloud/yhlee/rider/{RiderQuickOverlayService.kt,MainActivity.kt}}`
 - **내용**: `AndroidManifest.xml` `<queries>`에 `MAIN/LAUNCHER` 인텐트 쿼리를 추가해 설치된 모든 앱(티맵·카카오내비·네이버지도·계산기·전화 등)을 검색·선택(최대 8개, 추천 앱 상단 정렬, 실제 앱 아이콘 표시)하여 퀵 오버레이에 자유 추가/삭제 가능. 자유 배치(개별 드래그 위치 저장)와 묶음 바(7개 이상 시 자동 2열 컴팩트 그리드) 양쪽 모두 지원.

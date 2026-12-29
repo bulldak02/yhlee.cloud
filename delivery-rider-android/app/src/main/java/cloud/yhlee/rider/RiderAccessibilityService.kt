@@ -79,6 +79,9 @@ class RiderAccessibilityService : AccessibilityService() {
     private var lastDeliveryPopupIsFinal: Boolean = true
     private var lastDeliveryPopupLegDurSec: Long = -1L
     private var lastDeliveryPopupBatchDurSec: Long = -1L
+    private var lastDeliveryPopupOrderCode: String = ""
+    private var lastDeliveryPopupOrderDistKm: Double = -1.0
+    private var lastDeliveryPopupOrderDurSec: Long = -1L
     private var lastCoupangTodayMapDate: String = ""
     private var lastCoupangTodayMapPay: Int = 0
     private var lastWaitingDiagDumpAtMs: Long = 0L
@@ -589,7 +592,7 @@ class RiderAccessibilityService : AccessibilityService() {
         pendingBaeminDeliverFallbackRunnable = null
     }
 
-    private fun scheduleBaeminDeliverConfirmFallback(clickKey: String, storeName: String) {
+    private fun scheduleBaeminDeliverConfirmFallback(clickKey: String, storeName: String, orderCode: String = "") {
         cancelBaeminDeliverConfirmFallback()
         val r = Runnable {
             pendingBaeminDeliverFallbackRunnable = null
@@ -601,7 +604,9 @@ class RiderAccessibilityService : AccessibilityService() {
                 fromButtonClick = true,
                 completionKey = clickKey,
                 bypassClickHold = true,
-                allowPickupPopup = false
+                allowPickupPopup = false,
+                orderCode = orderCode.ifBlank { lastSeenOrderCode },
+                storeName = storeName
             )
             if (outcome.delivered) {
                 lastBaeminDeliveryEventAtMs = System.currentTimeMillis()
@@ -668,7 +673,7 @@ class RiderAccessibilityService : AccessibilityService() {
                         )
                         "→ 전달확인 대기"
                     } else {
-                        scheduleBaeminDeliverConfirmFallback(clickKey, lastSeenStoreName)
+                        scheduleBaeminDeliverConfirmFallback(clickKey, lastSeenStoreName, lastSeenOrderCode)
                         "→ 전달확인(배너대기)"
                     }
                 } else {
@@ -677,7 +682,9 @@ class RiderAccessibilityService : AccessibilityService() {
                         orderCompleted = true,
                         platformLabel = label,
                         fromButtonClick = true,
-                        completionKey = clickKey
+                        completionKey = clickKey,
+                        orderCode = lastSeenOrderCode,
+                        storeName = lastSeenStoreName
                     )
                     handleEventPopupForOutcome(outcome, label, feeWon = 0, storeName = lastSeenStoreName, completionKey = clickKey)
                     if (outcome.changed) {
@@ -716,14 +723,17 @@ class RiderAccessibilityService : AccessibilityService() {
                     -1L
                 }
                 val prevCookOrd = cookWaitOrderCode
+                val pickedOrderCode = prevCookOrd.ifBlank { lastSeenOrderCode }
                 val outcome = RiderRideStateBus.onAccessibilityPhaseHintDetailed(
                     hintPhase = RiderPhase.DELIVERING,
                     orderCompleted = false,
                     platformLabel = label,
                     fromButtonClick = true,
-                    allowPickupPopup = true
+                    allowPickupPopup = true,
+                    orderCode = pickedOrderCode,
+                    storeName = popupStore
                 )
-                markOrderPickedUp(label, prevCookOrd.ifBlank { lastSeenOrderCode })
+                markOrderPickedUp(label, pickedOrderCode)
                 cookWaitOrderCode = ""
                 cookWaitStoreName = ""
                 cookWaitEnteredAtMs = 0L
@@ -837,6 +847,9 @@ class RiderAccessibilityService : AccessibilityService() {
             cleanJoined.contains("앱에서 직접 배정 취소") ||
             cleanJoined.contains("주문을 취소했습니다")
         if (isCancelNotice) {
+            if (currentOrderCode.isNotBlank()) {
+                RiderRideStateBus.removeTrackedOrder(label, currentOrderCode)
+            }
             if (currentOrderCode.isNotBlank() && currentOrderCode == cookWaitOrderCode) {
                 cookWaitOrderCode = ""
                 cookWaitStoreName = ""
@@ -876,6 +889,11 @@ class RiderAccessibilityService : AccessibilityService() {
                 cleanLines.any { it.length <= 16 && it.contains("수락") }
         )
         if (isOfferPopup) return
+
+        // 수락 확정 이후 활성 주문 화면에 등장한 주문번호는 주문별 추적 맵에 즉시 등록
+        if (currentOrderCode.isNotBlank()) {
+            RiderRideStateBus.noteOrderSeen(label, currentOrderCode, detectedStore.ifBlank { lastSeenStoreName })
+        }
 
         // 1) 명시적 배달/전달 완료 팝업 (사진 촬영 안내·배달 완료 사진 업로드 화면 제외 + 다건 '다음 배달 시작하기'/'배달 이어서 하기' 시 배달중 유지)
         val isPhotoGuidePopup =
@@ -923,7 +941,9 @@ class RiderAccessibilityService : AccessibilityService() {
                 markPickedUp = hasNextDelivery,
                 completionKey = completionKey,
                 bypassClickHold = true,
-                allowPickupPopup = false
+                allowPickupPopup = false,
+                orderCode = lastSeenOrderCode,
+                storeName = popupStore
             )
             if (outcome.delivered) {
                 if (lastSeenOrderCode.isNotBlank()) lastCompletedOrderCode = lastSeenOrderCode
@@ -1000,6 +1020,7 @@ class RiderAccessibilityService : AccessibilityService() {
                         val alreadyPickedUp = isOrderAlreadyPickedUp(label, currentOrderCode)
                         val orderChanged =
                             currentOrderCode.isNotBlank() && lastClickOrderCode.isNotBlank() && currentOrderCode != lastClickOrderCode
+                        val pickedOrderCode = prevCookOrd.ifBlank { currentOrderCode }
                         val outcome = RiderRideStateBus.onAccessibilityPhaseHintDetailed(
                             hintPhase = RiderPhase.DELIVERING,
                             orderCompleted = false,
@@ -1007,10 +1028,12 @@ class RiderAccessibilityService : AccessibilityService() {
                             fromButtonClick = false,
                             markPickedUp = true,
                             bypassClickHold = wasCookWait || orderChanged,
-                            allowPickupPopup = !isDeliverySubmitScreen && !alreadyPickedUp && (wasCookWait || wasHeadingToStore)
+                            allowPickupPopup = !isDeliverySubmitScreen && !alreadyPickedUp && (wasCookWait || wasHeadingToStore),
+                            orderCode = pickedOrderCode,
+                            storeName = popupStore
                         )
                         if (outcome.pickedUp) {
-                            markOrderPickedUp(label, prevCookOrd.ifBlank { currentOrderCode })
+                            markOrderPickedUp(label, pickedOrderCode)
                         }
                         if (!isDeliverySubmitScreen) {
                             markOrderPickedUp(label, currentOrderCode)
@@ -1034,16 +1057,25 @@ class RiderAccessibilityService : AccessibilityService() {
                                 RiderRideStateBus.snapshot().phaseElapsedSec
                             }
                             markOrderPickedUp(label, cookWaitOrderCode)
-                            val pickupLeg = RiderRideStateBus.recordDirectPickupMilestone(label, waitedSec)
+                            val prevPickupStore = cookWaitStoreName.ifBlank { lastSeenStoreName }
+                            val pickupLeg = RiderRideStateBus.recordDirectPickupMilestone(
+                                platformLabel = label,
+                                cookWaitSec = waitedSec,
+                                orderCode = cookWaitOrderCode,
+                                storeName = prevPickupStore
+                            )
                             triggerPickupPopupDirect(
                                 platformLabel = label,
                                 cookWaitSec = waitedSec,
-                                storeName = cookWaitStoreName.ifBlank { lastSeenStoreName },
+                                storeName = prevPickupStore,
                                 legDistanceKm = pickupLeg.legKm,
                                 legLabel = pickupLeg.legLabel,
                                 batchTotalKm = pickupLeg.totalKm,
                                 legDurationSec = pickupLeg.legDurationSec,
-                                batchDurationSec = pickupLeg.totalDurationSec
+                                batchDurationSec = pickupLeg.totalDurationSec,
+                                orderCode = pickupLeg.orderCode,
+                                orderDistanceKm = pickupLeg.orderDistanceKm,
+                                orderDurationSec = pickupLeg.orderDurationSec
                             )
                             cookWaitOrderCode = currentOrderCode
                             cookWaitStoreName = detectedStore
@@ -1103,7 +1135,9 @@ class RiderAccessibilityService : AccessibilityService() {
                                     platformLabel = label,
                                     fromButtonClick = false,
                                     markPickedUp = true,
-                                    bypassClickHold = orderChanged
+                                    bypassClickHold = orderChanged,
+                                    orderCode = prevCookOrd,
+                                    storeName = prevStore
                                 )
                                 if (outcome.pickedUp) markOrderPickedUp(label, prevCookOrd)
                                 handleEventPopupForOutcome(outcome, label, storeName = prevStore, cookWaitOverrideSec = individualCookSec)
@@ -1137,6 +1171,7 @@ class RiderAccessibilityService : AccessibilityService() {
                 currentOrderCode.isNotBlank() && cookWaitOrderCode.isNotBlank() && currentOrderCode != cookWaitOrderCode
             val popupStore = cookWaitStoreName.ifBlank { lastSeenStoreName }
             val prevCookOrd = cookWaitOrderCode
+            val pickedOrderCode = prevCookOrd.ifBlank { currentOrderCode }
             val outcome = RiderRideStateBus.onAccessibilityPhaseHintDetailed(
                 hintPhase = RiderPhase.DELIVERING,
                 orderCompleted = false,
@@ -1144,10 +1179,12 @@ class RiderAccessibilityService : AccessibilityService() {
                 fromButtonClick = false,
                 markPickedUp = true,
                 bypassClickHold = wasCookWait || orderChanged,
-                allowPickupPopup = !alreadyPickedUp && (wasCookWait || wasHeadingToStore)
+                allowPickupPopup = !alreadyPickedUp && (wasCookWait || wasHeadingToStore),
+                orderCode = pickedOrderCode,
+                storeName = popupStore
             )
             if (outcome.pickedUp) {
-                markOrderPickedUp(label, prevCookOrd.ifBlank { currentOrderCode })
+                markOrderPickedUp(label, pickedOrderCode)
             }
             markOrderPickedUp(label, currentOrderCode)
             handleEventPopupForOutcome(outcome, label, storeName = popupStore, cookWaitOverrideSec = individualCookSec)
@@ -1186,16 +1223,25 @@ class RiderAccessibilityService : AccessibilityService() {
                     RiderRideStateBus.snapshot().phaseElapsedSec
                 }
                 markOrderPickedUp(label, cookWaitOrderCode)
-                val pickupLeg = RiderRideStateBus.recordDirectPickupMilestone(label, waitedSec)
+                val prevPickupStore = cookWaitStoreName.ifBlank { lastSeenStoreName }
+                val pickupLeg = RiderRideStateBus.recordDirectPickupMilestone(
+                    platformLabel = label,
+                    cookWaitSec = waitedSec,
+                    orderCode = cookWaitOrderCode,
+                    storeName = prevPickupStore
+                )
                 triggerPickupPopupDirect(
                     platformLabel = label,
                     cookWaitSec = waitedSec,
-                    storeName = cookWaitStoreName.ifBlank { lastSeenStoreName },
+                    storeName = prevPickupStore,
                     legDistanceKm = pickupLeg.legKm,
                     legLabel = pickupLeg.legLabel,
                     batchTotalKm = pickupLeg.totalKm,
                     legDurationSec = pickupLeg.legDurationSec,
-                    batchDurationSec = pickupLeg.totalDurationSec
+                    batchDurationSec = pickupLeg.totalDurationSec,
+                    orderCode = pickupLeg.orderCode,
+                    orderDistanceKm = pickupLeg.orderDistanceKm,
+                    orderDurationSec = pickupLeg.orderDurationSec
                 )
                 cookWaitOrderCode = currentOrderCode
                 cookWaitStoreName = detectedStore
@@ -1242,7 +1288,9 @@ class RiderAccessibilityService : AccessibilityService() {
                         platformLabel = label,
                         fromButtonClick = false,
                         markPickedUp = true,
-                        bypassClickHold = orderChanged
+                        bypassClickHold = orderChanged,
+                        orderCode = prevCookOrd,
+                        storeName = prevStore
                     )
                     if (outcome.pickedUp) markOrderPickedUp(label, prevCookOrd)
                     handleEventPopupForOutcome(outcome, label, storeName = prevStore, cookWaitOverrideSec = individualCookSec)
@@ -1332,7 +1380,9 @@ class RiderAccessibilityService : AccessibilityService() {
                 orderCompleted = shouldCountDelivered,
                 platformLabel = label,
                 fromButtonClick = false,
-                completionKey = fallbackKey
+                completionKey = fallbackKey,
+                orderCode = if (shouldCountDelivered) lastSeenOrderCode else "",
+                storeName = lastSeenStoreName
             )
             if (outcome.delivered) {
                 if (lastSeenOrderCode.isNotBlank()) lastCompletedOrderCode = lastSeenOrderCode
@@ -1456,7 +1506,10 @@ class RiderAccessibilityService : AccessibilityService() {
         legLabel: String = "",
         batchTotalKm: Double = -1.0,
         legDurationSec: Long = -1L,
-        batchDurationSec: Long = -1L
+        batchDurationSec: Long = -1L,
+        orderCode: String = "",
+        orderDistanceKm: Double = -1.0,
+        orderDurationSec: Long = -1L
     ) {
         val shown = DeliveryEventPopup.showPickupComplete(
             context = this,
@@ -1468,15 +1521,20 @@ class RiderAccessibilityService : AccessibilityService() {
             legLabel = legLabel,
             batchTotalKm = batchTotalKm,
             legDurationSec = legDurationSec,
-            batchDurationSec = batchDurationSec
+            batchDurationSec = batchDurationSec,
+            orderCode = orderCode,
+            orderDistanceKm = orderDistanceKm,
+            orderDurationSec = orderDurationSec
         )
         if (isDiagModeEnabled(applicationContext)) {
             val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
-            val distTag = if (legDistanceKm >= 0.0 || legDurationSec > 0L) {
-                val totPart = if (batchTotalKm >= 0.0) "/tot=${String.format(Locale.US, "%.2f", batchTotalKm)}km(${batchDurationSec}s)" else ""
-                " | leg=${legLabel.ifBlank { "콜→픽업" }}:${String.format(Locale.US, "%.2f", legDistanceKm.coerceAtLeast(0.0))}km/${legDurationSec}s$totPart"
-            } else {
-                ""
+            val distTag = buildString {
+                if (legDistanceKm >= 0.0 || legDurationSec > 0L) {
+                    append(" | leg=${legLabel.ifBlank { "콜→픽업" }}:${String.format(Locale.US, "%.2f", legDistanceKm.coerceAtLeast(0.0))}km/${legDurationSec}s")
+                }
+                if (orderCode.isNotBlank() && orderDistanceKm >= 0.0) {
+                    append(" | ord=#$orderCode:${String.format(Locale.US, "%.2f", orderDistanceKm)}km/${orderDurationSec}s")
+                }
             }
             appendDump(applicationContext, "[$ts] [POPUP][웹] PICKUP $platformLabel | cook=${cookWaitSec}s$distTag | store=$storeName | shown=$shown (${DeliveryEventPopup.lastShowDetail})\n")
         }
@@ -1506,6 +1564,9 @@ class RiderAccessibilityService : AccessibilityService() {
             lastDeliveryPopupIsFinal = outcome.isBatchFinal
             lastDeliveryPopupLegDurSec = outcome.legDurationSec
             lastDeliveryPopupBatchDurSec = outcome.batchDurationSec
+            lastDeliveryPopupOrderCode = outcome.orderCode
+            lastDeliveryPopupOrderDistKm = outcome.orderDistanceKm
+            lastDeliveryPopupOrderDurSec = outcome.orderDurationSec
             val shown = DeliveryEventPopup.showDeliveryComplete(
                 context = this,
                 platformLabel = platformLabel,
@@ -1519,7 +1580,10 @@ class RiderAccessibilityService : AccessibilityService() {
                 legLabel = outcome.legLabel,
                 isBatchFinal = outcome.isBatchFinal,
                 legDurationSec = outcome.legDurationSec,
-                batchDurationSec = outcome.batchDurationSec
+                batchDurationSec = outcome.batchDurationSec,
+                orderCode = outcome.orderCode,
+                orderDistanceKm = outcome.orderDistanceKm,
+                orderDurationSec = outcome.orderDurationSec
             )
             if (isDiagModeEnabled(applicationContext)) {
                 val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
@@ -1527,7 +1591,9 @@ class RiderAccessibilityService : AccessibilityService() {
                     if (outcome.legDistanceKm >= 0.0 || outcome.legDurationSec > 0L) {
                         append(" | leg=${outcome.legLabel.ifBlank { "픽업→배달" }}:${String.format(Locale.US, "%.2f", outcome.legDistanceKm.coerceAtLeast(0.0))}km/${outcome.legDurationSec}s")
                     }
-                    if (outcome.batchDistanceKm >= 0.0) {
+                    if (outcome.orderCode.isNotBlank() && outcome.orderDistanceKm >= 0.0) {
+                        append(" | ord=#${outcome.orderCode}:${String.format(Locale.US, "%.2f", outcome.orderDistanceKm)}km/${outcome.orderDurationSec}s")
+                    } else if (outcome.batchDistanceKm >= 0.0) {
                         append(" | tot=${String.format(Locale.US, "%.2f", outcome.batchDistanceKm)}km/${outcome.batchDurationSec}s(${outcome.batchOrders}건,final=${outcome.isBatchFinal})")
                     }
                 }
@@ -1558,7 +1624,10 @@ class RiderAccessibilityService : AccessibilityService() {
                     legLabel = lastDeliveryPopupLegLabel,
                     isBatchFinal = lastDeliveryPopupIsFinal,
                     legDurationSec = lastDeliveryPopupLegDurSec,
-                    batchDurationSec = lastDeliveryPopupBatchDurSec
+                    batchDurationSec = lastDeliveryPopupBatchDurSec,
+                    orderCode = lastDeliveryPopupOrderCode,
+                    orderDistanceKm = lastDeliveryPopupOrderDistKm,
+                    orderDurationSec = lastDeliveryPopupOrderDurSec
                 )
                 if (isDiagModeEnabled(applicationContext)) {
                     val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
@@ -1577,7 +1646,10 @@ class RiderAccessibilityService : AccessibilityService() {
                 legLabel = outcome.legLabel,
                 batchTotalKm = outcome.batchDistanceKm,
                 legDurationSec = outcome.legDurationSec,
-                batchDurationSec = outcome.batchDurationSec
+                batchDurationSec = outcome.batchDurationSec,
+                orderCode = outcome.orderCode,
+                orderDistanceKm = outcome.orderDistanceKm,
+                orderDurationSec = outcome.orderDurationSec
             )
         }
     }
@@ -1626,7 +1698,10 @@ class RiderAccessibilityService : AccessibilityService() {
                     legLabel = lastDeliveryPopupLegLabel,
                     isBatchFinal = lastDeliveryPopupIsFinal,
                     legDurationSec = lastDeliveryPopupLegDurSec,
-                    batchDurationSec = lastDeliveryPopupBatchDurSec
+                    batchDurationSec = lastDeliveryPopupBatchDurSec,
+                    orderCode = lastDeliveryPopupOrderCode,
+                    orderDistanceKm = lastDeliveryPopupOrderDistKm,
+                    orderDurationSec = lastDeliveryPopupOrderDurSec
                 )
             }
         }
@@ -2014,7 +2089,10 @@ class RiderAccessibilityService : AccessibilityService() {
                             legLabel = lastDeliveryPopupLegLabel,
                             isBatchFinal = lastDeliveryPopupIsFinal,
                             legDurationSec = lastDeliveryPopupLegDurSec,
-                            batchDurationSec = lastDeliveryPopupBatchDurSec
+                            batchDurationSec = lastDeliveryPopupBatchDurSec,
+                            orderCode = lastDeliveryPopupOrderCode,
+                            orderDistanceKm = lastDeliveryPopupOrderDistKm,
+                            orderDurationSec = lastDeliveryPopupOrderDurSec
                         )
                     }
                 }
