@@ -181,6 +181,11 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2026-12-29 #126] 단속 DB·CSV 메뉴 중복 정리, 로컬 DB 중복 자동 제거 및 단속 경고 거리 `100m` 추가 (`v2.1.41` · `v1.7.41`)
+- **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/res/layout/activity_main.xml,src/main/java/cloud/yhlee/ledger/{MainActivity.kt,LocalLedgerDb.kt,RearCameraNavEngine.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{MainActivity.kt,QueueDbHelper.kt,RearCameraNavEngine.kt}},README.md}`, `webmail/README.md`
+- **내용**: 양쪽 앱 `단속 DB · CSV · 음성` 팝업(`showCameraHubDialog`)에서 바깥 `⚙️ 설정` 화면과 중복되던 오버레이·HUD·팝업 설정·미리보기 5개 항목을 정리하고, 로컬 SQLite 단속 지점 중복 자동 정리(`deduplicateRearCameras`, 반대편 차선 방향 쌍은 보존)를 동기화·목록 진입 시 자동 적용. 후면단속 경고 거리 순환에 **`100m`** (`100/200/300/500m`)를 추가하고 `RearCameraNavEngine`에서 `alertRadiusM <= 150` 시 속도 가변 확장 없이 100m 기준 정확 발동 및 근접 2차 경고(65m 이하·1차와 3초 이상 분리)로 충돌을 방지.
+- **검증**: 양쪽 앱 `RearCameraNavEngine`·DB 중복 제거 패리티·OPSEC 점검 후 `main` 푸시, GitHub Actions(`.github/workflows/android-release.yml`) 빌드·서명 및 `https://delivery.yhlee.cloud` 자동 게시·APK 무결성 확인.
+
 ### [2026-12-29 #125] 콜 시작→픽업(중간 합류)→완료 사이클 추적 및 후속 콜 시작점 앵커링 (`v2.1.40` · `v1.7.40`)
 - **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,DeliveryEventPopup.kt,LocalAccessibilityService.kt,MainActivity.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,DeliveryEventPopup.kt,RiderAccessibilityService.kt,MainActivity.kt}},README.md}`, `webmail/README.md`
 - **내용**: 단건·중간 픽업 합류(동일 앱 묶음 및 배민·쿠팡 동시 운행 교차 합류)·후속 콜을 구분해 사이클별 건수·거리·소요시간을 계산하는 사이클 상태 머신을 양쪽 앱(`RideStateBus` / `RiderRideStateBus`)에 구현.

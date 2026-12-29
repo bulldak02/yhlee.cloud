@@ -34,6 +34,13 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-29 #55] `v2.1.41` (`versionCode 55`) 단속 DB·CSV 메뉴 중복 정리, 로컬 DB 중복 자동 제거 및 경고 거리 `100m` 추가
+- **변경 파일**: `app/{build.gradle.kts,src/main/res/layout/activity_main.xml,src/main/java/cloud/yhlee/ledger/{MainActivity.kt,LocalLedgerDb.kt,RearCameraNavEngine.kt}}`
+- **내용**:
+  - `📷 단속 DB · CSV · 음성` 메뉴(`showCameraHubDialog`)에서 상위 `⚙️ 설정` 화면과 중복되던 5개 버튼(퀵 오버레이·HUD 투명도·팝업 시간·후면/배달 팝업 미리보기)을 제거해 후면단속 DB·CSV·음성 설정만 깔끔하게 표시.
+  - `LocalLedgerDb.deduplicateRearCameras()` 추가 및 동기화/지점 목록 진입 시 자동 실행(35m 이내 동일/공백 방향 및 55m 이내 동일 도로명·방향 중복 제거, 반대 방향 단속 쌍 보존).
+  - 후면단속 경고 거리 순환에 **`100m`** 추가(`100 / 200 / 300 / 500m`) 및 `RearCameraNavEngine`에서 `100m` 설정 시 속도 가변 반경에 덮어쓰이지 않고 100m 이내에서 정확히 1차 경고(근접 과속 2차 경고는 65m 이내·3초 간격 분리)하도록 개선.
+
 ### [2026-12-29 #54] `v2.1.40` (`versionCode 54`) 콜 시작→픽업(중간 합류)→완료 사이클 추적 및 후속 콜 시작점 앵커링
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,DeliveryEventPopup.kt,LocalAccessibilityService.kt,MainActivity.kt}}`
 - **내용**: 단건·중간 픽업 합류(묶음/배민·쿠팡 동시)·후속 콜을 구분해 사이클별 건수·주행거리·소요시간을 자동 계산하고 배달 완료 팝업 및 활동 로그에 표시.

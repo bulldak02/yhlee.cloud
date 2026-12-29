@@ -1212,8 +1212,8 @@ class LocalLedgerDb(context: Context) : SQLiteOpenHelper(context.applicationCont
                 var dup = false
                 val dirTrim = item.direction.trim().take(40)
                 wdb.rawQuery(
-                    "SELECT id FROM rear_cameras WHERE ABS(lat - ?) < 0.00020 AND ABS(lng - ?) < 0.00025 AND direction = ? LIMIT 1",
-                    arrayOf(item.lat.toString(), item.lng.toString(), dirTrim)
+                    "SELECT id FROM rear_cameras WHERE ABS(lat - ?) < 0.00032 AND ABS(lng - ?) < 0.00040 AND (direction = ? OR direction = '' OR ? = '') LIMIT 1",
+                    arrayOf(item.lat.toString(), item.lng.toString(), dirTrim, dirTrim)
                 ).use { c ->
                     dup = c.moveToFirst()
                 }
@@ -1222,7 +1222,7 @@ class LocalLedgerDb(context: Context) : SQLiteOpenHelper(context.applicationCont
                     put("lat", item.lat)
                     put("lng", item.lng)
                     put("road_name", item.roadName.trim().ifBlank { "후면단속 지점" }.take(80))
-                    put("direction", item.direction.trim().take(40))
+                    put("direction", dirTrim)
                     put("speed_limit", item.speedLimit.coerceIn(20, 120))
                     put("source", "shared")
                     put("memo", item.memo.trim().take(120))
@@ -1234,7 +1234,52 @@ class LocalLedgerDb(context: Context) : SQLiteOpenHelper(context.applicationCont
         } finally {
             wdb.endTransaction()
         }
+        deduplicateRearCameras()
         return inserted
+    }
+
+    fun deduplicateRearCameras(): Int {
+        val all = listRearCameras(5000)
+        if (all.size < 2) return 0
+        val prioritized = all.sortedWith(
+            compareBy<RearCameraRecord>(
+                { if (it.direction.isNotBlank()) 0 else 1 },
+                { when (it.source) { "user" -> 0; "shared" -> 1; else -> 2 } },
+                { -it.id }
+            )
+        )
+        val kept = ArrayList<RearCameraRecord>(prioritized.size)
+        val removeIds = ArrayList<Long>()
+        for (c in prioritized) {
+            val cDir = c.direction.trim()
+            val cRoad = c.roadName.trim()
+            val isDup = kept.any { k ->
+                val kDir = k.direction.trim()
+                val sameOrBlankDir = cDir.equals(kDir, ignoreCase = true) || cDir.isBlank() || kDir.isBlank()
+                val near35m = kotlin.math.abs(c.lat - k.lat) < 0.00032 && kotlin.math.abs(c.lng - k.lng) < 0.00040
+                val sameNameNear55m = cRoad.isNotEmpty() && cRoad == k.roadName.trim() &&
+                    cDir.equals(kDir, ignoreCase = true) &&
+                    kotlin.math.abs(c.lat - k.lat) < 0.00050 && kotlin.math.abs(c.lng - k.lng) < 0.00060
+                (near35m && sameOrBlankDir) || sameNameNear55m
+            }
+            if (isDup) {
+                removeIds.add(c.id)
+            } else {
+                kept.add(c)
+            }
+        }
+        if (removeIds.isEmpty()) return 0
+        val wdb = writableDatabase
+        wdb.beginTransaction()
+        try {
+            for (id in removeIds) {
+                wdb.delete("rear_cameras", "id = ?", arrayOf(id.toString()))
+            }
+            wdb.setTransactionSuccessful()
+        } finally {
+            wdb.endTransaction()
+        }
+        return removeIds.size
     }
 
     fun getLatestUserRearCamera(): RearCameraRecord? {

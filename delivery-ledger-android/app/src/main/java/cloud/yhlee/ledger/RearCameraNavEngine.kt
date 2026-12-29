@@ -204,7 +204,11 @@ class RearCameraNavEngine {
             return NavCameraEvalResult()
         }
 
-        val effectiveRadiusM = maxOf(alertRadiusM, (speedKmh * 5.2).toInt().coerceIn(200, 420))
+        val effectiveRadiusM = if (alertRadiusM <= 150) {
+            alertRadiusM.coerceIn(100, 150)
+        } else {
+            maxOf(alertRadiusM, (speedKmh * 5.2).toInt().coerceIn(200, 420))
+        }
         var bestHud: NavCameraMatch? = null
         var bestConfirmed: NavCameraMatch? = null
 
@@ -362,9 +366,12 @@ class RearCameraNavEngine {
             primary = bestConfirmed
         }
 
-        if (bestConfirmed.alongM in 25..115 &&
+        val closeMaxM = if (alertRadiusM <= 150) 65 else 115
+        if (primary == null &&
+            bestConfirmed.alongM in 25..closeMaxM &&
             bestConfirmed.camCrossTrackM <= 22.0 &&
-            speedKmh >= (bestConfirmed.cam.speedLimit - 2).coerceAtLeast(25)
+            speedKmh >= (bestConfirmed.cam.speedLimit - 2).coerceAtLeast(25) &&
+            (nowMs - prevPrim >= 3_000L)
         ) {
             val prevClose = lastCloseAlertMs[bestConfirmed.cam.id] ?: 0L
             if (nowMs - prevClose >= 90_000L) {

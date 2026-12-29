@@ -2320,10 +2320,6 @@ class MainActivity : AppCompatActivity() {
         val count = db.countRearCameras()
         val alertOn = store.isCameraAlertEnabled()
         val radius = store.getCameraAlertRadiusM()
-        val hudAlpha = store.getHudAlphaPct()
-        val popupDurLabel = DeliveryEventPopup.durationSummaryLabel(this)
-        val popupAlpha = DeliveryEventPopup.getAlphaPct(this)
-        val quickSummary = RiderQuickOverlayService.statusSummary(this)
         val latestUserCam = db.getLatestUserRearCamera()
 
         val scroll = android.widget.ScrollView(this)
@@ -2336,13 +2332,13 @@ class MainActivity : AppCompatActivity() {
         scroll.addView(box)
 
         box.addView(TextView(this).apply {
-            text = "📷 후면단속 · HUD · 팝업 설정"
+            text = "📷 후면단속 DB · CSV · 음성 설정"
             setTextColor(Color.parseColor("#F8FAFC"))
             textSize = 17f
             setTypeface(null, Typeface.BOLD)
         })
         box.addView(TextView(this).apply {
-            text = "등록 ${count}개 · 경고 ${if (alertOn) "${radius}m" else "꺼짐"} · HUD ${hudAlpha}% · 팝업 $popupDurLabel/${popupAlpha}%"
+            text = "등록 ${count}개 · 음성 경고 ${if (alertOn) "전방 ${radius}m" else "꺼짐"}"
             setTextColor(Color.parseColor("#94A3B8"))
             textSize = 12f
             setPadding(0, (4 * dp).toInt(), 0, (12 * dp).toInt())
@@ -2375,39 +2371,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        fun addSectionDivider(title: String) {
-            box.addView(TextView(this).apply {
-                text = title
-                setTextColor(Color.parseColor("#93C5FD"))
-                textSize = 11.5f
-                setTypeface(null, Typeface.BOLD)
-                setPadding((2 * dp).toInt(), (6 * dp).toInt(), 0, (6 * dp).toInt())
-            })
-        }
-
-        addSectionDivider("오버레이 · 팝업")
-        box.addView(makeCardBtn("🎛 퀵 오버레이 (쿠팡·배민·볼륨) [$quickSummary]", "#5B21B6", "#A78BFA") {
-            dlg?.dismiss()
-            showQuickOverlaySettingsDialog()
-        })
-        box.addView(makeCardBtn("⏱ 팝업 시간·투명도 설정 (현재 $popupDurLabel · ${popupAlpha}%)", "#0E7490", "#38BDF8") {
-            dlg?.dismiss()
-            showPopupSettingsDialog()
-        })
-        box.addView(makeCardBtn("🪟 HUD 투명도 조절 (현재 ${hudAlpha}% · 슬라이더)", "#0369A1", "#60A5FA") {
-            dlg?.dismiss()
-            showHudOpacityDialog()
-        })
-        box.addView(makeCardBtn("🍳 픽업·배달완료 팝업 미리보기 ($popupDurLabel)", "#047857", "#34D399") {
-            dlg?.dismiss()
-            runDeliveryPopupPreviewSequence()
-        })
-        box.addView(makeCardBtn("👀 후면카메라 경고 팝업 미리보기", "#B45309", "#FBBF24") {
-            dlg?.dismiss()
-            runCameraPopupPreview()
-        })
-
-        addSectionDivider("후면단속카메라 관리")
         if (latestUserCam != null) {
             box.addView(makeCardBtn("↩️ 방금 제보 취소 (${latestUserCam.roadName.take(18)})", "#B91C1C", "#F87171") {
                 dlg?.dismiss()
@@ -2452,8 +2415,8 @@ class MainActivity : AppCompatActivity() {
             dlg?.dismiss()
             showCameraHubDialog()
         })
-        box.addView(makeCardBtn("📏 경고 거리 변경 (현재 ${radius}m → 200/300/500m)", "#0369A1", "#38BDF8") {
-            val next = when (radius) { 200 -> 300; 300 -> 500; else -> 200 }
+        box.addView(makeCardBtn("📏 경고 거리 변경 (현재 ${radius}m → 100/200/300/500m)", "#0369A1", "#38BDF8") {
+            val next = when (radius) { 100 -> 200; 200 -> 300; 300 -> 500; else -> 100 }
             store.setCameraAlertRadiusM(next)
             toast("후면단속 경고 거리: 전방 ${next}m")
             refreshRideCardUi()
@@ -3409,6 +3372,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showCameraListDialog() {
+        val removedDups = db.deduplicateRearCameras()
+        if (removedDups > 0) {
+            toast("중복 단속 지점 ${removedDups}건을 자동 정리했습니다.")
+            refreshRideCardUi()
+            refreshCameraSettingsSummary()
+        }
         val all = db.listRearCameras(1500)
         if (all.isEmpty()) {
             toast("등록된 후면단속 지점이 없습니다.")

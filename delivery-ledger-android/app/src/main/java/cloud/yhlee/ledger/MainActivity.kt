@@ -2267,55 +2267,12 @@ class MainActivity : AppCompatActivity() {
         val count = db.countRearCameras()
         val alertOn = store.isCameraAlertEnabled()
         val radiusM = store.getCameraAlertRadiusM()
-        val hudAlpha = store.getHudAlphaPct()
-        val popupDurLabel = DeliveryEventPopup.durationSummaryLabel(this)
-        val popupAlpha = DeliveryEventPopup.getAlphaPct(this)
-        val quickSummary = QuickOverlayService.statusSummary(this)
         val latestUserCam = db.getLatestUserRearCamera()
         val box = createDialogContainer(
-            "📷 후면단속 · HUD · 팝업 설정",
-            "등록 ${count}개 · 경고 ${if (alertOn) "${radiusM}m" else "꺼짐"} · HUD ${hudAlpha}% · 팝업 $popupDurLabel/${popupAlpha}%"
+            "📷 후면단속 DB · CSV · 음성 설정",
+            "등록 ${count}개 · 음성 경고 ${if (alertOn) "전방 ${radiusM}m" else "꺼짐"}"
         )
         var dlg: AlertDialog? = null
-
-        box.addView(makeDialogButton("🎛 퀵 오버레이 (쿠팡·배민·볼륨) [$quickSummary]", "#7C3AED") {
-            dlg?.dismiss()
-            showQuickOverlaySettingsDialog()
-        })
-
-        box.addView(makeDialogButton("🪟 HUD 투명도 조절 (현재 ${hudAlpha}% · 슬라이더)", "#0284C7") {
-            dlg?.dismiss()
-            showHudOpacityDialog()
-        })
-
-        box.addView(makeDialogButton("⏱ 팝업 시간·투명도 설정 (현재 $popupDurLabel · ${popupAlpha}%)", "#0891B2") {
-            dlg?.dismiss()
-            showPopupSettingsDialog()
-        })
-
-        box.addView(makeDialogButton("👀 후면카메라 경고 팝업 미리보기", "#D97706") {
-            dlg?.dismiss()
-            val ok = CameraAlertPopup.show(
-                context = this,
-                roadName = "한빛지하차도 (일산방면)",
-                distanceM = 200,
-                speedLimit = 50,
-                currentSpeedKmh = 48,
-                urgent = false,
-                durationMs = 2_400L
-            )
-            if (!ok) {
-                toast("팝업 표시 실패 (${CameraAlertPopup.lastShowDetail}) · '다른 앱 위에 표시' 권한을 확인해 주세요.")
-                if (!Settings.canDrawOverlays(this)) {
-                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-                }
-            }
-        })
-
-        box.addView(makeDialogButton("🍳 픽업·배달완료 팝업 미리보기 ($popupDurLabel)", "#059669") {
-            dlg?.dismiss()
-            runDeliveryPopupPreviewSequence()
-        })
 
         if (latestUserCam != null) {
             box.addView(makeDialogButton("↩️ 방금 제보 취소 (${latestUserCam.roadName.take(18)})", "#DC2626") {
@@ -2367,11 +2324,12 @@ class MainActivity : AppCompatActivity() {
             showCameraHubDialog()
         })
 
-        box.addView(makeDialogButton("📏 경고 거리 변경 (현재 ${radiusM}m → 순환)", "#0284C7") {
+        box.addView(makeDialogButton("📏 경고 거리 변경 (현재 ${radiusM}m → 100/200/300/500m)", "#0284C7") {
             val next = when (radiusM) {
+                100 -> 200
                 200 -> 300
                 300 -> 500
-                else -> 200
+                else -> 100
             }
             store.setCameraAlertRadiusM(next)
             toast("후면단속 경고 거리: 전방 ${next}m")
@@ -3327,6 +3285,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showCameraListDialog() {
+        val removedDups = db.deduplicateRearCameras()
+        if (removedDups > 0) {
+            toast("중복 단속 지점 ${removedDups}건을 자동 정리했습니다.")
+            refreshDashboard()
+        }
         val all = db.listRearCameras(1500)
         if (all.isEmpty()) {
             toast("등록된 후면단속 지점이 없습니다.")
