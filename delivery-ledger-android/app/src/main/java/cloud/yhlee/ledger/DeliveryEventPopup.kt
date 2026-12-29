@@ -66,6 +66,10 @@ object DeliveryEventPopup {
         val rightBorderHex: String,
         val rightLabelColorHex: String,
         val rightValueColorHex: String,
+        val cycleBannerText: String = "",
+        val cycleBannerBgHex: String = "#990C2D3E",
+        val cycleBannerBorderHex: String = "#7338BDF8",
+        val cycleBannerTextHex: String = "#BAE6FD",
         val durationMs: Long,
         val keepOpen: Boolean,
         val isDelivery: Boolean
@@ -261,7 +265,14 @@ object DeliveryEventPopup {
         batchDurationSec: Long = -1L,
         orderCode: String = "",
         orderDistanceKm: Double = -1.0,
-        orderDurationSec: Long = -1L
+        orderDurationSec: Long = -1L,
+        cycleCompleted: Boolean = false,
+        cycleSeq: Int = 0,
+        cycleOrders: Int = 0,
+        cycleRemaining: Int = 0,
+        cycleDistanceKm: Double = -1.0,
+        cycleDurationSec: Long = -1L,
+        cycleNextAnchored: Boolean = false
     ): Boolean {
         val appCtx = context.applicationContext
         val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -326,6 +337,34 @@ object DeliveryEventPopup {
             "[$APP_TAG] $cleanPlat · $countPart"
         }
 
+        val cycleMetric = formatMetricPair(cycleDistanceKm, cycleDurationSec)
+        val cycleBannerText: String
+        val cycleBannerBgHex: String
+        val cycleBannerBorderHex: String
+        val cycleBannerTextHex: String
+        when {
+            cycleCompleted && cycleOrders > 0 && cycleMetric.isNotEmpty() -> {
+                val seqLabel = if (cycleSeq > 0) "사이클 #$cycleSeq" else "사이클"
+                val nextTag = if (cycleNextAnchored) " · 다음 콜 시작" else ""
+                cycleBannerText = "🔄 $seqLabel 완료 (${cycleOrders}건) · $cycleMetric$nextTag"
+                cycleBannerBgHex = "#990C2D3E"
+                cycleBannerBorderHex = "#7338BDF8"
+                cycleBannerTextHex = "#BAE6FD"
+            }
+            !cycleCompleted && cycleOrders > 0 && cycleRemaining > 0 && cycleMetric.isNotEmpty() -> {
+                cycleBannerText = "⏳ 사이클 진행중 · ${cycleOrders}건 완료 (${cycleRemaining}건 남음) · 누적 $cycleMetric"
+                cycleBannerBgHex = "#8C1E293B"
+                cycleBannerBorderHex = "#6694A3B8"
+                cycleBannerTextHex = "#CBD5E1"
+            }
+            else -> {
+                cycleBannerText = ""
+                cycleBannerBgHex = "#990C2D3E"
+                cycleBannerBorderHex = "#7338BDF8"
+                cycleBannerTextHex = "#BAE6FD"
+            }
+        }
+
         val spec = PopupSpec(
             badgeText = "완료",
             badgeBgHex = "#10B981",
@@ -350,6 +389,10 @@ object DeliveryEventPopup {
             rightBorderHex = "#7393C5FD",
             rightLabelColorHex = "#93C5FD",
             rightValueColorHex = "#E0F2FE",
+            cycleBannerText = cycleBannerText,
+            cycleBannerBgHex = cycleBannerBgHex,
+            cycleBannerBorderHex = cycleBannerBorderHex,
+            cycleBannerTextHex = cycleBannerTextHex,
             durationMs = effectiveDurationMs,
             keepOpen = keepOpen,
             isDelivery = true
@@ -642,6 +685,32 @@ object DeliveryEventPopup {
                 cardsRow.addView(rightBox)
             }
             root.addView(cardsRow)
+        }
+
+        // 2-b) 사이클 요약 배너 (콜 시작 → 픽업(중간 합류 포함) → 전체 완료 / 후속 콜 시작 앵커 표시)
+        if (spec.cycleBannerText.isNotBlank()) {
+            val cycleView = TextView(ctx).apply {
+                text = spec.cycleBannerText
+                setTextColor(Color.parseColor(spec.cycleBannerTextHex))
+                setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f)
+                setTypeface(null, Typeface.BOLD)
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(dp(ctx, 10), dp(ctx, 6), dp(ctx, 10), dp(ctx, 6))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(ctx, 10).toFloat()
+                    setColor(Color.parseColor(spec.cycleBannerBgHex))
+                    setStroke(dp(ctx, 1), Color.parseColor(spec.cycleBannerBorderHex))
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = dp(ctx, 8)
+                }
+            }
+            root.addView(cycleView)
         }
 
         // 3) 하단 보조 정보 + 즉시 닫기 [확인] 버튼 행

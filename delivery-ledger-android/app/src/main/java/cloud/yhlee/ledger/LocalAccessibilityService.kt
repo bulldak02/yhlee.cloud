@@ -79,6 +79,13 @@ class LocalAccessibilityService : AccessibilityService() {
     private var lastDeliveryPopupOrderCode: String = ""
     private var lastDeliveryPopupOrderDistKm: Double = -1.0
     private var lastDeliveryPopupOrderDurSec: Long = -1L
+    private var lastDeliveryPopupCycleCompleted: Boolean = false
+    private var lastDeliveryPopupCycleSeq: Int = 0
+    private var lastDeliveryPopupCycleOrders: Int = 0
+    private var lastDeliveryPopupCycleRemaining: Int = 0
+    private var lastDeliveryPopupCycleDistKm: Double = -1.0
+    private var lastDeliveryPopupCycleDurSec: Long = -1L
+    private var lastDeliveryPopupCycleNextAnchored: Boolean = false
     private var lastCoupangTodayMapDate: String = ""
     private var lastCoupangTodayMapPay: Int = 0
     private var lastWaitingDiagDumpAtMs: Long = 0L
@@ -1618,6 +1625,13 @@ class LocalAccessibilityService : AccessibilityService() {
             lastDeliveryPopupOrderCode = outcome.orderCode
             lastDeliveryPopupOrderDistKm = outcome.orderDistanceKm
             lastDeliveryPopupOrderDurSec = outcome.orderDurationSec
+            lastDeliveryPopupCycleCompleted = outcome.cycleCompleted
+            lastDeliveryPopupCycleSeq = outcome.cycleSeq
+            lastDeliveryPopupCycleOrders = outcome.cycleOrders
+            lastDeliveryPopupCycleRemaining = outcome.cycleRemaining
+            lastDeliveryPopupCycleDistKm = outcome.cycleDistanceKm
+            lastDeliveryPopupCycleDurSec = outcome.cycleDurationSec
+            lastDeliveryPopupCycleNextAnchored = outcome.cycleNextAnchored
             val shown = DeliveryEventPopup.showDeliveryComplete(
                 context = this,
                 platformLabel = platformLabel,
@@ -1634,8 +1648,26 @@ class LocalAccessibilityService : AccessibilityService() {
                 batchDurationSec = outcome.batchDurationSec,
                 orderCode = outcome.orderCode,
                 orderDistanceKm = outcome.orderDistanceKm,
-                orderDurationSec = outcome.orderDurationSec
+                orderDurationSec = outcome.orderDurationSec,
+                cycleCompleted = outcome.cycleCompleted,
+                cycleSeq = outcome.cycleSeq,
+                cycleOrders = outcome.cycleOrders,
+                cycleRemaining = outcome.cycleRemaining,
+                cycleDistanceKm = outcome.cycleDistanceKm,
+                cycleDurationSec = outcome.cycleDurationSec,
+                cycleNextAnchored = outcome.cycleNextAnchored
             )
+            if (outcome.cycleCompleted && outcome.cycleOrders > 0) {
+                logCycleCompleted(
+                    platformLabel = platformLabel,
+                    cycleSeq = outcome.cycleSeq,
+                    cycleOrders = outcome.cycleOrders,
+                    cycleDistanceKm = outcome.cycleDistanceKm,
+                    cycleDurationSec = outcome.cycleDurationSec,
+                    startClock = outcome.cycleStartClock,
+                    nextAnchored = outcome.cycleNextAnchored
+                )
+            }
             if (isDiagModeEnabled(applicationContext)) {
                 val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
                 val distTag = buildString {
@@ -1646,6 +1678,11 @@ class LocalAccessibilityService : AccessibilityService() {
                         append(" | ord=#${outcome.orderCode}:${String.format(Locale.US, "%.2f", outcome.orderDistanceKm)}km/${outcome.orderDurationSec}s")
                     } else if (outcome.batchDistanceKm >= 0.0) {
                         append(" | tot=${String.format(Locale.US, "%.2f", outcome.batchDistanceKm)}km/${outcome.batchDurationSec}s(${outcome.batchOrders}건,final=${outcome.isBatchFinal})")
+                    }
+                    if (outcome.cycleCompleted && outcome.cycleOrders > 0) {
+                        append(" | cyc=#${outcome.cycleSeq}(${outcome.cycleOrders}건,${String.format(Locale.US, "%.2f", outcome.cycleDistanceKm.coerceAtLeast(0.0))}km/${outcome.cycleDurationSec}s,next=${outcome.cycleNextAnchored})")
+                    } else if (outcome.cycleOrders > 0 && outcome.cycleRemaining > 0) {
+                        append(" | cyc=prog(${outcome.cycleOrders}/${outcome.cycleOrders + outcome.cycleRemaining},${String.format(Locale.US, "%.2f", outcome.cycleDistanceKm.coerceAtLeast(0.0))}km/${outcome.cycleDurationSec}s)")
                     }
                 }
                 appendDump(applicationContext, "[$ts] [POPUP][로컬] DELIVER $platformLabel | fee=${feeWon}원 | orders=${outcome.completedOrders}$distTag | store=$storeName | shown=$shown (${DeliveryEventPopup.lastShowDetail})\n")
@@ -1679,7 +1716,14 @@ class LocalAccessibilityService : AccessibilityService() {
                     batchDurationSec = lastDeliveryPopupBatchDurSec,
                     orderCode = lastDeliveryPopupOrderCode,
                     orderDistanceKm = lastDeliveryPopupOrderDistKm,
-                    orderDurationSec = lastDeliveryPopupOrderDurSec
+                    orderDurationSec = lastDeliveryPopupOrderDurSec,
+                    cycleCompleted = lastDeliveryPopupCycleCompleted,
+                    cycleSeq = lastDeliveryPopupCycleSeq,
+                    cycleOrders = lastDeliveryPopupCycleOrders,
+                    cycleRemaining = lastDeliveryPopupCycleRemaining,
+                    cycleDistanceKm = lastDeliveryPopupCycleDistKm,
+                    cycleDurationSec = lastDeliveryPopupCycleDurSec,
+                    cycleNextAnchored = lastDeliveryPopupCycleNextAnchored
                 )
                 if (isDiagModeEnabled(applicationContext)) {
                     val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
@@ -1753,7 +1797,14 @@ class LocalAccessibilityService : AccessibilityService() {
                     batchDurationSec = lastDeliveryPopupBatchDurSec,
                     orderCode = lastDeliveryPopupOrderCode,
                     orderDistanceKm = lastDeliveryPopupOrderDistKm,
-                    orderDurationSec = lastDeliveryPopupOrderDurSec
+                    orderDurationSec = lastDeliveryPopupOrderDurSec,
+                    cycleCompleted = lastDeliveryPopupCycleCompleted,
+                    cycleSeq = lastDeliveryPopupCycleSeq,
+                    cycleOrders = lastDeliveryPopupCycleOrders,
+                    cycleRemaining = lastDeliveryPopupCycleRemaining,
+                    cycleDistanceKm = lastDeliveryPopupCycleDistKm,
+                    cycleDurationSec = lastDeliveryPopupCycleDurSec,
+                    cycleNextAnchored = lastDeliveryPopupCycleNextAnchored
                 )
             }
         }
@@ -1836,6 +1887,38 @@ class LocalAccessibilityService : AccessibilityService() {
         executor.execute {
             runCatching {
                 LocalLedgerDb(applicationContext).addLog("운행상태", "ok", "$platformLabel: $message")
+            }
+        }
+    }
+
+    private fun logCycleCompleted(
+        platformLabel: String,
+        cycleSeq: Int,
+        cycleOrders: Int,
+        cycleDistanceKm: Double,
+        cycleDurationSec: Long,
+        startClock: String,
+        nextAnchored: Boolean
+    ) {
+        val endClock = SimpleDateFormat("HH:mm", Locale.KOREA).format(Date())
+        val fromClock = startClock.ifBlank { endClock }
+        val kmText = String.format(Locale.US, "%.1fkm", cycleDistanceKm.coerceAtLeast(0.0))
+        val durSec = cycleDurationSec.coerceAtLeast(0L)
+        val h = durSec / 3600L
+        val m = (durSec % 3600L) / 60L
+        val s = durSec % 60L
+        val durText = when {
+            h > 0L && m > 0L -> "${h}시간 ${m}분"
+            h > 0L -> "${h}시간"
+            m > 0L && s > 0L -> "${m}분 ${s}초"
+            m > 0L -> "${m}분"
+            else -> "${s}초"
+        }
+        val nextTag = if (nextAnchored) " · 후속 콜 시작" else ""
+        val msg = "$platformLabel: 사이클 #$cycleSeq 완료 (${cycleOrders}건) · $fromClock~$endClock · $kmText · $durText$nextTag"
+        executor.execute {
+            runCatching {
+                LocalLedgerDb(applicationContext).addLog("사이클", "ok", msg)
             }
         }
     }
@@ -2088,7 +2171,14 @@ class LocalAccessibilityService : AccessibilityService() {
                             batchDurationSec = lastDeliveryPopupBatchDurSec,
                             orderCode = lastDeliveryPopupOrderCode,
                             orderDistanceKm = lastDeliveryPopupOrderDistKm,
-                            orderDurationSec = lastDeliveryPopupOrderDurSec
+                            orderDurationSec = lastDeliveryPopupOrderDurSec,
+                            cycleCompleted = lastDeliveryPopupCycleCompleted,
+                            cycleSeq = lastDeliveryPopupCycleSeq,
+                            cycleOrders = lastDeliveryPopupCycleOrders,
+                            cycleRemaining = lastDeliveryPopupCycleRemaining,
+                            cycleDistanceKm = lastDeliveryPopupCycleDistKm,
+                            cycleDurationSec = lastDeliveryPopupCycleDurSec,
+                            cycleNextAnchored = lastDeliveryPopupCycleNextAnchored
                         )
                     }
                 }

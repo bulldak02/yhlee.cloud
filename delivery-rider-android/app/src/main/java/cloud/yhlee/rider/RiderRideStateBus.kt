@@ -54,7 +54,15 @@ data class RiderPhaseOutcome(
     val batchDurationSec: Long = -1L,
     val orderCode: String = "",
     val orderDistanceKm: Double = -1.0,
-    val orderDurationSec: Long = -1L
+    val orderDurationSec: Long = -1L,
+    val cycleCompleted: Boolean = false,
+    val cycleSeq: Int = 0,
+    val cycleOrders: Int = 0,
+    val cycleRemaining: Int = 0,
+    val cycleDistanceKm: Double = -1.0,
+    val cycleDurationSec: Long = -1L,
+    val cycleNextAnchored: Boolean = false,
+    val cycleStartClock: String = ""
 )
 
 data class LiveRiderSnapshot(
@@ -141,6 +149,53 @@ object RiderRideStateBus {
     private val recordedCompletionKeys = LinkedHashSet<String>()
     private val trackedOrders = LinkedHashMap<String, TrackedOrder>()
 
+    // 콜 수락 → 픽업(중간 추가 픽업 합류) → 전체 완료 사이클 추적
+    // - 중간 픽업 합류 시: 앞에 먼저 시작한 콜 시작점(cycleStartKm/Sec) 유지 + 건수 합산
+    // - 후속 콜(앞 건 모두 완료 후 진행): 앞 건을 다 완료한 지점/시각을 다음 사이클 시작점으로 자동 앵커링
+    private var cycleActive: Boolean = false
+    private var cycleSeq: Int = 0
+    private var cycleStartKm: Double = 0.0
+    private var cycleStartDurationSec: Long = 0L
+    private var cycleStartClockText: String = ""
+    private var cycleInBagCount: Int = 0
+    private var cycleDeliveredCount: Int = 0
+    private var cyclePendingNextStart: Boolean = false
+
+    private fun currentClockHHmm(): String =
+        SimpleDateFormat("HH:mm", Locale.KOREA).format(Date())
+
+    private fun ensureCycleStartedLocked() {
+        if (!cycleActive) {
+            cycleActive = true
+            cycleStartKm = distanceKm
+            cycleStartDurationSec = durationSec
+            cycleStartClockText = currentClockHHmm()
+            cycleInBagCount = 0
+            cycleDeliveredCount = 0
+            cyclePendingNextStart = false
+        }
+    }
+
+    private fun anchorNextFollowUpCycleLocked() {
+        cycleActive = true
+        cycleStartKm = distanceKm
+        cycleStartDurationSec = durationSec
+        cycleStartClockText = currentClockHHmm()
+        cycleInBagCount = 0
+        cycleDeliveredCount = 0
+        cyclePendingNextStart = true
+    }
+
+    private fun resetCycleLocked() {
+        cycleActive = false
+        cycleStartKm = 0.0
+        cycleStartDurationSec = 0L
+        cycleStartClockText = ""
+        cycleInBagCount = 0
+        cycleDeliveredCount = 0
+        cyclePendingNextStart = false
+    }
+
     private fun formatDisplayOrderCode(rawOrderCode: String): String {
         val t = rawOrderCode.trim()
         if (t.isBlank() || t.startsWith("store:", ignoreCase = true)) return ""
@@ -201,6 +256,7 @@ object RiderRideStateBus {
         batchPickupCount = 0
         batchCompletedOrders = 0
         batchAcceptedAtMs = if (fromCallAccept) System.currentTimeMillis() else 0L
+        ensureCycleStartedLocked()
     }
 
     private fun resetBatchLocked() {
@@ -215,6 +271,7 @@ object RiderRideStateBus {
         batchCompletedOrders = 0
         batchAcceptedAtMs = 0L
         trackedOrders.clear()
+        resetCycleLocked()
     }
 
     private fun recordPickupMilestoneLocked(
@@ -279,6 +336,14 @@ object RiderRideStateBus {
             entry.pickedUpDurationSec = durationSec
         } else {
             outOrderCode = ""
+        }
+
+        ensureCycleStartedLocked()
+        cycleInBagCount += 1
+        cyclePendingNextStart = false
+        val trackedPickedCount = trackedOrders.values.count { it.pickedUp }
+        if (trackedPickedCount > cycleInBagCount) {
+            cycleInBagCount = trackedPickedCount
         }
 
         batchPickupCount += 1
@@ -381,6 +446,7 @@ object RiderRideStateBus {
         pickedUpCurrentOrder = false
         activeOrderPlatform = ""
         resetBatchLocked()
+        cycleSeq = 0
         pickupSeq = 0
         deliverSeq = 0
         recordedCompletionKeys.clear()
@@ -588,6 +654,15 @@ object RiderRideStateBus {
         var orderCodeOut = ""
         var orderDistanceKmOut = -1.0
         var orderDurationSecOut = -1L
+        var cycleCompletedOut = false
+        var cycleSeqOut = 0
+        var cycleOrdersOut = 0
+        var cycleRemainingOut = 0
+        var cycleDistanceKmOut = -1.0
+        var cycleDurationSecOut = -1L
+        var cycleNextAnchoredOut = false
+        var cycleStartClockOut = ""
+        var effectiveHintPhase = hintPhase
         if (orderCompleted) {
             val canCount = if (completionKey.isNotBlank()) {
                 completionKey !in recordedCompletionKeys
@@ -608,6 +683,7 @@ object RiderRideStateBus {
                 if (!batchActive) {
                     beginBatchLocked(fromCallAccept = false)
                 }
+                ensureCycleStartedLocked()
                 batchCompletedOrders += 1
                 legDistanceKmOut = (distanceKm - batchLegStartDistanceKm).coerceAtLeast(0.0)
                 batchDistanceKmOut = (distanceKm - batchStartDistanceKm).coerceAtLeast(0.0)
@@ -630,10 +706,69 @@ object RiderRideStateBus {
                 orderCodeOut = ordCode
                 orderDistanceKmOut = ordKm
                 orderDurationSecOut = ordDur
+
+                // 사이클 완료/진행 판정 (단일앱 묶음·후속콜 + 배민/쿠팡 동시운행 교차 합류까지 모두 지원):
+                // - 가방에 남은 미완료 픽업 건이 0이 되는 순간 현재 사이클 완료
+                // - 중간 픽업으로 합류한 건(같은 앱 또는 타 앱)이 아직 남아 있으면 시작점 유지한 채 사이클 진행중 유지
+                // - 앞 건을 모두 완료했을 때 후속 콜이 대기 중이면 방금 완료한 지점/시각을 다음 사이클 시작점으로 앵커링
+                val samePlatformPrefix = "$platformLabel|"
                 if (hintPhase == RiderPhase.WAIT_CALL) {
+                    trackedOrders.entries.removeAll { it.key.startsWith(samePlatformPrefix) }
+                }
+                val otherPlatformPicked = trackedOrders.values.count {
+                    it.pickedUp && it.platform != platformLabel && (durationSec - it.firstSeenDurationSec) <= 90 * 60L
+                }
+                val otherPlatformPendingEntry = trackedOrders.values.firstOrNull {
+                    !it.pickedUp && it.platform != platformLabel && (durationSec - it.firstSeenDurationSec) <= 45 * 60L
+                }
+                val otherPlatformActive = otherPlatformPicked > 0 || otherPlatformPendingEntry != null
+                val remainingTrackedPicked = trackedOrders.values.count { it.pickedUp }
+
+                cycleDeliveredCount += 1
+                cycleInBagCount = (cycleInBagCount - 1).coerceAtLeast(0)
+                val effectiveRemaining = when {
+                    hintPhase == RiderPhase.WAIT_CALL && !otherPlatformActive -> 0
+                    hintPhase == RiderPhase.WAIT_CALL -> otherPlatformPicked
+                    else -> maxOf(cycleInBagCount, remainingTrackedPicked)
+                }
+                cycleInBagCount = effectiveRemaining
+                val curCycleDistKm = (distanceKm - cycleStartKm).coerceAtLeast(0.0)
+                val curCycleDurSec = (durationSec - cycleStartDurationSec).coerceAtLeast(0L)
+                cycleStartClockOut = cycleStartClockText
+                cycleDistanceKmOut = curCycleDistKm
+                cycleDurationSecOut = curCycleDurSec
+                cycleOrdersOut = cycleDeliveredCount
+                cycleRemainingOut = effectiveRemaining
+
+                val hasFollowUpWaiting = (hintPhase != RiderPhase.WAIT_CALL) || (otherPlatformPendingEntry != null)
+                if (effectiveRemaining == 0) {
+                    cycleSeq += 1
+                    cycleSeqOut = cycleSeq
+                    cycleCompletedOut = true
+                    if (hasFollowUpWaiting) {
+                        cycleNextAnchoredOut = true
+                        anchorNextFollowUpCycleLocked()
+                    } else {
+                        cycleNextAnchoredOut = false
+                    }
+                } else {
+                    cycleCompletedOut = false
+                }
+
+                val stayDeliveringForOtherApp = (hintPhase == RiderPhase.WAIT_CALL && otherPlatformActive)
+                if (stayDeliveringForOtherApp) {
+                    effectiveHintPhase = RiderPhase.DELIVERING
+                    isBatchFinalOut = false
+                }
+                if (effectiveHintPhase == RiderPhase.WAIT_CALL) {
                     pickedUpCurrentOrder = false
                     resetBatchLocked()
                 } else {
+                    if (stayDeliveringForOtherApp) {
+                        val otherPlat = trackedOrders.values.firstOrNull { it.platform != platformLabel }?.platform.orEmpty()
+                        if (otherPlat.isNotEmpty()) activeOrderPlatform = otherPlat
+                        pickedUpCurrentOrder = otherPlatformPicked > 0
+                    }
                     batchLegStartDistanceKm = distanceKm
                     batchLegMoveSec = 0L
                     batchLegElapsedSec = 0L
@@ -649,28 +784,30 @@ object RiderRideStateBus {
             }
         }
         val minInterval = if (fromButtonClick || bypassClickHold) 1_000L else 2_000L
-        if (hintPhase != phase && now - lastPhaseSwitchMs >= minInterval) {
+        if (effectiveHintPhase != phase && now - lastPhaseSwitchMs >= minInterval) {
             val prevPhase = phase
-            val waitedCook = if (prevPhase == RiderPhase.WAIT_COOK && hintPhase == RiderPhase.DELIVERING) phaseElapsedSec else 0L
-            phase = hintPhase
+            val waitedCook = if (prevPhase == RiderPhase.WAIT_COOK && effectiveHintPhase == RiderPhase.DELIVERING) phaseElapsedSec else 0L
+            phase = effectiveHintPhase
             phaseElapsedSec = 0L
             lastSwitchSource = if (fromButtonClick) "$platformLabel 버튼감지" else "$platformLabel 자동감지"
             lastPhaseSwitchMs = now
-            if (hintPhase == RiderPhase.DELIVERING) {
+            if (effectiveHintPhase == RiderPhase.DELIVERING) {
                 if (!batchActive) {
                     beginBatchLocked(fromCallAccept = false)
                 }
                 batchAcceptedAtMs = 0L
-                pickedUpCurrentOrder = markPickedUp
-                activeOrderPlatform = platformLabel
-            } else if (hintPhase == RiderPhase.WAIT_COOK) {
+                if (!deliveredNow) {
+                    pickedUpCurrentOrder = markPickedUp
+                    activeOrderPlatform = platformLabel
+                }
+            } else if (effectiveHintPhase == RiderPhase.WAIT_COOK) {
                 if (!batchActive) {
                     beginBatchLocked(fromCallAccept = false)
                 }
                 batchAcceptedAtMs = 0L
                 pickedUpCurrentOrder = false
                 activeOrderPlatform = platformLabel
-            } else if (hintPhase == RiderPhase.WAIT_CALL) {
+            } else if (effectiveHintPhase == RiderPhase.WAIT_CALL) {
                 pickedUpCurrentOrder = false
                 activeOrderPlatform = ""
                 if (!orderCompleted) {
@@ -682,7 +819,7 @@ object RiderRideStateBus {
                 lastButtonClickFromPhase = prevPhase
             }
             changed = true
-            if (hintPhase == RiderPhase.DELIVERING && markPickedUp) {
+            if (effectiveHintPhase == RiderPhase.DELIVERING && markPickedUp) {
                 val genuinePickup = !orderCompleted && !deliveredNow &&
                     (prevPhase == RiderPhase.WAIT_COOK || allowPickupPopup) &&
                     (now - lastOrderIncrementMs >= 15_000L) &&
@@ -700,6 +837,18 @@ object RiderRideStateBus {
                     orderDistanceKmOut = leg.orderDistanceKm
                     orderDurationSecOut = leg.orderDurationSec
                     lastPickupEventMs = now
+                } else if (!orderCompleted && !deliveredNow && orderCode.isNotBlank()) {
+                    // 같은 매장 4초 이내 연속 픽업 시 팝업 쿨다운에 걸려도 가방 카운트·픽업 기준점은 누락 없이 반영
+                    val key = makeOrderKey(platformLabel, orderCode)
+                    val entry = if (key.isNotEmpty()) trackedOrders[key] else null
+                    if (entry != null && !entry.pickedUp) {
+                        entry.pickedUp = true
+                        entry.pickedUpKm = distanceKm
+                        entry.pickedUpDurationSec = durationSec
+                        ensureCycleStartedLocked()
+                        cycleInBagCount = maxOf(cycleInBagCount + 1, trackedOrders.values.count { it.pickedUp })
+                        cyclePendingNextStart = false
+                    }
                 }
                 if (lastLat != null && lastLng != null && markers.size < MAX_MARKERS) {
                     pickupSeq += 1
@@ -707,7 +856,7 @@ object RiderRideStateBus {
                     markers.add(RiderMarker("pickup", lastLat!!, lastLng!!, "$platformLabel 픽업완료", now, platformLabel, pickupSeq, waitedCook, idx))
                 }
             }
-        } else if (hintPhase == RiderPhase.DELIVERING && markPickedUp && !pickedUpCurrentOrder) {
+        } else if (effectiveHintPhase == RiderPhase.DELIVERING && markPickedUp && !pickedUpCurrentOrder) {
             pickedUpCurrentOrder = true
             activeOrderPlatform = platformLabel
             val genuinePickup = !orderCompleted && !deliveredNow &&
@@ -733,10 +882,10 @@ object RiderRideStateBus {
                 val idx = (trackPoints.size - 1).coerceAtLeast(0)
                 markers.add(RiderMarker("pickup", lastLat!!, lastLng!!, "$platformLabel 픽업완료", now, platformLabel, pickupSeq, 0L, idx))
             }
-        } else if (hintPhase == RiderPhase.WAIT_COOK || hintPhase == RiderPhase.DELIVERING) {
+        } else if (effectiveHintPhase == RiderPhase.WAIT_COOK || effectiveHintPhase == RiderPhase.DELIVERING) {
             if (activeOrderPlatform.isEmpty()) activeOrderPlatform = platformLabel
             if (fromButtonClick) lastButtonClickMs = now
-        } else if (fromButtonClick && hintPhase == phase) {
+        } else if (fromButtonClick && effectiveHintPhase == phase) {
             lastButtonClickMs = now
         }
         RiderPhaseOutcome(
@@ -754,7 +903,15 @@ object RiderRideStateBus {
             batchDurationSec = batchDurationSecOut,
             orderCode = orderCodeOut,
             orderDistanceKm = orderDistanceKmOut,
-            orderDurationSec = orderDurationSecOut
+            orderDurationSec = orderDurationSecOut,
+            cycleCompleted = cycleCompletedOut,
+            cycleSeq = cycleSeqOut,
+            cycleOrders = cycleOrdersOut,
+            cycleRemaining = cycleRemainingOut,
+            cycleDistanceKm = cycleDistanceKmOut,
+            cycleDurationSec = cycleDurationSecOut,
+            cycleNextAnchored = cycleNextAnchoredOut,
+            cycleStartClock = cycleStartClockOut
         )
     }
 

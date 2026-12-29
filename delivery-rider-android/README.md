@@ -36,6 +36,10 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-29 #57] `v1.7.40` (`versionCode 59`) 콜 시작→픽업(중간 합류)→완료 사이클 추적 및 후속 콜 시작점 앵커링
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,DeliveryEventPopup.kt,RiderAccessibilityService.kt,MainActivity.kt}}`
+- **내용**: `delivery-ledger-android` `v2.1.40`과 동일 패리티로 사이클 추적(`RiderRideStateBus`)·배달 완료 팝업 사이클 배너(`DeliveryEventPopup`)·완료 사이클 `activity_logs`(`사이클`) 기록 및 설정 미리보기를 반영. 중간 픽업 합류 시 최초 콜 시작점 유지 + 건수 합산, 앞 건 모두 완료 시 후속 콜 대기 중이면 해당 완료 지점/시각을 다음 사이클 시작점으로 자동 앵커링(배민·쿠팡 동시 운행 교차 합류 포함).
+
 ### [2026-12-29 #56] `v1.7.39` (`versionCode 58`) 내비게이션형 후면단속 정밀 감지 엔진(`RearCameraNavEngine`) 전면 도입
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RearCameraNavEngine.kt,RiderRideService.kt}}`
 - **내용**: 반대차선·교차로·평행 측도 오알림을 원천 차단하기 위해 내비게이션(TMap·카카오내비) 방식의 5중 검증 엔진 `RearCameraNavEngine`을 신규 구현. GPS 궤적 + 유턴 즉시 스냅 + 정차 후 재출발 12m 변위 검증 + GPS 베어링/물리 변위 교차 검증 + 카메라 도로 축 수직 이격(`camCrossTrack` ≤22~36m)·방위각 일치(≤30°)·주행 CPA·우측통행 편향 + 다중 프레임 단조 접근 확증 적용. GPS 폴링 `1초/5m` 상향 및 원터치 제보 시 검증된 방위각만 기록.

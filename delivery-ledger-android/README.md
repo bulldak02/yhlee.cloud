@@ -34,6 +34,13 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-29 #54] `v2.1.40` (`versionCode 54`) 콜 시작→픽업(중간 합류)→완료 사이클 추적 및 후속 콜 시작점 앵커링
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,DeliveryEventPopup.kt,LocalAccessibilityService.kt,MainActivity.kt}}`
+- **내용**: 단건·중간 픽업 합류(묶음/배민·쿠팡 동시)·후속 콜을 구분해 사이클별 건수·주행거리·소요시간을 자동 계산하고 배달 완료 팝업 및 활동 로그에 표시.
+  - 중간 픽업 합류: 보유 주문이 남아 있는 상태에서 추가 픽업 시 최초 콜 시작점(`cycleStartKm`/`DurationSec`)을 유지한 채 건수에 합산, 보유 주문이 0건이 될 때 N건 사이클로 완료 집계(진행 중에는 `⏳ 사이클 진행중 · X건 완료 (Y건 남음)` 표시).
+  - 후속 콜 앵커링: 앞 보유 건이 모두 완료된 시점에 후속 콜이 대기 중이면 앞 사이클을 완료 처리(`🔄 사이클 #N 완료 (K건) · X.Xkm · XX분 · 다음 콜 시작`)함과 동시에 방금 모두 완료한 지점/시각을 다음 사이클 시작점으로 자동 설정.
+  - 완료된 사이클마다 로컬 `activity_logs`(`사이클`)에 시각 범위·건수·거리·시간 기록 및 배달료 지연 업그레이드 시 사이클 배너 유지.
+
 ### [2026-12-29 #53] `v2.1.39` (`versionCode 53`) 내비게이션형 후면단속 정밀 감지 엔진(`RearCameraNavEngine`) 전면 도입
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RearCameraNavEngine.kt,RideTrackerService.kt,MainActivity.kt}}`
 - **내용**: 반대차선·교차로·평행 측도 오알림을 원천 차단하기 위해 내비게이션(TMap·카카오내비) 방식의 5중 검증 엔진 `RearCameraNavEngine`을 신규 구현.
