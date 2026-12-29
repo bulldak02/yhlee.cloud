@@ -34,6 +34,11 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-29 #53] `v2.1.39` (`versionCode 53`) 내비게이션형 후면단속 정밀 감지 엔진(`RearCameraNavEngine`) 전면 도입
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RearCameraNavEngine.kt,RideTrackerService.kt,MainActivity.kt}}`
+- **내용**: 반대차선·교차로·평행 측도 오알림을 원천 차단하기 위해 내비게이션(TMap·카카오내비) 방식의 5중 검증 엔진 `RearCameraNavEngine`을 신규 구현.
+  1) GPS 이동 궤적(Breadcrumb Trail) + 45° 이상 회전/유턴 즉시 스냅(Turn-Snap), 2) 정차(≥4초) 후 재출발 시 12m 실제 변위 확증 전 알림 보류, 3) GPS 베어링 vs 물리 변위 교차 검증(지하차도 180° 스파이크 차단), 4) 카메라 도로 축 수직 이격(`camCrossTrack` ≤22~36m) + 방위각 일치(≤30°) + 주행 CPA(≤24~30m) + 우측통행 편향 이중 투영, 5) 다중 프레임 단조 접근 확증(≥2~3프레임·≥10~22m). GPS 폴링 `1초/5m` 상향 및 수동 등록 시 단속 방향 선택 스피너 추가.
+
 ### [2026-12-29 #52] `v2.1.38` (`versionCode 52`) 팝업 계속 표시(유지) 설정 및 즉시 닫기 `확인` 버튼 추가
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{DeliveryEventPopup.kt,CameraAlertPopup.kt,MainActivity.kt}}`
 - **내용**: 픽업·배달완료(`DeliveryEventPopup`) 및 후면단속(`CameraAlertPopup`) 팝업에 `FLAG_NOT_TOUCH_MODAL`을 적용하고 우측 **`확인`** 버튼을 추가해, 타이머(2~10초) 동작 중이라도 `확인`을 누르면 즉시 닫히도록 개선(팝업 바깥 영역 터치는 기존처럼 배달앱으로 그대로 통과). `⏱ 팝업 시간·투명도 설정`에 **📌 확인 누를 때까지 팝업 계속 표시** 스위치와 `계속` 프리셋을 추가해 자동 닫힘 없이 유지 가능.

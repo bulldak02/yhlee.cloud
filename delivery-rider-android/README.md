@@ -36,6 +36,10 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-29 #56] `v1.7.39` (`versionCode 58`) 내비게이션형 후면단속 정밀 감지 엔진(`RearCameraNavEngine`) 전면 도입
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RearCameraNavEngine.kt,RiderRideService.kt}}`
+- **내용**: 반대차선·교차로·평행 측도 오알림을 원천 차단하기 위해 내비게이션(TMap·카카오내비) 방식의 5중 검증 엔진 `RearCameraNavEngine`을 신규 구현. GPS 궤적 + 유턴 즉시 스냅 + 정차 후 재출발 12m 변위 검증 + GPS 베어링/물리 변위 교차 검증 + 카메라 도로 축 수직 이격(`camCrossTrack` ≤22~36m)·방위각 일치(≤30°)·주행 CPA·우측통행 편향 + 다중 프레임 단조 접근 확증 적용. GPS 폴링 `1초/5m` 상향 및 원터치 제보 시 검증된 방위각만 기록.
+
 ### [2026-12-29 #55] `v1.7.38` (`versionCode 57`) 팝업 계속 표시(유지) 설정 및 즉시 닫기 `확인` 버튼 추가
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{DeliveryEventPopup.kt,CameraAlertPopup.kt,MainActivity.kt}}`
 - **내용**: 픽업·배달완료(`DeliveryEventPopup`) 및 후면단속(`CameraAlertPopup`) 팝업에 `FLAG_NOT_TOUCH_MODAL`을 적용하고 우측 **`확인`** 버튼을 추가해, 타이머(2~10초) 동작 중이라도 `확인`을 누르면 즉시 닫히도록 개선(팝업 바깥 영역 터치는 기존처럼 배달앱으로 그대로 통과). `⏱ 팝업 시간·투명도 설정`에 **📌 확인 누를 때까지 팝업 계속 표시** 스위치와 `계속` 프리셋을 추가해 자동 닫힘 없이 유지 가능.

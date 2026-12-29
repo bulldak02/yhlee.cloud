@@ -119,9 +119,9 @@ fn curated_gyeonggi_north_rear_cameras() -> Vec<(&'static str, CreateCameraReque
             "경기도 파주시 목동동 남북로 심학산지하차도 책향기지하차도",
             CreateCameraRequest {
                 lat: 37.721600,
-                lng: 126.731700,
+                lng: 126.731880,
                 road_name: "[파주시] 남북로 후면단속 (심학산→책향기)".to_string(),
-                direction: "심학산지하차도→책향기지하차도 (348°)".to_string(),
+                direction: "심학산지하차도→책향기지하차도 (1°)".to_string(),
                 speed_limit: 60,
                 memo: "파주 남북로 후면·과속 단속지점".to_string(),
             },
@@ -130,9 +130,9 @@ fn curated_gyeonggi_north_rear_cameras() -> Vec<(&'static str, CreateCameraReque
             "경기도 파주시 목동동 남북로 책향기지하차도 심학산지하차도",
             CreateCameraRequest {
                 lat: 37.722091,
-                lng: 126.731224,
+                lng: 126.731680,
                 road_name: "[파주시] 남북로 후면단속 (책향기→심학산)".to_string(),
-                direction: "책향기지하차도→심학산지하차도 (168°)".to_string(),
+                direction: "책향기지하차도→심학산지하차도 (181°)".to_string(),
                 speed_limit: 60,
                 memo: "파주 남북로 후면·과속 단속지점".to_string(),
             },

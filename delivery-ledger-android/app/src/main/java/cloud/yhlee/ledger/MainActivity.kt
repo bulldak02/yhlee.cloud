@@ -3354,6 +3354,30 @@ class MainActivity : AppCompatActivity() {
         val etLng = makeInput("경도 (예: 126.9780)", snap.lastLng?.let { String.format(Locale.US, "%.6f", it) } ?: "", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
         val etRoad = makeInput("도로명 / 교차로명", "", InputType.TYPE_CLASS_TEXT)
         val etSpeed = makeInput("제한속도 (km/h)", "50", InputType.TYPE_CLASS_NUMBER)
+        val dirOptions = arrayOf(
+            "북향 (0°)",
+            "북동향 (45°)",
+            "동향 (90°)",
+            "남동향 (135°)",
+            "남향 (180°)",
+            "남서향 (225°)",
+            "서향 (270°)",
+            "북서향 (315°)",
+            "양방향 (↔)"
+        )
+        val tvDirLabel = TextView(this).apply {
+            text = "단속 방향 (반대편 오알림 방지)"
+            setTextColor(Color.parseColor("#93C5FD"))
+            textSize = 12f
+            setPadding(0, (8 * dp).toInt(), 0, (4 * dp).toInt())
+        }
+        val spDir = android.widget.Spinner(this).apply {
+            adapter = android.widget.ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                dirOptions
+            )
+        }
         val cbShare = CheckBox(this).apply {
             text = "지인 공유 서버(delivery.yhlee.cloud)에도 함께 제보"
             isChecked = true
@@ -3363,6 +3387,8 @@ class MainActivity : AppCompatActivity() {
         box.addView(etLng)
         box.addView(etRoad)
         box.addView(etSpeed)
+        box.addView(tvDirLabel)
+        box.addView(spDir)
         box.addView(cbShare)
 
         AlertDialog.Builder(this)
@@ -3373,21 +3399,22 @@ class MainActivity : AppCompatActivity() {
                 val lng = etLng.text.toString().toDoubleOrNull()
                 val road = etRoad.text.toString().trim().ifBlank { "후면단속 지점" }
                 val spd = etSpeed.text.toString().toIntOrNull() ?: 50
+                val selectedDir = dirOptions.getOrElse(spDir.selectedItemPosition) { "" }
                 if (lat == null || lng == null || lat !in 32.5..39.2 || lng !in 124.0..132.5) {
                     toast("대한민국 위도·경도 범위를 정확히 입력해 주세요.")
                     return@setPositiveButton
                 }
-                val id = db.insertRearCamera(lat, lng, road, "", spd, "user", "수동 등록")
+                val id = db.insertRearCamera(lat, lng, road, selectedDir, spd, "user", "수동 등록")
                 if (id > 0L) {
                     startService(Intent(this, RideTrackerService::class.java).apply {
                         action = RideTrackerService.ACTION_RELOAD_CAMERAS
                     })
                     if (cbShare.isChecked && store.isLoggedIn()) {
                         bgExecutor.execute {
-                            CameraSyncClient.pushToServer(store.getServerUrl(), store.getSessionCookie(), lat, lng, road, "", spd, "수동 제보")
+                            CameraSyncClient.pushToServer(store.getServerUrl(), store.getSessionCookie(), lat, lng, road, selectedDir, spd, "수동 제보")
                         }
                     }
-                    toast("후면단속 지점을 등록했습니다.")
+                    toast("후면단속 지점을 등록했습니다 ($selectedDir).")
                     refreshDashboard()
                 } else {
                     toast("이미 50m 이내에 등록된 지점입니다.")

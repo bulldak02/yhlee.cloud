@@ -181,6 +181,13 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2026-12-29 #124] 내비게이션형 후면단속 정밀 감지 엔진(`RearCameraNavEngine`) 도입 및 남북로 좌표 보정 (`v2.1.39` · `v1.7.39`)
+- **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RearCameraNavEngine.kt,RideTrackerService.kt,MainActivity.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RearCameraNavEngine.kt,RiderRideService.kt}},README.md}`, `delivery-earnings/src/camera_sync.rs`, `webmail/README.md`
+- **내용**: 기존 단일 방위각 콘(65°·측면 85m)·180초 묵은 방위각·단일 프레임 즉시 알림으로 발생하던 반대편 차선·교차로·평행 측도 오경보를 해결하기 위해 내비게이션 5중 검증 엔진(`RearCameraNavEngine`)을 양쪽 앱에 전면 도입.
+  - GPS 이동 궤적 + 유턴/45° 급회전 즉시 스냅, 정차 후 12m 재출발 변위 검증, GPS 베어링↔변위 교차 검증(지하차도 스파이크 차단), **카메라 도로 축 수직 이격(`camCrossTrack` ≤22~36m) + 방위각 일치(≤30°) + 주행 CPA + 우측통행 편향**, 다중 프레임 단조 접근 확증(≥2~3회·≥10~22m), GPS `1초/5m` 정밀 폴링 적용.
+  - 실제 주행 궤적·VWorld 지도 대조로 44m 서쪽 공터에 찍혀 있던 남북로 후면단속(`#294`·`#295`) 좌표·방위각(`1°`/`181°`)을 실차로에 정밀 스냅(`camera_sync.rs` + 운영 DB 반영).
+- **검증**: 10종 내비 시뮬레이션(반대차선·유턴·지하차도 스파이크·대각 교차로·평행 측도·회전 직후 진입 등) 10/10 통과 + 전체 실제 GPS 세션 리플레이 오경보 0건 확인, `delivery-earnings` 컨테이너 재빌드 및 GitHub Actions(`.github/workflows/android-release.yml`) APK 빌드·서명·자동 게시 검증 완료.
+
 ### [2026-12-29 #123] 알림 팝업 계속 표시(유지) 설정 및 즉시 닫기 `확인` 버튼 추가 (`v2.1.38` · `v1.7.38`)
 - **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{DeliveryEventPopup.kt,CameraAlertPopup.kt,MainActivity.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{DeliveryEventPopup.kt,CameraAlertPopup.kt,MainActivity.kt}},README.md}`, `webmail/README.md`
 - **내용**: 픽업·배달완료·후면단속 팝업 모두에 `FLAG_NOT_TOUCH_MODAL` + 즉시 닫기 **`확인`** 버튼을 추가해 10초 등 타이머가 남아 있어도 `확인`을 누르면 바로 사라지도록 개선. `DeliveryEventPopup.isKeepOpen` 설정 및 `⏱ 팝업 시간·투명도 설정` 내 **📌 확인 누를 때까지 팝업 계속 표시** 스위치·`계속` 프리셋·상태 요약(`계속표시`)을 양쪽 앱 동일 반영.

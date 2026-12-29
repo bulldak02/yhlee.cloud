@@ -54,17 +54,11 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
     private var locationManager: LocationManager? = null
     private var lastValidLocation: Location? = null
     private var lastTrackPointLoc: Location? = null
-    private var headingAnchorLoc: Location? = null
-    private var smoothedHeadingDeg: Double? = null
-    private var lastHeadingUpdateMs: Long = 0L
+    private val navEngine = RearCameraNavEngine()
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var cachedCameras: List<RearCameraRecord> = emptyList()
-    private val lastAlertMsByCam = HashMap<Long, Long>()
-    private val lastCloseAlertMsByCam = HashMap<Long, Long>()
-    private val prevDistByCam = HashMap<Long, Double>()
-    private val passedUntilMsByCam = HashMap<Long, Long>()
     private var tickCount = 0
 
     private val ticker = object : Runnable {
@@ -147,13 +141,7 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
                     RideStateBus.startSession(startText, LocalDate.now().toString())
                     lastValidLocation = null
                     lastTrackPointLoc = null
-                    headingAnchorLoc = null
-                    smoothedHeadingDeg = null
-                    lastHeadingUpdateMs = 0L
-                    lastAlertMsByCam.clear()
-                    lastCloseAlertMsByCam.clear()
-                    prevDistByCam.clear()
-                    passedUntilMsByCam.clear()
+                    navEngine.reset()
                     tickCount = 0
                     startForeground(NOTIF_ID, buildNotification())
                     startLocationUpdates()
@@ -180,7 +168,7 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
         runCatching {
             var gpsRegistered = false
             if (hasFine && lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2_000L, 8f, this, Looper.getMainLooper())
+                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1_000L, 5f, this, Looper.getMainLooper())
                 gpsRegistered = true
             }
             // GPS 사용 가능 시 NETWORK_PROVIDER 동시 요청을 생략해 Google Play 서비스 Wi-Fi/셀 스캔 배터리 소모 방지
@@ -220,38 +208,11 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
             impliedKmh in 2.0..150.0 -> impliedKmh.toInt()
             else -> 0
         }
-        updateTravelHeading(location, speedKmh)
         val recordTrack = acc <= 45f && (lastTrackPointLoc == null || lastTrackPointLoc!!.distanceTo(location) >= 35f)
         if (recordTrack) lastTrackPointLoc = location
 
         RideStateBus.updateLocation(location.latitude, location.longitude, addedKm, speedKmh, recordTrack)
-        checkRearCameras(location.latitude, location.longitude, speedKmh)
-    }
-
-    private fun updateTravelHeading(location: Location, speedKmh: Int) {
-        val nowMs = System.currentTimeMillis()
-        val hasGoodBearing = location.hasBearing() && speedKmh >= 8 &&
-            (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
-                !location.hasBearingAccuracy() ||
-                location.bearingAccuracyDegrees <= 50f)
-        if (hasGoodBearing) {
-            val b = ((location.bearing.toDouble() % 360.0) + 360.0) % 360.0
-            smoothedHeadingDeg = smoothedHeadingDeg?.let { smoothAngleDeg(it, b, 0.7) } ?: b
-            lastHeadingUpdateMs = nowMs
-            headingAnchorLoc = location
-            return
-        }
-        val anchor = headingAnchorLoc
-        if (anchor == null) {
-            headingAnchorLoc = location
-            return
-        }
-        if (anchor.distanceTo(location) >= 8f) {
-            val b = initialBearingDeg(anchor.latitude, anchor.longitude, location.latitude, location.longitude)
-            smoothedHeadingDeg = smoothedHeadingDeg?.let { smoothAngleDeg(it, b, 0.7) } ?: b
-            lastHeadingUpdateMs = nowMs
-            headingAnchorLoc = location
-        }
+        checkRearCameras(location, acc, speedKmh)
     }
 
     @Deprecated("Deprecated in API 29")
@@ -260,121 +221,84 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
     override fun onProviderDisabled(provider: String) = Unit
 
     /**
-     * 내비게이션 방식의 전방 예측 후면단속 경고:
-     * 1) 진행 방위각 기준 전방 코리더(각도 ≤38°, 도로 측면 이격 ≤50~70m, 전방거리 ≥15m)만 인정 → 옆 골목·단지·지나친 지점 차단
-     * 2) 카메라 단속 방향 방위각이 있으면 진행 방향과 ≤55° 일치할 때만 알림 → 반대 차선 오작동 차단
-     * 3) 실제 접근(거리 감소) 및 주행 속도 ≥10km/h 확인 → 신호 대기·정차 중 반복 알림 차단
-     * 4) 1단계 전방 예고(1회) + 2단계 근접 과속 시에만 감속 경고
+     * 내비게이션형 정밀 후면단속 경고 (RearCameraNavEngine):
+     * - GPS 궤적 + 유턴/급회전 즉시 스냅 + 정차 후 재출발 변위 검증 + GPS 베어링 교차 검증
+     * - 카메라 도로 축 수직 이격(camCrossTrack) + 방위각 일치(≤30°) + CPA 최근접거리 + 우측통행 편향
+     * - 다중 프레임 단조 접근 확증 후 1차 예고 및 2차 과속 감속 경고 발동
      */
-    private fun checkRearCameras(lat: Double, lng: Double, speedKmh: Int) {
+    private fun checkRearCameras(location: Location, acc: Float, speedKmh: Int) {
         val cams = cachedCameras
-        val nowMs = System.currentTimeMillis()
-        // 신호대기(60~120초) 후에도 직전 주행 방위각을 3분간 유지해 교차로 직후 카메라 누락 방지
-        val heading = smoothedHeadingDeg?.takeIf { nowMs - lastHeadingUpdateMs <= 180_000L }
-        if (cams.isEmpty() || heading == null) {
+        if (cams.isEmpty()) {
             RideStateBus.updateNearestCamera("", -1, 50)
             return
         }
-        val alertRadiusM = store.getCameraAlertRadiusM()
-        val effectiveRadiusM = maxOf(alertRadiusM, (speedKmh * 5).coerceIn(220, 420))
-
-        var bestCam: RearCameraRecord? = null
-        var bestAheadM = Double.MAX_VALUE
-
-        for (cam in cams) {
-            if (abs(cam.lat - lat) > 0.006 || abs(cam.lng - lng) > 0.007) {
-                prevDistByCam.remove(cam.id)
-                continue
-            }
-            val d = haversineMeters(lat, lng, cam.lat, cam.lng)
-            val prevD = prevDistByCam[cam.id]
-            prevDistByCam[cam.id] = d
-            if (d > 540.0) continue
-
-            val camBearing = parseCameraBearingDeg(cam.direction, cam.roadName)
-            if (camBearing >= 0.0 && angleDiffDeg(heading, camBearing) > 65.0) continue
-
-            val bearingToCam = initialBearingDeg(lat, lng, cam.lat, cam.lng)
-            val relAngle = angleDiffDeg(heading, bearingToCam)
-            val aheadM = d * cos(Math.toRadians(relAngle))
-            val lateralM = d * sin(Math.toRadians(relAngle))
-
-            if ((prevD != null && prevD < 65.0 && aheadM < 10.0) || d < 25.0) {
-                passedUntilMsByCam[cam.id] = nowMs + 60_000L
-            }
-            if ((passedUntilMsByCam[cam.id] ?: 0L) > nowMs) continue
-
-            if (aheadM < 15.0) continue
-            val maxLateralM = if (d > 150.0) 85.0 else 65.0
-            if (relAngle > 48.0 || lateralM > maxLateralM) continue
-
-            if (prevD != null && d > prevD + 8.0) continue
-
-            if (aheadM < bestAheadM) {
-                bestAheadM = aheadM
-                bestCam = cam
-            }
+        val gpsBrg = if (location.hasBearing()) location.bearing.toDouble() else null
+        val brgAcc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && location.hasBearingAccuracy()) {
+            location.bearingAccuracyDegrees
+        } else {
+            if (location.hasBearing()) 20f else 999f
         }
+        val eval = navEngine.onLocationFix(
+            nowMs = System.currentTimeMillis(),
+            lat = location.latitude,
+            lng = location.longitude,
+            accuracyM = acc,
+            speedKmh = speedKmh,
+            gpsBearingDeg = gpsBrg,
+            bearingAccuracyDeg = brgAcc,
+            cameras = cams,
+            alertRadiusM = store.getCameraAlertRadiusM(),
+            alertEnabled = store.isCameraAlertEnabled()
+        )
 
-        if (bestCam == null || bestAheadM > 460.0) {
+        val hudMatch = eval.nearestForHud
+        if (hudMatch != null) {
+            RideStateBus.updateNearestCamera(hudMatch.cam.roadName, hudMatch.alongM, hudMatch.cam.speedLimit)
+        } else {
             RideStateBus.updateNearestCamera("", -1, 50)
-            return
         }
 
-        val aheadInt = bestAheadM.toInt()
-        RideStateBus.updateNearestCamera(bestCam.roadName, aheadInt, bestCam.speedLimit)
-
-        if (!store.isCameraAlertEnabled() || speedKmh < 6) return
-
-        // 교차로 회전 직후 30~89m 진입 사각지대 제거 (120초 쿨다운으로 1대당 1회 예고)
-        if (aheadInt in 30..effectiveRadiusM) {
-            val prevAlert = lastAlertMsByCam[bestCam.id] ?: 0L
-            if (nowMs - prevAlert >= 120_000L) {
-                lastAlertMsByCam[bestCam.id] = nowMs
-                playChime()
-                val rounded = if (aheadInt >= 90) (((aheadInt + 25) / 50) * 50).coerceAtLeast(100) else aheadInt
-                val shown = CameraAlertPopup.show(
-                    context = this,
-                    roadName = bestCam.roadName,
-                    distanceM = rounded,
-                    speedLimit = bestCam.speedLimit,
-                    currentSpeedKmh = speedKmh,
-                    urgent = false,
-                    durationMs = 2_400L
+        eval.primaryAlert?.let { m ->
+            playChime()
+            val rounded = if (m.alongM >= 90) (((m.alongM + 25) / 50) * 50).coerceAtLeast(100) else m.alongM
+            val shown = CameraAlertPopup.show(
+                context = this,
+                roadName = m.cam.roadName,
+                distanceM = rounded,
+                speedLimit = m.cam.speedLimit,
+                currentSpeedKmh = speedKmh,
+                urgent = false,
+                durationMs = 2_400L
+            )
+            if (LocalAccessibilityService.isDiagModeEnabled(applicationContext)) {
+                val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
+                LocalAccessibilityService.appendDump(
+                    applicationContext,
+                    "[$ts] [POPUP] CAM ${m.cam.roadName} | ${rounded}m (ct=${m.camCrossTrackM.toInt()}m,cpa=${m.cpaM.toInt()}m,hd=${m.headingDiffDeg.toInt()}°,hits=${m.hits}) | spd=${speedKmh} | shown=$shown (${CameraAlertPopup.lastShowDetail})\n"
                 )
-                if (LocalAccessibilityService.isDiagModeEnabled(applicationContext)) {
-                    val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
-                    LocalAccessibilityService.appendDump(
-                        applicationContext,
-                        "[$ts] [POPUP] CAM ${bestCam.roadName} | ${rounded}m | spd=${speedKmh} | shown=$shown (${CameraAlertPopup.lastShowDetail})\n"
-                    )
-                }
-                speak("전방 약 ${rounded}미터, 시속 ${bestCam.speedLimit}킬로미터 후면 단속카메라입니다.")
             }
+            speak("전방 약 ${rounded}미터, 시속 ${m.cam.speedLimit}킬로미터 후면 단속카메라입니다.")
         }
-        if (aheadInt in 25..115 && speedKmh >= (bestCam.speedLimit - 3).coerceAtLeast(25)) {
-            val prevClose = lastCloseAlertMsByCam[bestCam.id] ?: 0L
-            if (nowMs - prevClose >= 90_000L) {
-                lastCloseAlertMsByCam[bestCam.id] = nowMs
-                playBeep()
-                val shown = CameraAlertPopup.show(
-                    context = this,
-                    roadName = bestCam.roadName,
-                    distanceM = aheadInt,
-                    speedLimit = bestCam.speedLimit,
-                    currentSpeedKmh = speedKmh,
-                    urgent = true,
-                    durationMs = 2_400L
+
+        eval.closeSpeedAlert?.let { m ->
+            playBeep()
+            val shown = CameraAlertPopup.show(
+                context = this,
+                roadName = m.cam.roadName,
+                distanceM = m.alongM,
+                speedLimit = m.cam.speedLimit,
+                currentSpeedKmh = speedKmh,
+                urgent = true,
+                durationMs = 2_400L
+            )
+            if (LocalAccessibilityService.isDiagModeEnabled(applicationContext)) {
+                val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
+                LocalAccessibilityService.appendDump(
+                    applicationContext,
+                    "[$ts] [POPUP] CAM_URGENT ${m.cam.roadName} | ${m.alongM}m (ct=${m.camCrossTrackM.toInt()}m,hd=${m.headingDiffDeg.toInt()}°) | spd=${speedKmh} | shown=$shown (${CameraAlertPopup.lastShowDetail})\n"
                 )
-                if (LocalAccessibilityService.isDiagModeEnabled(applicationContext)) {
-                    val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
-                    LocalAccessibilityService.appendDump(
-                        applicationContext,
-                        "[$ts] [POPUP] CAM_URGENT ${bestCam.roadName} | ${aheadInt}m | spd=${speedKmh} | shown=$shown (${CameraAlertPopup.lastShowDetail})\n"
-                    )
-                }
-                speak("후면 단속 구간입니다. 속도를 줄이세요.")
             }
+            speak("후면 단속 구간입니다. 속도를 줄이세요.")
         }
     }
 
@@ -386,7 +310,7 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
             speak("GPS 위치를 아직 수신하지 못했습니다.")
             return
         }
-        val dirLabel = smoothedHeadingDeg?.let { "${compassKorean(it)} (${it.toInt()}°)" }.orEmpty()
+        val dirLabel = navEngine.getVerifiedHeadingDeg()?.let { "${RearCameraNavEngine.compassKorean(it)} (${it.toInt()}°)" }.orEmpty()
         bgExecutor.execute {
             val label = "라이더 제보 (${SimpleDateFormat("MM/dd HH:mm", Locale.KOREA).format(Date())})"
             val id = db.insertRearCamera(lat, lng, label, dirLabel, 50, "user", "운행 중 원터치 제보")
