@@ -33,6 +33,7 @@ object DeliveryEventPopup {
     private const val PREF_NAME = "delivery_popup_prefs"
     private const val KEY_DURATION_SEC = "popup_duration_sec"
     private const val KEY_ALPHA_PCT = "popup_alpha_pct"
+    private const val KEY_KEEP_OPEN = "popup_keep_open"
     private const val APP_TAG = "웹"
     const val DEFAULT_DURATION_SEC = 5
     const val MIN_DURATION_SEC = 2
@@ -66,6 +67,7 @@ object DeliveryEventPopup {
         val rightLabelColorHex: String,
         val rightValueColorHex: String,
         val durationMs: Long,
+        val keepOpen: Boolean,
         val isDelivery: Boolean
     )
 
@@ -98,6 +100,20 @@ object DeliveryEventPopup {
     }
 
     fun getDurationMs(context: Context): Long = getDurationSec(context) * 1_000L
+
+    fun isKeepOpen(context: Context): Boolean =
+        context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_KEEP_OPEN, false)
+
+    fun setKeepOpen(context: Context, keepOpen: Boolean) {
+        context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_KEEP_OPEN, keepOpen)
+            .apply()
+    }
+
+    fun durationSummaryLabel(context: Context): String =
+        if (isKeepOpen(context)) "계속표시" else "${getDurationSec(context)}초"
 
     fun getAlphaPct(context: Context): Int =
         context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -143,8 +159,9 @@ object DeliveryEventPopup {
             lastShowDetail = "skip:screen_off"
             return false
         }
+        val keepOpen = (durationMs <= 0L) && isKeepOpen(appCtx)
         val effectiveDurationMs = if (durationMs > 0L) durationMs else getDurationMs(appCtx)
-        val protectWindowMs = (effectiveDurationMs - 800L).coerceIn(1_200L, 6_000L)
+        val protectWindowMs = if (keepOpen) 3_500L else (effectiveDurationMs - 800L).coerceIn(1_200L, 6_000L)
         if (activeView != null && activeIsDelivery && System.currentTimeMillis() - activeShownAtMs < protectWindowMs) {
             lastShowDetail = "skip:delivery_protected"
             return false
@@ -216,6 +233,7 @@ object DeliveryEventPopup {
             rightLabelColorHex = "#FCD34D",
             rightValueColorHex = "#FEF3C7",
             durationMs = effectiveDurationMs,
+            keepOpen = keepOpen,
             isDelivery = false
         )
 
@@ -255,6 +273,7 @@ object DeliveryEventPopup {
             lastShowDetail = "skip:no_overlay_perm"
             return false
         }
+        val keepOpen = (durationMs <= 0L) && isKeepOpen(appCtx)
         val effectiveDurationMs = if (durationMs > 0L) durationMs else getDurationMs(appCtx)
 
         val wonFmt = NumberFormat.getNumberInstance(Locale.KOREA)
@@ -332,6 +351,7 @@ object DeliveryEventPopup {
             rightLabelColorHex = "#93C5FD",
             rightValueColorHex = "#E0F2FE",
             durationMs = effectiveDurationMs,
+            keepOpen = keepOpen,
             isDelivery = true
         )
 
@@ -356,7 +376,7 @@ object DeliveryEventPopup {
     }
 
     private fun showOnMain(callerCtx: Context, appCtx: Context, spec: PopupSpec): Boolean {
-        val protectWindowMs = (spec.durationMs - 800L).coerceIn(1_200L, 6_000L)
+        val protectWindowMs = if (spec.keepOpen) 3_500L else (spec.durationMs - 800L).coerceIn(1_200L, 6_000L)
         if (!spec.isDelivery && activeView != null && activeIsDelivery && System.currentTimeMillis() - activeShownAtMs < protectWindowMs) {
             lastShowDetail = "skip:delivery_protected"
             return false
@@ -448,7 +468,7 @@ object DeliveryEventPopup {
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
@@ -471,9 +491,11 @@ object DeliveryEventPopup {
         activeShownAtMs = System.currentTimeMillis()
         lastShowDetail = "ok:$tag"
 
-        val hideRun = Runnable { removeActiveView() }
-        dismissRunnable = hideRun
-        mainHandler.postDelayed(hideRun, spec.durationMs.coerceIn(1_500L, 12_000L))
+        if (!spec.keepOpen) {
+            val hideRun = Runnable { removeActiveView() }
+            dismissRunnable = hideRun
+            mainHandler.postDelayed(hideRun, spec.durationMs.coerceIn(1_500L, 12_000L))
+        }
         return null
     }
 
@@ -622,7 +644,19 @@ object DeliveryEventPopup {
             root.addView(cardsRow)
         }
 
-        // 3) 하단 보조 정보 행
+        // 3) 하단 보조 정보 + 즉시 닫기 [확인] 버튼 행
+        val footerRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(ctx, 9)
+            }
+        }
+
         val subView = TextView(ctx).apply {
             text = spec.subtitle
             setTextColor(Color.parseColor(spec.subColorHex))
@@ -631,13 +665,42 @@ object DeliveryEventPopup {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
             ).apply {
-                topMargin = dp(ctx, 8)
+                marginEnd = dp(ctx, 10)
             }
         }
-        root.addView(subView)
+        footerRow.addView(subView)
+
+        val confirmBtn = TextView(ctx).apply {
+            text = "확인"
+            setTextColor(Color.parseColor(spec.badgeTextHex))
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f)
+            setTypeface(null, Typeface.BOLD)
+            maxLines = 1
+            gravity = Gravity.CENTER
+            minWidth = dp(ctx, 60)
+            minHeight = dp(ctx, 32)
+            setPadding(dp(ctx, 15), dp(ctx, 5), dp(ctx, 15), dp(ctx, 5))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(ctx, 10).toFloat()
+                setColor(Color.parseColor(spec.badgeBgHex))
+            }
+            isClickable = true
+            setOnClickListener {
+                cancelTimers()
+                removeActiveView()
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        footerRow.addView(confirmBtn)
+        root.addView(footerRow)
 
         return root
     }

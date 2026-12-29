@@ -194,7 +194,7 @@ object CameraAlertPopup {
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
@@ -215,9 +215,12 @@ object CameraAlertPopup {
         activeWm = wm
         lastShowDetail = "ok:$tag"
 
-        val hideRun = Runnable { removeActiveView() }
-        dismissRunnable = hideRun
-        mainHandler.postDelayed(hideRun, durationMs.coerceIn(1_200L, 4_500L))
+        val keepOpen = DeliveryEventPopup.isKeepOpen(uiCtx)
+        if (!keepOpen) {
+            val hideRun = Runnable { removeActiveView() }
+            dismissRunnable = hideRun
+            mainHandler.postDelayed(hideRun, durationMs.coerceIn(1_200L, 4_500L))
+        }
         return null
     }
 
@@ -307,6 +310,35 @@ object CameraAlertPopup {
         textCol.addView(subView)
 
         root.addView(textCol)
+
+        val confirmBtn = TextView(ctx).apply {
+            text = "확인"
+            setTextColor(Color.parseColor(if (urgent) "#FFFFFF" else "#0F172A"))
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f)
+            setTypeface(null, Typeface.BOLD)
+            maxLines = 1
+            gravity = Gravity.CENTER
+            minWidth = dp(ctx, 54)
+            minHeight = dp(ctx, 34)
+            setPadding(dp(ctx, 12), dp(ctx, 6), dp(ctx, 12), dp(ctx, 6))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(ctx, 10).toFloat()
+                setColor(Color.parseColor(if (urgent) "#EF4444" else "#F59E0B"))
+            }
+            isClickable = true
+            setOnClickListener {
+                cancelTimers()
+                removeActiveView()
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginStart = dp(ctx, 10)
+            }
+        }
+        root.addView(confirmBtn)
         return root
     }
 

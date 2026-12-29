@@ -181,6 +181,11 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2026-12-29 #123] 알림 팝업 계속 표시(유지) 설정 및 즉시 닫기 `확인` 버튼 추가 (`v2.1.38` · `v1.7.38`)
+- **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{DeliveryEventPopup.kt,CameraAlertPopup.kt,MainActivity.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{DeliveryEventPopup.kt,CameraAlertPopup.kt,MainActivity.kt}},README.md}`, `webmail/README.md`
+- **내용**: 픽업·배달완료·후면단속 팝업 모두에 `FLAG_NOT_TOUCH_MODAL` + 즉시 닫기 **`확인`** 버튼을 추가해 10초 등 타이머가 남아 있어도 `확인`을 누르면 바로 사라지도록 개선. `DeliveryEventPopup.isKeepOpen` 설정 및 `⏱ 팝업 시간·투명도 설정` 내 **📌 확인 누를 때까지 팝업 계속 표시** 스위치·`계속` 프리셋·상태 요약(`계속표시`)을 양쪽 앱 동일 반영.
+- **검증**: 양쪽 앱 팝업 패리티·OPSEC 점검 후 `main` 푸시, GitHub Actions(`.github/workflows/android-release.yml`) 빌드·서명 및 `https://delivery.yhlee.cloud` 자동 게시·APK 무결성 확인.
+
 ### [2026-12-29 #122] 픽업·배달완료 팝업 B안(좌우 2칸 비교형) 개편 및 주문번호별 픽업→완료 거리·시간 추적 (`v2.1.37` · `v1.7.37`)
 - **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,DeliveryEventPopup.kt,LocalAccessibilityService.kt,MainActivity.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,DeliveryEventPopup.kt,RiderAccessibilityService.kt,MainActivity.kt}},README.md}`, `webmail/README.md`
 - **내용**: `RideStateBus` / `RiderRideStateBus`에 주문번호별 독립 추적(`trackedOrders`, 쿠팡 `2771KD` / 배민 `T2IV0000-6DW1`→`#6DW1`)을 구현해 픽업 시 `접수→픽업` 집계 및 픽업 기준점(`pickedUpKm`, `pickedUpDurationSec`)을 스탬프하고, 배달 완료 시 해당 주문번호의 **`픽업→완료` 실배달 거리·소요시간**을 계산. `DeliveryEventPopup`을 **B안(상단 우측 주문번호 칩 + 좌우 2칸 비교 박스: 좌 직전 구간 / 우 주문번호별 거리·시간)**으로 전면 개편하고 완료 배너 업그레이드 및 설정 미리보기까지 양쪽 앱 동일 반영.

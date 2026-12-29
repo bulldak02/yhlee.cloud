@@ -34,6 +34,10 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-29 #52] `v2.1.38` (`versionCode 52`) 팝업 계속 표시(유지) 설정 및 즉시 닫기 `확인` 버튼 추가
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{DeliveryEventPopup.kt,CameraAlertPopup.kt,MainActivity.kt}}`
+- **내용**: 픽업·배달완료(`DeliveryEventPopup`) 및 후면단속(`CameraAlertPopup`) 팝업에 `FLAG_NOT_TOUCH_MODAL`을 적용하고 우측 **`확인`** 버튼을 추가해, 타이머(2~10초) 동작 중이라도 `확인`을 누르면 즉시 닫히도록 개선(팝업 바깥 영역 터치는 기존처럼 배달앱으로 그대로 통과). `⏱ 팝업 시간·투명도 설정`에 **📌 확인 누를 때까지 팝업 계속 표시** 스위치와 `계속` 프리셋을 추가해 자동 닫힘 없이 유지 가능.
+
 ### [2026-12-29 #51] `v2.1.37` (`versionCode 51`) 팝업 B안(좌우 2칸 비교형) 개편 및 주문번호별 픽업→완료 거리·시간 추적
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,DeliveryEventPopup.kt,LocalAccessibilityService.kt,MainActivity.kt}}`
 - **내용**: 픽업·배달완료 팝업을 **B안(상단 우측 주문번호 칩 `#2771KD`/`#6DW1` + 중간 좌우 2칸 비교 카드)**으로 개편. 좌측 칸은 기존 구간별 GPS 거리·순수 이동시간(`콜→픽업`·`픽업→픽업`·`픽업→배달`·`배달→배달`)을 유지하고, 우측 칸은 기존 배치 총거리 대신 **주문번호별 독립 추적(`RideStateBus.trackedOrders`)**으로 픽업 시 `접수→픽업`, 배달완료 시 **`픽업→완료` 실배달 거리·소요시간**을 표시(주문번호 미감지 시 기존 총거리 자동 폴백). 다건 완료 배너·지도 수입 증가 업그레이드 경로 및 미리보기에도 주문번호 표시 연동.
