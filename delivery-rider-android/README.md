@@ -36,6 +36,10 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-29 #62] `v1.7.45` (`versionCode 64`) 사이클 제시 금액 vs 실정산 합계 불일치 감지 · `삐용삐용삐용` 사이렌 경고음
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,DeliveryEventPopup.kt,RiderAccessibilityService.kt,MainActivity.kt}}`
+- **내용**: `delivery-ledger-android` `v2.1.44`와 동일 패리티로 배민/쿠팡 콜 제안 금액 자동 추출(묶음·중간 추가 콜 합산·후속 콜 자동 이관), 사이클 완료 시 제시 합계 vs 실정산 합계 불일치 감지(지연 업그레이드 포함), `AudioTrack` 3연속 **`삐용삐용삐용`** 경고음 + 차액 강조 팝업 + `금액차이` 로그(웹 자동 동기화) 및 설정 테스트 버튼 추가.
+
 ### [2026-12-29 #61] `v1.7.44` (`versionCode 63`) 앱 화면 캡처 허용 (`FLAG_SECURE` 제거)
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/MainActivity.kt}`
 - **내용**: `MainActivity.onCreate()`에 걸려 있던 `WindowManager.LayoutParams.FLAG_SECURE`를 제거해 앱 화면 스크린샷·화면 녹화를 자유롭게 할 수 있도록 허용 (`delivery-ledger-android`는 이미 미설정).

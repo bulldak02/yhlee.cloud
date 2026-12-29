@@ -90,6 +90,12 @@ class RiderAccessibilityService : AccessibilityService() {
     private var lastDeliveryPopupCycleDurSec: Long = -1L
     private var lastDeliveryPopupCycleNextAnchored: Boolean = false
     private var lastDeliveryPopupCycleFeeWon: Int = 0
+    private var lastDeliveryPopupCycleExpectedFeeWon: Int = 0
+    private var cachedOfferPlatform: String = ""
+    private var cachedOfferFeeWon: Int = 0
+    private var cachedOfferOrders: Int = 1
+    private var cachedOfferSeenAtMs: Long = 0L
+    private var cachedOfferPrevOrderCode: String = ""
     private var lastCoupangTodayMapDate: String = ""
     private var lastCoupangTodayMapPay: Int = 0
     private var lastWaitingDiagDumpAtMs: Long = 0L
@@ -650,10 +656,30 @@ class RiderAccessibilityService : AccessibilityService() {
         val isPhotoStep = compact.contains("사진") || compact.contains("촬영")
         val isQrStep = isQrPickupActionText(compact)
 
-        if (compact in setOf("주문수락", "배차수락", "모두수락", "콜수락", "수락하기", "수락후경로변경") ||
+        if (compact in setOf("거절", "거절하기", "모두거절", "배차거절", "콜거절")) {
+            cachedOfferFeeWon = 0
+            cachedOfferSeenAtMs = 0L
+            cachedOfferPrevOrderCode = ""
+        }
+        if (compact in setOf("주문수락", "배차수락", "모두수락", "콜수락", "수락하기", "수락후경로변경", "배달수락") ||
+            compact.endsWith("모두수락") ||
+            compact.endsWith("건수락") ||
             (compact.length <= 12 && compact.contains("배차수락"))
         ) {
-            RiderRideStateBus.markCallAccepted(label)
+            val nowMs = System.currentTimeMillis()
+            val useCached = cachedOfferPlatform == label &&
+                cachedOfferFeeWon > 0 &&
+                (nowMs - cachedOfferSeenAtMs) <= 60_000L
+            val offerFee = if (useCached) cachedOfferFeeWon else 0
+            val offerOrd = if (useCached) cachedOfferOrders else 1
+            cachedOfferFeeWon = 0
+            cachedOfferSeenAtMs = 0L
+            cachedOfferPrevOrderCode = ""
+            RiderRideStateBus.markCallAccepted(label, offerFee, offerOrd)
+            if (offerFee > 0 && isDiagModeEnabled(applicationContext)) {
+                val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
+                appendDump(applicationContext, "[$ts] [OFFER_ACCEPT][웹] $label | fee=${offerFee}원 | orders=$offerOrd\n")
+            }
         }
         if (compact == "촬영" ||
             (isPhotoStep && (compact.contains("전달") || compact.contains("배달"))) ||
@@ -855,6 +881,9 @@ class RiderAccessibilityService : AccessibilityService() {
             cleanJoined.contains("앱에서 직접 배정 취소") ||
             cleanJoined.contains("주문을 취소했습니다")
         if (isCancelNotice) {
+            cachedOfferFeeWon = 0
+            cachedOfferSeenAtMs = 0L
+            cachedOfferPrevOrderCode = ""
             if (currentOrderCode.isNotBlank()) {
                 RiderRideStateBus.removeTrackedOrder(label, currentOrderCode)
             }
@@ -889,6 +918,8 @@ class RiderAccessibilityService : AccessibilityService() {
         // 반드시 단독 줄(정확 일치) 또는 짧은 수락·거절 버튼 조합만 판별한다.
         val isOfferPopup = cleanLines.any { line ->
             line in OFFER_BUTTON_EXACT_LINES ||
+                line == "주문 수락" ||
+                line == "수락 후 경로 변경" ||
                 line.endsWith("모두 수락") ||
                 line.startsWith("배차 수락,") ||
                 line.startsWith("배차수락,")
@@ -896,7 +927,56 @@ class RiderAccessibilityService : AccessibilityService() {
             cleanLines.any { it == "거절" || it == "거절하기" } &&
                 cleanLines.any { it.length <= 16 && it.contains("수락") }
         )
-        if (isOfferPopup) return
+        if (isOfferPopup) {
+            val (offerFee, offerOrd) = extractOfferFeeAndOrders(pkg, cleanLines)
+            if (offerFee < 0) {
+                cachedOfferFeeWon = 0
+                cachedOfferSeenAtMs = 0L
+                cachedOfferPrevOrderCode = ""
+            } else if (offerFee > 0) {
+                val nowMs = System.currentTimeMillis()
+                if (cachedOfferFeeWon == 0 || (nowMs - cachedOfferSeenAtMs) > 25_000L) {
+                    cachedOfferPrevOrderCode = lastSeenOrderCode
+                }
+                cachedOfferPlatform = label
+                cachedOfferFeeWon = offerFee
+                cachedOfferOrders = offerOrd.coerceAtLeast(1)
+                cachedOfferSeenAtMs = nowMs
+            }
+            return
+        }
+
+        // 수락 버튼 클릭 이벤트가 누락된 경우(슬라이드/커스텀 뷰) 새 주문 화면 진입 시 최근 제안 금액 자동 확정
+        if (cachedOfferFeeWon > 0 && cachedOfferPlatform == label) {
+            val nowMs = System.currentTimeMillis()
+            val ageMs = nowMs - cachedOfferSeenAtMs
+            if (ageMs > 20_000L) {
+                cachedOfferFeeWon = 0
+                cachedOfferSeenAtMs = 0L
+                cachedOfferPrevOrderCode = ""
+            } else {
+                val curPhaseNow = RiderRideStateBus.snapshot().phase
+                val newOrderEntered = currentOrderCode.isNotBlank() &&
+                    currentOrderCode != cachedOfferPrevOrderCode &&
+                    currentOrderCode != lastCompletedOrderCode &&
+                    !isOrderAlreadyPickedUp(label, currentOrderCode)
+                val firstCallEntered = curPhaseNow == RiderPhase.WAIT_CALL &&
+                    (ctas.any { it.kind == CtaKind.ARRIVE_STORE || it.kind == CtaKind.PICKUP_COMPLETE } ||
+                        cleanLines.any { it in ACTIVE_ORDER_EXACT_LINES })
+                if (newOrderEntered || firstCallEntered) {
+                    val offerFee = cachedOfferFeeWon
+                    val offerOrd = cachedOfferOrders
+                    cachedOfferFeeWon = 0
+                    cachedOfferSeenAtMs = 0L
+                    cachedOfferPrevOrderCode = ""
+                    RiderRideStateBus.markCallAccepted(label, offerFee, offerOrd)
+                    if (isDiagModeEnabled(applicationContext)) {
+                        val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
+                        appendDump(applicationContext, "[$ts] [OFFER_ACCEPT_AUTO][웹] $label | fee=${offerFee}원 | orders=$offerOrd | ord=$currentOrderCode\n")
+                    }
+                }
+            }
+        }
 
         // 수락 확정 이후 활성 주문 화면에 등장한 주문번호는 주문별 추적 맵에 즉시 등록
         if (currentOrderCode.isNotBlank()) {
@@ -1582,12 +1662,13 @@ class RiderAccessibilityService : AccessibilityService() {
             lastDeliveryPopupCycleDistKm = outcome.cycleDistanceKm
             lastDeliveryPopupCycleDurSec = outcome.cycleDurationSec
             lastDeliveryPopupCycleNextAnchored = outcome.cycleNextAnchored
-            val cycleTotalFeeWon = if (feeWon > 0) {
+            val feeStatus = if (feeWon > 0) {
                 RiderRideStateBus.recordDeliveryFeeForCycle(feeWon, outcome.cycleCompleted, outcome.cycleSeq)
             } else {
-                RiderRideStateBus.getCycleFeeWon(outcome.cycleCompleted, outcome.cycleSeq)
+                RiderRideStateBus.getCycleFeeStatus(outcome.cycleCompleted, outcome.cycleSeq)
             }
-            lastDeliveryPopupCycleFeeWon = cycleTotalFeeWon
+            lastDeliveryPopupCycleFeeWon = feeStatus.actualFeeWon
+            lastDeliveryPopupCycleExpectedFeeWon = feeStatus.expectedFeeWon
             val shown = DeliveryEventPopup.showDeliveryComplete(
                 context = this,
                 platformLabel = platformLabel,
@@ -1612,8 +1693,13 @@ class RiderAccessibilityService : AccessibilityService() {
                 cycleDistanceKm = outcome.cycleDistanceKm,
                 cycleDurationSec = outcome.cycleDurationSec,
                 cycleNextAnchored = outcome.cycleNextAnchored,
-                cycleFeeWon = cycleTotalFeeWon
+                cycleFeeWon = feeStatus.actualFeeWon,
+                cycleExpectedFeeWon = if (feeStatus.isMismatch) feeStatus.expectedFeeWon else 0,
+                playMismatchSiren = feeStatus.shouldPlaySiren
             )
+            if (feeStatus.shouldPlaySiren) {
+                logCycleFeeMismatch(platformLabel, outcome.cycleSeq, outcome.cycleOrders, feeStatus.expectedFeeWon, feeStatus.actualFeeWon)
+            }
             if (outcome.cycleCompleted && outcome.cycleOrders > 0) {
                 logCycleCompleted(
                     platformLabel = platformLabel,
@@ -1623,7 +1709,7 @@ class RiderAccessibilityService : AccessibilityService() {
                     cycleDurationSec = outcome.cycleDurationSec,
                     startClock = outcome.cycleStartClock,
                     nextAnchored = outcome.cycleNextAnchored,
-                    cycleFeeWon = cycleTotalFeeWon
+                    cycleFeeWon = feeStatus.actualFeeWon
                 )
             }
             if (isDiagModeEnabled(applicationContext)) {
@@ -1656,11 +1742,13 @@ class RiderAccessibilityService : AccessibilityService() {
             if (canUpgrade) {
                 lastDeliveryPopupHadFee = true
                 lastDeliveryPopupFeeSig = feeSig
-                lastDeliveryPopupCycleFeeWon = RiderRideStateBus.recordDeliveryFeeForCycle(
+                val feeStatus = RiderRideStateBus.recordDeliveryFeeForCycle(
                     feeWon = feeWon,
                     isCompletedCycle = lastDeliveryPopupCycleCompleted,
                     completedCycleSeq = lastDeliveryPopupCycleSeq
                 )
+                lastDeliveryPopupCycleFeeWon = feeStatus.actualFeeWon
+                lastDeliveryPopupCycleExpectedFeeWon = feeStatus.expectedFeeWon
                 val orders = lastDeliveryPopupOrders.coerceAtLeast(RiderRideStateBus.snapshot().completedOrders)
                 val shown = DeliveryEventPopup.showDeliveryComplete(
                     context = this,
@@ -1686,8 +1774,13 @@ class RiderAccessibilityService : AccessibilityService() {
                     cycleDistanceKm = lastDeliveryPopupCycleDistKm,
                     cycleDurationSec = lastDeliveryPopupCycleDurSec,
                     cycleNextAnchored = lastDeliveryPopupCycleNextAnchored,
-                    cycleFeeWon = lastDeliveryPopupCycleFeeWon
+                    cycleFeeWon = feeStatus.actualFeeWon,
+                    cycleExpectedFeeWon = if (feeStatus.isMismatch) feeStatus.expectedFeeWon else 0,
+                    playMismatchSiren = feeStatus.shouldPlaySiren
                 )
+                if (feeStatus.shouldPlaySiren) {
+                    logCycleFeeMismatch(platformLabel, lastDeliveryPopupCycleSeq, lastDeliveryPopupCycleOrders, feeStatus.expectedFeeWon, feeStatus.actualFeeWon)
+                }
                 if (isDiagModeEnabled(applicationContext)) {
                     val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
                     appendDump(applicationContext, "[$ts] [POPUP][웹] DELIVER_UPGRADE $platformLabel | fee=${feeWon}원 | orders=$orders | shown=$shown (${DeliveryEventPopup.lastShowDetail})\n")
@@ -1743,11 +1836,13 @@ class RiderAccessibilityService : AccessibilityService() {
                 delta in 1_000..50_000
             ) {
                 lastDeliveryPopupHadFee = true
-                lastDeliveryPopupCycleFeeWon = RiderRideStateBus.recordDeliveryFeeForCycle(
+                val feeStatus = RiderRideStateBus.recordDeliveryFeeForCycle(
                     feeWon = delta,
                     isCompletedCycle = lastDeliveryPopupCycleCompleted,
                     completedCycleSeq = lastDeliveryPopupCycleSeq
                 )
+                lastDeliveryPopupCycleFeeWon = feeStatus.actualFeeWon
+                lastDeliveryPopupCycleExpectedFeeWon = feeStatus.expectedFeeWon
                 val orders = lastDeliveryPopupOrders.coerceAtLeast(RiderRideStateBus.snapshot().completedOrders)
                 DeliveryEventPopup.showDeliveryComplete(
                     context = this,
@@ -1773,8 +1868,13 @@ class RiderAccessibilityService : AccessibilityService() {
                     cycleDistanceKm = lastDeliveryPopupCycleDistKm,
                     cycleDurationSec = lastDeliveryPopupCycleDurSec,
                     cycleNextAnchored = lastDeliveryPopupCycleNextAnchored,
-                    cycleFeeWon = lastDeliveryPopupCycleFeeWon
+                    cycleFeeWon = feeStatus.actualFeeWon,
+                    cycleExpectedFeeWon = if (feeStatus.isMismatch) feeStatus.expectedFeeWon else 0,
+                    playMismatchSiren = feeStatus.shouldPlaySiren
                 )
+                if (feeStatus.shouldPlaySiren) {
+                    logCycleFeeMismatch("쿠팡", lastDeliveryPopupCycleSeq, lastDeliveryPopupCycleOrders, feeStatus.expectedFeeWon, feeStatus.actualFeeWon)
+                }
             }
         }
     }
@@ -1850,6 +1950,109 @@ class RiderAccessibilityService : AccessibilityService() {
             compact.contains("전달확인") ||
             compact == "밀어서전달" ||
             compact == "밀어서배달"
+    }
+
+    /**
+     * 배민커넥트·쿠팡이츠 콜 제안 팝업에서 제시된 합계 배달료와 주문 건수를 추출한다.
+     * - 반환 feeWon < 0: 취소/거절 화면(캐시 초기화), 0: 상세화면 등 금액 미표시(기존 캐시 유지), > 0: 제안 합계 금액.
+     */
+    private fun extractOfferFeeAndOrders(pkg: String, cleanLines: List<String>): Pair<Int, Int> {
+        if (pkg == PKG_BAEMIN) {
+            if (cleanLines.any { it.contains("배차 취소되었습니다") || it == "거절됨" }) {
+                return -1 to 0
+            }
+            val orders = cleanLines.firstNotNullOfOrNull { line ->
+                Regex("""(\d+)\s*건\s*모두\s*수락""").find(line)?.groupValues?.get(1)?.toIntOrNull()
+            } ?: 1
+            val totIdx = cleanLines.indexOfFirst { it == "총 합계" || it == "총합계" || it.startsWith("총 합계 ") }
+            if (totIdx >= 0) {
+                for (j in totIdx..minOf(cleanLines.lastIndex, totIdx + 2)) {
+                    val v = WON_REGEX.find(cleanLines[j])?.groupValues?.get(1)?.replace(",", "")?.toIntOrNull()
+                    if (v != null && v in 1_000..150_000) return v to orders
+                }
+            }
+            var sum = 0
+            var foundCnt = 0
+            for (i in cleanLines.indices) {
+                val l = cleanLines[i]
+                if ((l == "배달료" || l.startsWith("배달료 ")) &&
+                    !l.contains("산정") && !l.contains("기준") && !l.contains("합계") && !l.contains("취소")
+                ) {
+                    val sameWon = WON_REGEX.find(l)?.groupValues?.get(1)?.replace(",", "")?.toIntOrNull()
+                    val nextLine = cleanLines.getOrNull(i + 1).orEmpty()
+                    val nextWon = if (nextLine.contains("취소")) null else {
+                        WON_REGEX.find(nextLine)?.groupValues?.get(1)?.replace(",", "")?.toIntOrNull()
+                    }
+                    val fee = sameWon ?: nextWon
+                    if (fee != null && fee in 1_000..150_000) {
+                        sum += fee
+                        foundCnt++
+                    }
+                }
+            }
+            if (sum in 1_000..150_000) return sum to maxOf(orders, foundCnt)
+            return 0 to 0
+        }
+
+        if (cleanLines.contains("주문 상세") && !cleanLines.any { it.contains("배달거리") || it == "즉시배정" }) {
+            return 0 to 0
+        }
+        val orders = cleanLines.firstNotNullOfOrNull { line ->
+            Regex("""주문\s*(\d+)\s*건""").find(line)?.groupValues?.get(1)?.toIntOrNull()
+        } ?: 1
+        val stopIdx = cleanLines.indexOfFirst { it.contains("배달거리") || Regex("""주문\s*\d+\s*건""").containsMatchIn(it) }
+        val limitIdx = if (stopIdx > 0) stopIdx else cleanLines.size
+        for (i in 0 until limitIdx) {
+            val l = cleanLines[i].trim()
+            if (l.contains("주문금액") || l.contains("메뉴금액") || l.contains("결제금액") ||
+                l.contains("부스터") || l.contains("최대") || l.contains("미션") || l.contains("프로모션") ||
+                l.contains("+") || l.contains("~") || l.contains("원/건")
+            ) continue
+            val prev = cleanLines.getOrNull(i - 1).orEmpty()
+            if (prev.contains("주문금액") || prev.contains("메뉴금액") || prev.contains("결제금액")) continue
+            val m = Regex("""^(\d{1,3}(?:,\d{3})+|\d{4,6})\s*원$""").find(l) ?: continue
+            val v = m.groupValues[1].replace(",", "").toIntOrNull() ?: continue
+            if (v in 1_000..150_000) return v to orders
+        }
+        return 0 to 0
+    }
+
+    private fun logCycleFeeMismatch(
+        platformLabel: String,
+        cycleSeq: Int,
+        cycleOrders: Int,
+        expectedWon: Int,
+        actualWon: Int
+    ) {
+        val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.KOREA).format(Date())
+        val diff = actualWon - expectedWon
+        val sign = if (diff > 0) "+" else "-"
+        val diffStr = String.format(Locale.KOREA, "%,d", kotlin.math.abs(diff))
+        val expStr = String.format(Locale.KOREA, "%,d", expectedWon)
+        val actStr = String.format(Locale.KOREA, "%,d", actualWon)
+        val msg = "$platformLabel: 🚨 사이클 #$cycleSeq (${cycleOrders}건) 금액 차이 ${sign}${diffStr}원 (제시 ${expStr}원 → 실정산 ${actStr}원)"
+        executor.execute {
+            runCatching {
+                QueueDbHelper(applicationContext).addLog(
+                    category = "금액차이",
+                    status = "warn",
+                    message = msg,
+                    createdAt = ts,
+                    platform = platformLabel,
+                    cycleSeq = cycleSeq,
+                    cycleOrders = cycleOrders
+                )
+                dispatchActivityLogToWeb(
+                    category = "금액차이",
+                    platform = platformLabel,
+                    status = "warn",
+                    message = msg,
+                    occurredAt = ts,
+                    cycleSeq = cycleSeq,
+                    cycleOrders = cycleOrders
+                )
+            }
+        }
     }
 
     private fun logPhaseChange(platformLabel: String, message: String) {
@@ -2272,11 +2475,13 @@ class RiderAccessibilityService : AccessibilityService() {
                         delta in 1_000..50_000
                     ) {
                         lastDeliveryPopupHadFee = true
-                        lastDeliveryPopupCycleFeeWon = RiderRideStateBus.recordDeliveryFeeForCycle(
+                        val feeStatus = RiderRideStateBus.recordDeliveryFeeForCycle(
                             feeWon = delta,
                             isCompletedCycle = lastDeliveryPopupCycleCompleted,
                             completedCycleSeq = lastDeliveryPopupCycleSeq
                         )
+                        lastDeliveryPopupCycleFeeWon = feeStatus.actualFeeWon
+                        lastDeliveryPopupCycleExpectedFeeWon = feeStatus.expectedFeeWon
                         val orders = lastDeliveryPopupOrders.coerceAtLeast(RiderRideStateBus.snapshot().completedOrders)
                         DeliveryEventPopup.showDeliveryComplete(
                             context = this,
@@ -2302,8 +2507,13 @@ class RiderAccessibilityService : AccessibilityService() {
                             cycleDistanceKm = lastDeliveryPopupCycleDistKm,
                             cycleDurationSec = lastDeliveryPopupCycleDurSec,
                             cycleNextAnchored = lastDeliveryPopupCycleNextAnchored,
-                            cycleFeeWon = lastDeliveryPopupCycleFeeWon
+                            cycleFeeWon = feeStatus.actualFeeWon,
+                            cycleExpectedFeeWon = if (feeStatus.isMismatch) feeStatus.expectedFeeWon else 0,
+                            playMismatchSiren = feeStatus.shouldPlaySiren
                         )
+                        if (feeStatus.shouldPlaySiren) {
+                            logCycleFeeMismatch("배민", lastDeliveryPopupCycleSeq, lastDeliveryPopupCycleOrders, feeStatus.expectedFeeWon, feeStatus.actualFeeWon)
+                        }
                     }
                 }
                 syncBaeminFromMapTodayIncome(todayStr, pay, nowMs)

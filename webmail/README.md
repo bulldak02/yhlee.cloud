@@ -181,6 +181,11 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2026-12-29 #130] 사이클 제시 금액 vs 완료 합계 불일치 감지 · `삐용삐용삐용` 사이렌 경고음 (`v2.1.44` · `v1.7.45`)
+- **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,DeliveryEventPopup.kt,LocalAccessibilityService.kt,MainActivity.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,DeliveryEventPopup.kt,RiderAccessibilityService.kt,MainActivity.kt}},README.md}`, `webmail/README.md`
+- **내용**: 배민(`총 합계`/`배달료`/`N건 모두 수락`)·쿠팡(`즉시배정` 상단 합계/`수락 후 경로 변경` 중간 추가 콜/`주문 상세` 캐시 유지) 콜 제안 금액을 수락 시 자동 기록하고, 중간 픽업 합류 콜은 현재 사이클 예상 합계에 합산·후속 콜은 다음 사이클 예상 합계로 자동 이관(`deferredOfferFees`). 사이클 완료 시 전체 건의 실제 합계(지연 배달료 업그레이드 포함)와 제시 합계가 다르면 `AudioTrack` 3연속 **`삐용삐용삐용`** 사이렌 경고음 + 팝업 차액 강조 경고(`🚨 금액 차이 ±X,XXX원 (제시 → 실정산)`) + `금액차이` 활동 로그(웹 연동 앱은 웹 동기화 포함)를 발동하며, 차이가 없으면 기존 일반 팝업으로 진행. 설정 내 `🚨 금액차이 경고음 테스트` 버튼 추가.
+- **검증**: 양쪽 앱 `DeliveryEventPopup` 패리티·OPSEC 점검 후 `main` 푸시, GitHub Actions(`.github/workflows/android-release.yml`) 빌드·서명 및 자동 게시·APK 무결성 확인.
+
 ### [2026-12-29 #129] 웹 연동 앱 화면 캡처 허용 (`FLAG_SECURE` 제거 · `v1.7.44`)
 - **변경 파일**: `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/MainActivity.kt},README.md}`, `webmail/README.md`
 - **내용**: `delivery-rider-android`의 `MainActivity`에 적용돼 있던 `WindowManager.LayoutParams.FLAG_SECURE`를 제거해 앱 화면 스크린샷 및 화면 녹화가 가능하도록 변경 (`delivery-ledger-android`는 기존에도 미적용).

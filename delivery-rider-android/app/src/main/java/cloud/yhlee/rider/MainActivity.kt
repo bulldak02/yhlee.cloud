@@ -2777,6 +2777,44 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        val btnTestMismatch = Button(this).apply {
+            text = "🚨 금액차이 경고음(삐용삐용삐용) 테스트"
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            backgroundTintList = ColorStateList.valueOf(Color.parseColor("#DC2626"))
+            setOnClickListener {
+                val ok = DeliveryEventPopup.showDeliveryComplete(
+                    context = this@MainActivity,
+                    platformLabel = "쿠팡",
+                    feeWon = 4390,
+                    completedOrders = 12,
+                    storeName = "샘플 치킨점",
+                    batchDistanceKm = 4.5,
+                    batchOrders = 2,
+                    legDistanceKm = 1.3,
+                    legLabel = "배달→배달",
+                    isBatchFinal = true,
+                    legDurationSec = 230L,
+                    batchDurationSec = 1070L,
+                    orderCode = "2771KD",
+                    orderDistanceKm = 2.9,
+                    orderDurationSec = 550L,
+                    cycleCompleted = true,
+                    cycleSeq = 1,
+                    cycleOrders = 2,
+                    cycleDistanceKm = 5.4,
+                    cycleDurationSec = 1270L,
+                    cycleNextAnchored = false,
+                    cycleFeeWon = 8190,
+                    cycleExpectedFeeWon = 8890,
+                    playMismatchSiren = true
+                )
+                if (!ok) {
+                    toast("팝업 표시 실패 (${DeliveryEventPopup.lastShowDetail}) · '다른 앱 위에 표시' 권한을 확인해 주세요.")
+                }
+            }
+        }
+
         box.addView(swKeepOpen)
         box.addView(tvKeepHint)
         box.addView(tvDur)
@@ -2786,6 +2824,7 @@ class MainActivity : AppCompatActivity() {
         box.addView(seekAlpha)
         box.addView(alphaPresetRow)
         box.addView(btnTest)
+        box.addView(btnTestMismatch)
 
         val scroll = android.widget.ScrollView(this).apply { addView(box) }
         AlertDialog.Builder(this)

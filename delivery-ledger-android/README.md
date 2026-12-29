@@ -34,6 +34,13 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-29 #58] `v2.1.44` (`versionCode 58`) 사이클 제시 금액 vs 실정산 합계 불일치 감지 · `삐용삐용삐용` 사이렌 경고음
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,DeliveryEventPopup.kt,LocalAccessibilityService.kt,MainActivity.kt}}`
+- **내용**:
+  - 배민(`총 합계`·`배달료`, `2건 모두 수락` 포함)·쿠팡(`즉시배정` 상단 합계·`수락 후 경로 변경` 중간 추가 콜, `주문 상세` 진입 시 캐시 유지) 콜 제안 금액을 수락 시 자동 기록(`extractOfferFeeAndOrders`).
+  - 중간 추가 콜 처리(`deferredOfferFees`): 보유 주문 완료 전 픽업 합류 시 현재 사이클 예상 합계에 자동 합산, 앞 건 모두 완료 후 진행되는 후속 콜은 다음 사이클 예상 합계로 자동 이관(주문 취소 시 오경보 차단).
+  - 사이클 완료 시 모든 건의 실제 배달료(지연 업그레이드 포함) 합계와 제시 합계가 다르면 `AudioTrack` PCM 3연속 **`삐용삐용삐용`** 경고음 재생 + 팝업 차액 강조 배너(`🚨 금액 차이 ±X,XXX원 (제시 → 실정산)`) + `금액차이` 활동 로그 기록. 차이가 없으면 기존과 동일하게 일반 팝업 표시.
+
 ### [2026-12-29 #57] `v2.1.43` (`versionCode 57`) 배달 완료 팝업 사이클 박스 확대·거리/시간 색상 강조 및 사이클 합계 금액 표시
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,DeliveryEventPopup.kt,LocalAccessibilityService.kt,MainActivity.kt}}`
 - **내용**:

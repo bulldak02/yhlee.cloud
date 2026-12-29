@@ -65,6 +65,14 @@ data class RiderPhaseOutcome(
     val cycleStartClock: String = ""
 )
 
+data class CycleFeeStatus(
+    val actualFeeWon: Int = 0,
+    val expectedFeeWon: Int = 0,
+    val diffWon: Int = 0,
+    val isMismatch: Boolean = false,
+    val shouldPlaySiren: Boolean = false
+)
+
 data class LiveRiderSnapshot(
     val isRunning: Boolean,
     val phase: RiderPhase,
@@ -157,15 +165,59 @@ object RiderRideStateBus {
     private var cycleStartKm: Double = 0.0
     private var cycleStartDurationSec: Long = 0L
     private var cycleStartClockText: String = ""
+    private data class AcceptedOfferFee(
+        val feeWon: Int,
+        var remainingPickups: Int,
+        val acceptedAtMs: Long
+    )
+
     private var cycleInBagCount: Int = 0
     private var cycleDeliveredCount: Int = 0
     private var cyclePendingNextStart: Boolean = false
     private var cycleFeeWon: Int = 0
+    private var cycleExpectedFeeWon: Int = 0
+    private var cycleFeeKnownCount: Int = 0
+    private var cycleExpectedInvalidated: Boolean = false
     private var lastCompletedCycleSeq: Int = 0
     private var lastCompletedCycleFeeWon: Int = 0
+    private var lastCompletedCycleExpectedFeeWon: Int = 0
+    private var lastCompletedCycleOrders: Int = 0
+    private var lastCompletedCycleFeeKnownCount: Int = 0
+    private var lastCompletedCycleInvalidated: Boolean = false
+    private var lastAlertedMismatchCycleSeq: Int = 0
+    private val deferredOfferFees = ArrayDeque<AcceptedOfferFee>()
 
     private fun currentClockHHmm(): String =
         SimpleDateFormat("HH:mm", Locale.KOREA).format(Date())
+
+    private fun pruneStaleDeferredOffersLocked(nowMs: Long = System.currentTimeMillis()) {
+        while (deferredOfferFees.isNotEmpty() && nowMs - deferredOfferFees.first().acceptedAtMs > 45 * 60_000L) {
+            deferredOfferFees.removeFirst()
+        }
+    }
+
+    private fun absorbOneDeferredOfferIntoCycleLocked() {
+        pruneStaleDeferredOffersLocked()
+        val head = deferredOfferFees.firstOrNull() ?: return
+        if (head.feeWon > 0) {
+            cycleExpectedFeeWon += head.feeWon
+        }
+        if (head.remainingPickups > 1) {
+            deferredOfferFees.removeFirst()
+            deferredOfferFees.addFirst(AcceptedOfferFee(0, head.remainingPickups - 1, head.acceptedAtMs))
+        } else {
+            deferredOfferFees.removeFirst()
+        }
+    }
+
+    private fun drainDeferredOffersIntoNewCycleLocked() {
+        pruneStaleDeferredOffersLocked()
+        var sum = 0
+        while (deferredOfferFees.isNotEmpty()) {
+            sum += deferredOfferFees.removeFirst().feeWon
+        }
+        cycleExpectedFeeWon = sum
+    }
 
     private fun ensureCycleStartedLocked() {
         if (!cycleActive) {
@@ -177,6 +229,9 @@ object RiderRideStateBus {
             cycleDeliveredCount = 0
             cyclePendingNextStart = false
             cycleFeeWon = 0
+            cycleExpectedFeeWon = 0
+            cycleFeeKnownCount = 0
+            cycleExpectedInvalidated = false
         }
     }
 
@@ -189,6 +244,9 @@ object RiderRideStateBus {
         cycleDeliveredCount = 0
         cyclePendingNextStart = true
         cycleFeeWon = 0
+        cycleFeeKnownCount = 0
+        cycleExpectedInvalidated = false
+        drainDeferredOffersIntoNewCycleLocked()
     }
 
     private fun resetCycleLocked() {
@@ -200,27 +258,69 @@ object RiderRideStateBus {
         cycleDeliveredCount = 0
         cyclePendingNextStart = false
         cycleFeeWon = 0
+        cycleExpectedFeeWon = 0
+        cycleFeeKnownCount = 0
+        cycleExpectedInvalidated = false
+        deferredOfferFees.clear()
     }
 
-    fun recordDeliveryFeeForCycle(feeWon: Int, isCompletedCycle: Boolean, completedCycleSeq: Int): Int = synchronized(lock) {
+    fun recordDeliveryFeeForCycle(feeWon: Int, isCompletedCycle: Boolean, completedCycleSeq: Int): CycleFeeStatus = synchronized(lock) {
         val add = feeWon.coerceAtLeast(0)
         if (isCompletedCycle) {
             if (completedCycleSeq > 0 && completedCycleSeq == lastCompletedCycleSeq) {
-                lastCompletedCycleFeeWon += add
-                return@synchronized lastCompletedCycleFeeWon
+                if (add > 0) {
+                    lastCompletedCycleFeeWon += add
+                    lastCompletedCycleFeeKnownCount += 1
+                }
+                val actual = lastCompletedCycleFeeWon
+                val expected = if (lastCompletedCycleInvalidated) 0 else lastCompletedCycleExpectedFeeWon
+                val allKnown = lastCompletedCycleOrders > 0 && lastCompletedCycleFeeKnownCount >= lastCompletedCycleOrders
+                val mismatch = allKnown && expected > 0 && actual > 0 && actual != expected
+                val shouldSiren = mismatch && lastAlertedMismatchCycleSeq != completedCycleSeq
+                if (shouldSiren) {
+                    lastAlertedMismatchCycleSeq = completedCycleSeq
+                }
+                return@synchronized CycleFeeStatus(
+                    actualFeeWon = actual,
+                    expectedFeeWon = expected,
+                    diffWon = if (mismatch) actual - expected else 0,
+                    isMismatch = mismatch,
+                    shouldPlaySiren = shouldSiren
+                )
             }
-            return@synchronized add
+            return@synchronized CycleFeeStatus(actualFeeWon = add)
         }
-        cycleFeeWon += add
-        cycleFeeWon
+        if (add > 0) {
+            cycleFeeWon += add
+            cycleFeeKnownCount += 1
+        }
+        CycleFeeStatus(
+            actualFeeWon = cycleFeeWon,
+            expectedFeeWon = if (cycleExpectedInvalidated) 0 else cycleExpectedFeeWon
+        )
     }
 
-    fun getCycleFeeWon(isCompletedCycle: Boolean, completedCycleSeq: Int): Int = synchronized(lock) {
+    fun getCycleFeeStatus(isCompletedCycle: Boolean, completedCycleSeq: Int): CycleFeeStatus = synchronized(lock) {
         if (isCompletedCycle) {
-            if (completedCycleSeq > 0 && completedCycleSeq == lastCompletedCycleSeq) lastCompletedCycleFeeWon else 0
-        } else {
-            cycleFeeWon
+            if (completedCycleSeq > 0 && completedCycleSeq == lastCompletedCycleSeq) {
+                val actual = lastCompletedCycleFeeWon
+                val expected = if (lastCompletedCycleInvalidated) 0 else lastCompletedCycleExpectedFeeWon
+                val allKnown = lastCompletedCycleOrders > 0 && lastCompletedCycleFeeKnownCount >= lastCompletedCycleOrders
+                val mismatch = allKnown && expected > 0 && actual > 0 && actual != expected
+                return@synchronized CycleFeeStatus(
+                    actualFeeWon = actual,
+                    expectedFeeWon = expected,
+                    diffWon = if (mismatch) actual - expected else 0,
+                    isMismatch = mismatch,
+                    shouldPlaySiren = false
+                )
+            }
+            return@synchronized CycleFeeStatus()
         }
+        CycleFeeStatus(
+            actualFeeWon = cycleFeeWon,
+            expectedFeeWon = if (cycleExpectedInvalidated) 0 else cycleExpectedFeeWon
+        )
     }
 
     private fun formatDisplayOrderCode(rawOrderCode: String): String {
@@ -270,6 +370,8 @@ object RiderRideStateBus {
     fun removeTrackedOrder(platformLabel: String, rawOrderCode: String) = synchronized(lock) {
         val key = makeOrderKey(platformLabel, rawOrderCode)
         if (key.isNotEmpty()) trackedOrders.remove(key)
+        cycleExpectedInvalidated = true
+        cycleExpectedFeeWon = 0
     }
 
     private fun beginBatchLocked(fromCallAccept: Boolean) {
@@ -366,6 +468,9 @@ object RiderRideStateBus {
         }
 
         ensureCycleStartedLocked()
+        if (cycleInBagCount > 0 || cycleDeliveredCount > 0) {
+            absorbOneDeferredOfferIntoCycleLocked()
+        }
         cycleInBagCount += 1
         cyclePendingNextStart = false
         val trackedPickedCount = trackedOrders.values.count { it.pickedUp }
@@ -476,6 +581,11 @@ object RiderRideStateBus {
         cycleSeq = 0
         lastCompletedCycleSeq = 0
         lastCompletedCycleFeeWon = 0
+        lastCompletedCycleExpectedFeeWon = 0
+        lastCompletedCycleOrders = 0
+        lastCompletedCycleFeeKnownCount = 0
+        lastCompletedCycleInvalidated = false
+        lastAlertedMismatchCycleSeq = 0
         pickupSeq = 0
         deliverSeq = 0
         recordedCompletionKeys.clear()
@@ -577,11 +687,26 @@ object RiderRideStateBus {
         }
     }
 
-    fun markCallAccepted(platformLabel: String) = synchronized(lock) {
+    fun markCallAccepted(platformLabel: String, offerFeeWon: Int = 0, offerOrders: Int = 1) = synchronized(lock) {
         if (!isRunning) return@synchronized
         if (!batchActive) {
             beginBatchLocked(fromCallAccept = true)
             if (activeOrderPlatform.isEmpty()) activeOrderPlatform = platformLabel
+        } else {
+            ensureCycleStartedLocked()
+        }
+        if (offerFeeWon in 1_000..150_000) {
+            val orders = offerOrders.coerceIn(1, 6)
+            if (cycleInBagCount > 0 || cycleDeliveredCount > 0) {
+                // 이미 가방에 주문이 있거나 사이클 진행 중 수락한 콜:
+                // - 중간 픽업으로 합류하면 픽업 시점에 현재 사이클 예상 합계에 자동 합산
+                // - 앞 건 모두 완료 후 후속 콜이면 다음 사이클 예상 합계로 자동 이관
+                pruneStaleDeferredOffersLocked()
+                if (deferredOfferFees.size >= 8) deferredOfferFees.removeFirst()
+                deferredOfferFees.addLast(AcceptedOfferFee(offerFeeWon, orders, System.currentTimeMillis()))
+            } else {
+                cycleExpectedFeeWon += offerFeeWon
+            }
         }
     }
 
@@ -776,7 +901,14 @@ object RiderRideStateBus {
                     cycleCompletedOut = true
                     lastCompletedCycleSeq = cycleSeq
                     lastCompletedCycleFeeWon = cycleFeeWon
+                    lastCompletedCycleExpectedFeeWon = cycleExpectedFeeWon
+                    lastCompletedCycleOrders = cycleDeliveredCount
+                    lastCompletedCycleFeeKnownCount = cycleFeeKnownCount
+                    lastCompletedCycleInvalidated = cycleExpectedInvalidated
                     cycleFeeWon = 0
+                    cycleExpectedFeeWon = 0
+                    cycleFeeKnownCount = 0
+                    cycleExpectedInvalidated = false
                     if (hasFollowUpWaiting) {
                         cycleNextAnchoredOut = true
                         anchorNextFollowUpCycleLocked()
@@ -878,6 +1010,9 @@ object RiderRideStateBus {
                         entry.pickedUpKm = distanceKm
                         entry.pickedUpDurationSec = durationSec
                         ensureCycleStartedLocked()
+                        if (cycleInBagCount > 0 || cycleDeliveredCount > 0) {
+                            absorbOneDeferredOfferIntoCycleLocked()
+                        }
                         cycleInBagCount = maxOf(cycleInBagCount + 1, trackedOrders.values.count { it.pickedUp })
                         cyclePendingNextStart = false
                     }

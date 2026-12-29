@@ -6,6 +6,11 @@ import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioTrack
+import android.media.ToneGenerator
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -25,6 +30,8 @@ import android.widget.TextView
 import java.lang.ref.WeakReference
 import java.text.NumberFormat
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.sin
 
 /**
  * 배민·쿠팡 앱 위 상단에 띄웠다가 사라지는 픽업완료 / 배달완료 팝업 (B안 · 주문번호 칩 + 좌우 2칸 비교형).
@@ -77,6 +84,10 @@ object DeliveryEventPopup {
         val cycleIsCompleted: Boolean = false,
         val cycleBannerBgHex: String = "#C7072736",
         val cycleBannerBorderHex: String = "#38BDF8",
+        val cycleMismatchText: String = "",
+        val cycleMismatchBgHex: String = "#4AEF4444",
+        val cycleMismatchBorderHex: String = "#EF4444",
+        val cycleMismatchTextHex: String = "#FCA5A5",
         val durationMs: Long,
         val keepOpen: Boolean,
         val isDelivery: Boolean
@@ -280,7 +291,9 @@ object DeliveryEventPopup {
         cycleDistanceKm: Double = -1.0,
         cycleDurationSec: Long = -1L,
         cycleNextAnchored: Boolean = false,
-        cycleFeeWon: Int = 0
+        cycleFeeWon: Int = 0,
+        cycleExpectedFeeWon: Int = 0,
+        playMismatchSiren: Boolean = false
     ): Boolean {
         val appCtx = context.applicationContext
         val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -354,6 +367,11 @@ object DeliveryEventPopup {
         val cycleIsCompleted: Boolean
         val cycleBannerBgHex: String
         val cycleBannerBorderHex: String
+        var cycleMismatchText = ""
+        var cycleMismatchBgHex = "#4AEF4444"
+        var cycleMismatchBorderHex = "#EF4444"
+        var cycleMismatchTextHex = "#FCA5A5"
+        var hasMismatchAlert = false
         when {
             cycleCompleted && cycleOrders > 0 && hasCycleMetric -> {
                 val seqLabel = if (cycleSeq > 0) "사이클 #$cycleSeq" else "사이클"
@@ -362,8 +380,31 @@ object DeliveryEventPopup {
                 cycleFeeText = if (effectiveCycleFee > 0) "합계 ${wonFmt.format(effectiveCycleFee)}원" else ""
                 cycleNextTag = if (cycleNextAnchored) "다음 콜 ▶" else ""
                 cycleIsCompleted = true
-                cycleBannerBgHex = "#C7072736"
-                cycleBannerBorderHex = "#38BDF8"
+                if (cycleExpectedFeeWon > 0 && effectiveCycleFee > 0 && effectiveCycleFee != cycleExpectedFeeWon) {
+                    val diff = effectiveCycleFee - cycleExpectedFeeWon
+                    val sign = if (diff > 0) "+" else "-"
+                    val absDiff = wonFmt.format(kotlin.math.abs(diff))
+                    val expFmt = wonFmt.format(cycleExpectedFeeWon)
+                    val actFmt = wonFmt.format(effectiveCycleFee)
+                    cycleMismatchText = "🚨 금액 차이 ${sign}${absDiff}원 (제시 ${expFmt}원 → ${actFmt}원)"
+                    hasMismatchAlert = true
+                    if (diff < 0) {
+                        cycleBannerBgHex = "#D92A0810"
+                        cycleBannerBorderHex = "#EF4444"
+                        cycleMismatchBgHex = "#59EF4444"
+                        cycleMismatchBorderHex = "#F87171"
+                        cycleMismatchTextHex = "#FECACA"
+                    } else {
+                        cycleBannerBgHex = "#D92A1B06"
+                        cycleBannerBorderHex = "#F59E0B"
+                        cycleMismatchBgHex = "#4DF59E0B"
+                        cycleMismatchBorderHex = "#FBBF24"
+                        cycleMismatchTextHex = "#FDE047"
+                    }
+                } else {
+                    cycleBannerBgHex = "#C7072736"
+                    cycleBannerBorderHex = "#38BDF8"
+                }
             }
             !cycleCompleted && cycleOrders > 0 && cycleRemaining > 0 && hasCycleMetric -> {
                 cycleHeaderText = "⏳ 사이클 진행중 · ${cycleOrders}건 완료 (${cycleRemaining}건 남음)"
@@ -383,13 +424,17 @@ object DeliveryEventPopup {
             }
         }
 
+        if (hasMismatchAlert && playMismatchSiren) {
+            playFeeMismatchSiren()
+        }
+
         val spec = PopupSpec(
-            badgeText = "완료",
-            badgeBgHex = "#10B981",
+            badgeText = if (hasMismatchAlert) "금액차이" else "완료",
+            badgeBgHex = if (hasMismatchAlert) "#DC2626" else "#10B981",
             badgeTextHex = "#FFFFFF",
-            cardBgHex = "#F506281E",
-            borderHex = "#34D399",
-            titleColorHex = "#A7F3D0",
+            cardBgHex = if (hasMismatchAlert) "#F726080E" else "#F506281E",
+            borderHex = if (hasMismatchAlert) "#F87171" else "#34D399",
+            titleColorHex = if (hasMismatchAlert) "#FECACA" else "#A7F3D0",
             subColorHex = "#E2E8F0",
             title = title,
             subtitle = sub,
@@ -415,6 +460,10 @@ object DeliveryEventPopup {
             cycleIsCompleted = cycleIsCompleted,
             cycleBannerBgHex = cycleBannerBgHex,
             cycleBannerBorderHex = cycleBannerBorderHex,
+            cycleMismatchText = cycleMismatchText,
+            cycleMismatchBgHex = cycleMismatchBgHex,
+            cycleMismatchBorderHex = cycleMismatchBorderHex,
+            cycleMismatchTextHex = cycleMismatchTextHex,
             durationMs = effectiveDurationMs,
             keepOpen = keepOpen,
             isDelivery = true
@@ -860,6 +909,32 @@ object DeliveryEventPopup {
                 cycBottomRow.addView(nextChip)
             }
             cycleBox.addView(cycBottomRow)
+
+            // 3행: 처음 수락 합계 금액 vs 완료 합계 금액 불일치 시 강조 경고 스트립
+            if (spec.cycleMismatchText.isNotBlank()) {
+                val mismatchView = TextView(ctx).apply {
+                    text = spec.cycleMismatchText
+                    setTextColor(Color.parseColor(spec.cycleMismatchTextHex))
+                    setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f)
+                    setTypeface(null, Typeface.BOLD)
+                    maxLines = 2
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(dp(ctx, 10), dp(ctx, 6), dp(ctx, 10), dp(ctx, 6))
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = dp(ctx, 9).toFloat()
+                        setColor(Color.parseColor(spec.cycleMismatchBgHex))
+                        setStroke(dp(ctx, 1), Color.parseColor(spec.cycleMismatchBorderHex))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        topMargin = dp(ctx, 8)
+                    }
+                }
+                cycleBox.addView(mismatchView)
+            }
             root.addView(cycleBox)
         }
 
@@ -1012,6 +1087,84 @@ object DeliveryEventPopup {
             m > 0L -> "${m}분"
             else -> "${s}초"
         }
+    }
+
+    /**
+     * 처음 콜 수락 합계 금액과 사이클 완료 합계 금액이 다를 때 '삐용삐용삐용' 3연속 사이렌 경고음을 재생한다.
+     * - 별도 음원 파일 없이 AudioTrack PCM 주파수 스윕(900Hz→1520Hz→720Hz × 3회)으로 생성.
+     */
+    fun playFeeMismatchSiren() {
+        Thread({
+            val played = runCatching {
+                val sampleRate = 22_050
+                val bursts = 3
+                val riseSamples = (sampleRate * 0.15).toInt()
+                val fallSamples = (sampleRate * 0.21).toInt()
+                val gapSamples = (sampleRate * 0.05).toInt()
+                val burstSamples = riseSamples + fallSamples + gapSamples
+                val totalSamples = burstSamples * bursts
+                val pcm = ShortArray(totalSamples)
+                var phase = 0.0
+                val fadeSamples = (sampleRate * 0.012).toInt().coerceAtLeast(1)
+
+                for (b in 0 until bursts) {
+                    val baseIdx = b * burstSamples
+                    val toneLen = riseSamples + fallSamples
+                    for (i in 0 until toneLen) {
+                        val freq = if (i < riseSamples) {
+                            val t = i.toDouble() / riseSamples
+                            900.0 + (1520.0 - 900.0) * t
+                        } else {
+                            val t = (i - riseSamples).toDouble() / fallSamples
+                            1520.0 - (1520.0 - 720.0) * t
+                        }
+                        phase += 2.0 * PI * freq / sampleRate
+                        val env = when {
+                            i < fadeSamples -> i.toDouble() / fadeSamples
+                            i > toneLen - fadeSamples -> (toneLen - i).toDouble() / fadeSamples
+                            else -> 1.0
+                        }
+                        val raw = 0.78 * sin(phase) + 0.22 * sin(2.0 * phase)
+                        pcm[baseIdx + i] = (raw * env * 27_000.0).toInt().coerceIn(-32767, 32767).toShort()
+                    }
+                }
+
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ALARM)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sampleRate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(pcm.size * 2)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+                track.write(pcm, 0, pcm.size)
+                track.play()
+                Thread.sleep(1_350L)
+                runCatching { track.stop() }
+                runCatching { track.release() }
+                true
+            }.getOrDefault(false)
+
+            if (!played) {
+                runCatching {
+                    val tg = ToneGenerator(AudioManager.STREAM_ALARM, 95)
+                    repeat(3) {
+                        tg.startTone(ToneGenerator.TONE_CDMA_EMERGENCY_RINGBACK, 280)
+                        Thread.sleep(360L)
+                    }
+                    tg.release()
+                }
+            }
+        }, "fee-mismatch-siren").apply { isDaemon = true }.start()
     }
 
     private fun cancelTimers() {
