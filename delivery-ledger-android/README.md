@@ -34,6 +34,12 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-29 #57] `v2.1.43` (`versionCode 57`) 배달 완료 팝업 사이클 박스 확대·거리/시간 색상 강조 및 사이클 합계 금액 표시
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,DeliveryEventPopup.kt,LocalAccessibilityService.kt,MainActivity.kt}}`
+- **내용**:
+  - `DeliveryEventPopup`의 사이클 영역을 2행 확대 카드 박스로 개편: 1행 제목(`14dp`) + 우측 **`합계 X,XXX원`** 골드 배지(`15dp`), 2행 **거리(하늘색 `#38BDF8`, `17dp` 굵게) · 시간(주황색 `#FDBA74`, `17dp` 굵게)** + 우측 `다음 콜 ▶` 칩.
+  - `RideStateBus`에 `recordDeliveryFeeForCycle` / `getCycleFeeWon` 추가: 다건 사이클 배달료 합산 및 배달료 지연 업그레이드(`DELIVER_UPGRADE` · 쿠팡/배민 지도 수입 차분) 시에도 완료된 직전 사이클 합계 금액에 정확히 합산·갱신.
+
 ### [2026-12-29 #56] `v2.1.42` (`versionCode 56`) 활동 로그 · 사이클 분석 확장 (3,000건 보관 · 카테고리 필터 · 분석용 CSV 내보내기)
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{LocalLedgerDb.kt,LocalAccessibilityService.kt,BackupManager.kt,MainActivity.kt}}`
 - **내용**:

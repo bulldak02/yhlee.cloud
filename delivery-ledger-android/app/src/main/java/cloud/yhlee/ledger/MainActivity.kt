@@ -554,7 +554,8 @@ class MainActivity : AppCompatActivity() {
                 cycleOrders = 2,
                 cycleDistanceKm = 5.4,
                 cycleDurationSec = 1270L,
-                cycleNextAnchored = true
+                cycleNextAnchored = true,
+                cycleFeeWon = 8190
             )
             if (!ok) {
                 toast("팝업 표시 실패 (${DeliveryEventPopup.lastShowDetail}) · '다른 앱 위에 표시' 권한을 확인해 주세요.")
@@ -629,7 +630,8 @@ class MainActivity : AppCompatActivity() {
                     cycleOrders = 2,
                     cycleDistanceKm = 5.4,
                     cycleDurationSec = 1270L,
-                    cycleNextAnchored = true
+                    cycleNextAnchored = true,
+                    cycleFeeWon = 8190
                 )
             }, stepMs * 2L)
         }
@@ -2768,7 +2770,8 @@ class MainActivity : AppCompatActivity() {
                     cycleOrders = 2,
                     cycleDistanceKm = 5.4,
                     cycleDurationSec = 1270L,
-                    cycleNextAnchored = true
+                    cycleNextAnchored = true,
+                    cycleFeeWon = 8190
                 )
                 if (!ok) {
                     toast("팝업 표시 실패 (${DeliveryEventPopup.lastShowDetail}) · '다른 앱 위에 표시' 권한을 확인해 주세요.")

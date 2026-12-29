@@ -11,7 +11,10 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.TextUtils
+import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.Display
 import android.view.Gravity
@@ -66,10 +69,14 @@ object DeliveryEventPopup {
         val rightBorderHex: String,
         val rightLabelColorHex: String,
         val rightValueColorHex: String,
-        val cycleBannerText: String = "",
-        val cycleBannerBgHex: String = "#990C2D3E",
-        val cycleBannerBorderHex: String = "#7338BDF8",
-        val cycleBannerTextHex: String = "#BAE6FD",
+        val cycleHeaderText: String = "",
+        val cycleFeeText: String = "",
+        val cycleDistText: String = "",
+        val cycleTimeText: String = "",
+        val cycleNextTag: String = "",
+        val cycleIsCompleted: Boolean = false,
+        val cycleBannerBgHex: String = "#C7072736",
+        val cycleBannerBorderHex: String = "#38BDF8",
         val durationMs: Long,
         val keepOpen: Boolean,
         val isDelivery: Boolean
@@ -272,7 +279,8 @@ object DeliveryEventPopup {
         cycleRemaining: Int = 0,
         cycleDistanceKm: Double = -1.0,
         cycleDurationSec: Long = -1L,
-        cycleNextAnchored: Boolean = false
+        cycleNextAnchored: Boolean = false,
+        cycleFeeWon: Int = 0
     ): Boolean {
         val appCtx = context.applicationContext
         val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -337,31 +345,41 @@ object DeliveryEventPopup {
             "[$APP_TAG] $cleanPlat · $countPart"
         }
 
-        val cycleMetric = formatMetricPair(cycleDistanceKm, cycleDurationSec)
-        val cycleBannerText: String
+        val cycleDistText = if (cycleDistanceKm >= 0.0) formatDistanceKm(cycleDistanceKm) else ""
+        val cycleTimeText = formatMoveDuration(cycleDurationSec)
+        val hasCycleMetric = cycleDistText.isNotEmpty() || cycleTimeText.isNotEmpty()
+        val cycleHeaderText: String
+        val cycleFeeText: String
+        val cycleNextTag: String
+        val cycleIsCompleted: Boolean
         val cycleBannerBgHex: String
         val cycleBannerBorderHex: String
-        val cycleBannerTextHex: String
         when {
-            cycleCompleted && cycleOrders > 0 && cycleMetric.isNotEmpty() -> {
+            cycleCompleted && cycleOrders > 0 && hasCycleMetric -> {
                 val seqLabel = if (cycleSeq > 0) "사이클 #$cycleSeq" else "사이클"
-                val nextTag = if (cycleNextAnchored) " · 다음 콜 시작" else ""
-                cycleBannerText = "🔄 $seqLabel 완료 (${cycleOrders}건) · $cycleMetric$nextTag"
-                cycleBannerBgHex = "#990C2D3E"
-                cycleBannerBorderHex = "#7338BDF8"
-                cycleBannerTextHex = "#BAE6FD"
+                cycleHeaderText = "🔄 $seqLabel 완료 (${cycleOrders}건)"
+                val effectiveCycleFee = if (cycleFeeWon > 0) cycleFeeWon else if (cycleOrders == 1 && feeWon > 0) feeWon else 0
+                cycleFeeText = if (effectiveCycleFee > 0) "합계 ${wonFmt.format(effectiveCycleFee)}원" else ""
+                cycleNextTag = if (cycleNextAnchored) "다음 콜 ▶" else ""
+                cycleIsCompleted = true
+                cycleBannerBgHex = "#C7072736"
+                cycleBannerBorderHex = "#38BDF8"
             }
-            !cycleCompleted && cycleOrders > 0 && cycleRemaining > 0 && cycleMetric.isNotEmpty() -> {
-                cycleBannerText = "⏳ 사이클 진행중 · ${cycleOrders}건 완료 (${cycleRemaining}건 남음) · 누적 $cycleMetric"
-                cycleBannerBgHex = "#8C1E293B"
-                cycleBannerBorderHex = "#6694A3B8"
-                cycleBannerTextHex = "#CBD5E1"
+            !cycleCompleted && cycleOrders > 0 && cycleRemaining > 0 && hasCycleMetric -> {
+                cycleHeaderText = "⏳ 사이클 진행중 · ${cycleOrders}건 완료 (${cycleRemaining}건 남음)"
+                cycleFeeText = if (cycleFeeWon > 0) "누적 ${wonFmt.format(cycleFeeWon)}원" else ""
+                cycleNextTag = ""
+                cycleIsCompleted = false
+                cycleBannerBgHex = "#A61E293B"
+                cycleBannerBorderHex = "#64748B"
             }
             else -> {
-                cycleBannerText = ""
-                cycleBannerBgHex = "#990C2D3E"
-                cycleBannerBorderHex = "#7338BDF8"
-                cycleBannerTextHex = "#BAE6FD"
+                cycleHeaderText = ""
+                cycleFeeText = ""
+                cycleNextTag = ""
+                cycleIsCompleted = false
+                cycleBannerBgHex = "#C7072736"
+                cycleBannerBorderHex = "#38BDF8"
             }
         }
 
@@ -389,10 +407,14 @@ object DeliveryEventPopup {
             rightBorderHex = "#7393C5FD",
             rightLabelColorHex = "#93C5FD",
             rightValueColorHex = "#E0F2FE",
-            cycleBannerText = cycleBannerText,
+            cycleHeaderText = cycleHeaderText,
+            cycleFeeText = cycleFeeText,
+            cycleDistText = if (cycleHeaderText.isNotEmpty()) cycleDistText else "",
+            cycleTimeText = if (cycleHeaderText.isNotEmpty()) cycleTimeText else "",
+            cycleNextTag = cycleNextTag,
+            cycleIsCompleted = cycleIsCompleted,
             cycleBannerBgHex = cycleBannerBgHex,
             cycleBannerBorderHex = cycleBannerBorderHex,
-            cycleBannerTextHex = cycleBannerTextHex,
             durationMs = effectiveDurationMs,
             keepOpen = keepOpen,
             isDelivery = true
@@ -687,30 +709,158 @@ object DeliveryEventPopup {
             root.addView(cardsRow)
         }
 
-        // 2-b) 사이클 요약 배너 (콜 시작 → 픽업(중간 합류 포함) → 전체 완료 / 후속 콜 시작 앵커 표시)
-        if (spec.cycleBannerText.isNotBlank()) {
-            val cycleView = TextView(ctx).apply {
-                text = spec.cycleBannerText
-                setTextColor(Color.parseColor(spec.cycleBannerTextHex))
-                setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f)
-                setTypeface(null, Typeface.BOLD)
-                maxLines = 2
-                ellipsize = TextUtils.TruncateAt.END
-                setPadding(dp(ctx, 10), dp(ctx, 6), dp(ctx, 10), dp(ctx, 6))
+        // 2-b) 사이클 확대 요약 박스 (제목 + 합계 가격 배지 / 거리 하늘색·시간 주황색 강조)
+        if (spec.cycleHeaderText.isNotBlank()) {
+            val cycleBox = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10))
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dp(ctx, 10).toFloat()
+                    cornerRadius = dp(ctx, 14).toFloat()
                     setColor(Color.parseColor(spec.cycleBannerBgHex))
-                    setStroke(dp(ctx, 1), Color.parseColor(spec.cycleBannerBorderHex))
+                    setStroke(dp(ctx, if (spec.cycleIsCompleted) 2 else 1), Color.parseColor(spec.cycleBannerBorderHex))
                 }
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply {
-                    topMargin = dp(ctx, 8)
+                    topMargin = dp(ctx, 10)
                 }
             }
-            root.addView(cycleView)
+
+            // 1행: 좌측 사이클 제목 / 우측 합계(또는 누적) 가격 강조 배지
+            val cycTopRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isBaselineAligned = false
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            }
+            val cycTitleView = TextView(ctx).apply {
+                text = spec.cycleHeaderText
+                setTextColor(Color.parseColor(if (spec.cycleIsCompleted) "#E0F2FE" else "#CBD5E1"))
+                setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f)
+                setTypeface(null, Typeface.BOLD)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(
+                    0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    1f
+                )
+            }
+            cycTopRow.addView(cycTitleView)
+
+            if (spec.cycleFeeText.isNotBlank()) {
+                val feePill = TextView(ctx).apply {
+                    text = spec.cycleFeeText
+                    setTextColor(Color.parseColor(if (spec.cycleIsCompleted) "#FDE047" else "#FDE68A"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_DIP, if (spec.cycleIsCompleted) 15f else 13f)
+                    setTypeface(null, Typeface.BOLD)
+                    maxLines = 1
+                    gravity = Gravity.CENTER
+                    setPadding(dp(ctx, 9), dp(ctx, 3), dp(ctx, 9), dp(ctx, 3))
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = dp(ctx, 8).toFloat()
+                        setColor(Color.parseColor(if (spec.cycleIsCompleted) "#38FACC15" else "#26FDE68A"))
+                        setStroke(dp(ctx, 1), Color.parseColor(if (spec.cycleIsCompleted) "#FACC15" else "#94A3B8"))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        marginStart = dp(ctx, 8)
+                    }
+                }
+                cycTopRow.addView(feePill)
+            }
+            cycleBox.addView(cycTopRow)
+
+            // 2행: 좌측 키로수(하늘색) · 시간(주황색) 크게 강조 / 우측 후속 콜 시작 태그
+            val cycBottomRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isBaselineAligned = false
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = dp(ctx, 7)
+                }
+            }
+            val metricSpan = SpannableStringBuilder()
+            if (spec.cycleDistText.isNotBlank()) {
+                val start = metricSpan.length
+                metricSpan.append(spec.cycleDistText)
+                metricSpan.setSpan(
+                    ForegroundColorSpan(Color.parseColor("#38BDF8")),
+                    start,
+                    metricSpan.length,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
+            if (spec.cycleDistText.isNotBlank() && spec.cycleTimeText.isNotBlank()) {
+                val sepStart = metricSpan.length
+                metricSpan.append("  ·  ")
+                metricSpan.setSpan(
+                    ForegroundColorSpan(Color.parseColor("#94A3B8")),
+                    sepStart,
+                    metricSpan.length,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
+            if (spec.cycleTimeText.isNotBlank()) {
+                val start = metricSpan.length
+                metricSpan.append(spec.cycleTimeText)
+                metricSpan.setSpan(
+                    ForegroundColorSpan(Color.parseColor("#FDBA74")),
+                    start,
+                    metricSpan.length,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
+            val cycMetricView = TextView(ctx).apply {
+                text = metricSpan
+                setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17f)
+                setTypeface(null, Typeface.BOLD)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(
+                    0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    1f
+                )
+            }
+            cycBottomRow.addView(cycMetricView)
+
+            if (spec.cycleNextTag.isNotBlank()) {
+                val nextChip = TextView(ctx).apply {
+                    text = spec.cycleNextTag
+                    setTextColor(Color.parseColor("#67E8F9"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f)
+                    setTypeface(null, Typeface.BOLD)
+                    maxLines = 1
+                    setPadding(dp(ctx, 7), dp(ctx, 2), dp(ctx, 7), dp(ctx, 2))
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = dp(ctx, 7).toFloat()
+                        setColor(Color.parseColor("#2E22D3EE"))
+                        setStroke(dp(ctx, 1), Color.parseColor("#22D3EE"))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        marginStart = dp(ctx, 8)
+                    }
+                }
+                cycBottomRow.addView(nextChip)
+            }
+            cycleBox.addView(cycBottomRow)
+            root.addView(cycleBox)
         }
 
         // 3) 하단 보조 정보 + 즉시 닫기 [확인] 버튼 행

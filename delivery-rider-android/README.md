@@ -36,6 +36,10 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-29 #60] `v1.7.43` (`versionCode 62`) 배달 완료 팝업 사이클 박스 확대·거리/시간 색상 강조 및 사이클 합계 금액 표시
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,DeliveryEventPopup.kt,RiderAccessibilityService.kt,MainActivity.kt}}`
+- **내용**: `delivery-ledger-android` `v2.1.43`과 동일 패리티로 사이클 2행 확대 박스(제목 `14dp`, **`합계 X,XXX원`** 골드 배지 `15dp`, 거리 하늘색 `17dp` · 시간 주황색 `17dp`, `다음 콜 ▶` 칩)와 다건·지연 업그레이드 포함 사이클 합계 금액 누적(`recordDeliveryFeeForCycle`) 및 완료 활동 로그 합계 금액 기록을 반영.
+
 ### [2026-12-29 #59] `v1.7.42` (`versionCode 61`) 활동 로그 · 사이클 웹 자동 동기화, 1,000건 보관·필터·분석용 CSV 내보내기
 - **변경 파일**: `app/{build.gradle.kts,src/main/res/layout/activity_main.xml,src/main/java/cloud/yhlee/rider/{QueueDbHelper.kt,RiderAccessibilityService.kt,MainActivity.kt}}`
 - **내용**:

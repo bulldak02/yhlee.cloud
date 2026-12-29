@@ -86,6 +86,7 @@ class LocalAccessibilityService : AccessibilityService() {
     private var lastDeliveryPopupCycleDistKm: Double = -1.0
     private var lastDeliveryPopupCycleDurSec: Long = -1L
     private var lastDeliveryPopupCycleNextAnchored: Boolean = false
+    private var lastDeliveryPopupCycleFeeWon: Int = 0
     private var lastCoupangTodayMapDate: String = ""
     private var lastCoupangTodayMapPay: Int = 0
     private var lastWaitingDiagDumpAtMs: Long = 0L
@@ -1632,6 +1633,12 @@ class LocalAccessibilityService : AccessibilityService() {
             lastDeliveryPopupCycleDistKm = outcome.cycleDistanceKm
             lastDeliveryPopupCycleDurSec = outcome.cycleDurationSec
             lastDeliveryPopupCycleNextAnchored = outcome.cycleNextAnchored
+            val cycleTotalFeeWon = if (feeWon > 0) {
+                RideStateBus.recordDeliveryFeeForCycle(feeWon, outcome.cycleCompleted, outcome.cycleSeq)
+            } else {
+                RideStateBus.getCycleFeeWon(outcome.cycleCompleted, outcome.cycleSeq)
+            }
+            lastDeliveryPopupCycleFeeWon = cycleTotalFeeWon
             val shown = DeliveryEventPopup.showDeliveryComplete(
                 context = this,
                 platformLabel = platformLabel,
@@ -1655,7 +1662,8 @@ class LocalAccessibilityService : AccessibilityService() {
                 cycleRemaining = outcome.cycleRemaining,
                 cycleDistanceKm = outcome.cycleDistanceKm,
                 cycleDurationSec = outcome.cycleDurationSec,
-                cycleNextAnchored = outcome.cycleNextAnchored
+                cycleNextAnchored = outcome.cycleNextAnchored,
+                cycleFeeWon = cycleTotalFeeWon
             )
             if (outcome.cycleCompleted && outcome.cycleOrders > 0) {
                 logCycleCompleted(
@@ -1665,7 +1673,8 @@ class LocalAccessibilityService : AccessibilityService() {
                     cycleDistanceKm = outcome.cycleDistanceKm,
                     cycleDurationSec = outcome.cycleDurationSec,
                     startClock = outcome.cycleStartClock,
-                    nextAnchored = outcome.cycleNextAnchored
+                    nextAnchored = outcome.cycleNextAnchored,
+                    cycleFeeWon = cycleTotalFeeWon
                 )
             }
             if (isDiagModeEnabled(applicationContext)) {
@@ -1699,6 +1708,11 @@ class LocalAccessibilityService : AccessibilityService() {
             if (canUpgrade) {
                 lastDeliveryPopupHadFee = true
                 lastDeliveryPopupFeeSig = feeSig
+                lastDeliveryPopupCycleFeeWon = RideStateBus.recordDeliveryFeeForCycle(
+                    feeWon = feeWon,
+                    isCompletedCycle = lastDeliveryPopupCycleCompleted,
+                    completedCycleSeq = lastDeliveryPopupCycleSeq
+                )
                 val orders = lastDeliveryPopupOrders.coerceAtLeast(RideStateBus.snapshot().completedOrders)
                 val shown = DeliveryEventPopup.showDeliveryComplete(
                     context = this,
@@ -1723,7 +1737,8 @@ class LocalAccessibilityService : AccessibilityService() {
                     cycleRemaining = lastDeliveryPopupCycleRemaining,
                     cycleDistanceKm = lastDeliveryPopupCycleDistKm,
                     cycleDurationSec = lastDeliveryPopupCycleDurSec,
-                    cycleNextAnchored = lastDeliveryPopupCycleNextAnchored
+                    cycleNextAnchored = lastDeliveryPopupCycleNextAnchored,
+                    cycleFeeWon = lastDeliveryPopupCycleFeeWon
                 )
                 if (isDiagModeEnabled(applicationContext)) {
                     val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
@@ -1780,6 +1795,11 @@ class LocalAccessibilityService : AccessibilityService() {
                 delta in 1_000..50_000
             ) {
                 lastDeliveryPopupHadFee = true
+                lastDeliveryPopupCycleFeeWon = RideStateBus.recordDeliveryFeeForCycle(
+                    feeWon = delta,
+                    isCompletedCycle = lastDeliveryPopupCycleCompleted,
+                    completedCycleSeq = lastDeliveryPopupCycleSeq
+                )
                 val orders = lastDeliveryPopupOrders.coerceAtLeast(RideStateBus.snapshot().completedOrders)
                 DeliveryEventPopup.showDeliveryComplete(
                     context = this,
@@ -1804,7 +1824,8 @@ class LocalAccessibilityService : AccessibilityService() {
                     cycleRemaining = lastDeliveryPopupCycleRemaining,
                     cycleDistanceKm = lastDeliveryPopupCycleDistKm,
                     cycleDurationSec = lastDeliveryPopupCycleDurSec,
-                    cycleNextAnchored = lastDeliveryPopupCycleNextAnchored
+                    cycleNextAnchored = lastDeliveryPopupCycleNextAnchored,
+                    cycleFeeWon = lastDeliveryPopupCycleFeeWon
                 )
             }
         }
@@ -1903,7 +1924,8 @@ class LocalAccessibilityService : AccessibilityService() {
         cycleDistanceKm: Double,
         cycleDurationSec: Long,
         startClock: String,
-        nextAnchored: Boolean
+        nextAnchored: Boolean,
+        cycleFeeWon: Int = 0
     ) {
         val endClock = SimpleDateFormat("HH:mm", Locale.KOREA).format(Date())
         val fromClock = startClock.ifBlank { endClock }
@@ -1920,8 +1942,9 @@ class LocalAccessibilityService : AccessibilityService() {
             m > 0L -> "${m}분"
             else -> "${s}초"
         }
+        val feeTag = if (cycleFeeWon > 0) " · 합계 ${String.format(Locale.KOREA, "%,d", cycleFeeWon)}원" else ""
         val nextTag = if (nextAnchored) " · 후속 콜 시작" else ""
-        val msg = "$platformLabel: 사이클 #$cycleSeq 완료 (${cycleOrders}건) · $fromClock~$endClock · $kmText · $durText$nextTag"
+        val msg = "$platformLabel: 사이클 #$cycleSeq 완료 (${cycleOrders}건)$feeTag · $fromClock~$endClock · $kmText · $durText$nextTag"
         executor.execute {
             runCatching {
                 LocalLedgerDb(applicationContext).addLog(
@@ -2172,6 +2195,11 @@ class LocalAccessibilityService : AccessibilityService() {
                         delta in 1_000..50_000
                     ) {
                         lastDeliveryPopupHadFee = true
+                        lastDeliveryPopupCycleFeeWon = RideStateBus.recordDeliveryFeeForCycle(
+                            feeWon = delta,
+                            isCompletedCycle = lastDeliveryPopupCycleCompleted,
+                            completedCycleSeq = lastDeliveryPopupCycleSeq
+                        )
                         val orders = lastDeliveryPopupOrders.coerceAtLeast(RideStateBus.snapshot().completedOrders)
                         DeliveryEventPopup.showDeliveryComplete(
                             context = this,
@@ -2196,7 +2224,8 @@ class LocalAccessibilityService : AccessibilityService() {
                             cycleRemaining = lastDeliveryPopupCycleRemaining,
                             cycleDistanceKm = lastDeliveryPopupCycleDistKm,
                             cycleDurationSec = lastDeliveryPopupCycleDurSec,
-                            cycleNextAnchored = lastDeliveryPopupCycleNextAnchored
+                            cycleNextAnchored = lastDeliveryPopupCycleNextAnchored,
+                            cycleFeeWon = lastDeliveryPopupCycleFeeWon
                         )
                     }
                 }

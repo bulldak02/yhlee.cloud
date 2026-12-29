@@ -160,6 +160,9 @@ object RiderRideStateBus {
     private var cycleInBagCount: Int = 0
     private var cycleDeliveredCount: Int = 0
     private var cyclePendingNextStart: Boolean = false
+    private var cycleFeeWon: Int = 0
+    private var lastCompletedCycleSeq: Int = 0
+    private var lastCompletedCycleFeeWon: Int = 0
 
     private fun currentClockHHmm(): String =
         SimpleDateFormat("HH:mm", Locale.KOREA).format(Date())
@@ -173,6 +176,7 @@ object RiderRideStateBus {
             cycleInBagCount = 0
             cycleDeliveredCount = 0
             cyclePendingNextStart = false
+            cycleFeeWon = 0
         }
     }
 
@@ -184,6 +188,7 @@ object RiderRideStateBus {
         cycleInBagCount = 0
         cycleDeliveredCount = 0
         cyclePendingNextStart = true
+        cycleFeeWon = 0
     }
 
     private fun resetCycleLocked() {
@@ -194,6 +199,28 @@ object RiderRideStateBus {
         cycleInBagCount = 0
         cycleDeliveredCount = 0
         cyclePendingNextStart = false
+        cycleFeeWon = 0
+    }
+
+    fun recordDeliveryFeeForCycle(feeWon: Int, isCompletedCycle: Boolean, completedCycleSeq: Int): Int = synchronized(lock) {
+        val add = feeWon.coerceAtLeast(0)
+        if (isCompletedCycle) {
+            if (completedCycleSeq > 0 && completedCycleSeq == lastCompletedCycleSeq) {
+                lastCompletedCycleFeeWon += add
+                return@synchronized lastCompletedCycleFeeWon
+            }
+            return@synchronized add
+        }
+        cycleFeeWon += add
+        cycleFeeWon
+    }
+
+    fun getCycleFeeWon(isCompletedCycle: Boolean, completedCycleSeq: Int): Int = synchronized(lock) {
+        if (isCompletedCycle) {
+            if (completedCycleSeq > 0 && completedCycleSeq == lastCompletedCycleSeq) lastCompletedCycleFeeWon else 0
+        } else {
+            cycleFeeWon
+        }
     }
 
     private fun formatDisplayOrderCode(rawOrderCode: String): String {
@@ -447,6 +474,8 @@ object RiderRideStateBus {
         activeOrderPlatform = ""
         resetBatchLocked()
         cycleSeq = 0
+        lastCompletedCycleSeq = 0
+        lastCompletedCycleFeeWon = 0
         pickupSeq = 0
         deliverSeq = 0
         recordedCompletionKeys.clear()
@@ -745,6 +774,9 @@ object RiderRideStateBus {
                     cycleSeq += 1
                     cycleSeqOut = cycleSeq
                     cycleCompletedOut = true
+                    lastCompletedCycleSeq = cycleSeq
+                    lastCompletedCycleFeeWon = cycleFeeWon
+                    cycleFeeWon = 0
                     if (hasFollowUpWaiting) {
                         cycleNextAnchoredOut = true
                         anchorNextFollowUpCycleLocked()
