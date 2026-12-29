@@ -91,6 +91,11 @@ class RiderAccessibilityService : AccessibilityService() {
     private var lastDeliveryPopupCycleNextAnchored: Boolean = false
     private var lastDeliveryPopupCycleFeeWon: Int = 0
     private var lastDeliveryPopupCycleExpectedFeeWon: Int = 0
+    private var lastDeliveryPopupDeliverEventKey: String = ""
+    private var lastDeliveryPopupDeliverDistKm: Double = 0.0
+    private var lastDeliveryPopupDeliverDurSec: Long = 0L
+    private var lastDeliveryPopupCycleEventKey: String = ""
+    private var lastDeliveryPopupCycleStartClock: String = ""
     private var cachedOfferPlatform: String = ""
     private var cachedOfferFeeWon: Int = 0
     private var cachedOfferOrders: Int = 1
@@ -676,6 +681,9 @@ class RiderAccessibilityService : AccessibilityService() {
             cachedOfferSeenAtMs = 0L
             cachedOfferPrevOrderCode = ""
             RiderRideStateBus.markCallAccepted(label, offerFee, offerOrd)
+            if (offerFee > 0) {
+                logCallAccepted(label, offerFee, offerOrd)
+            }
             if (offerFee > 0 && isDiagModeEnabled(applicationContext)) {
                 val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
                 appendDump(applicationContext, "[$ts] [OFFER_ACCEPT][웹] $label | fee=${offerFee}원 | orders=$offerOrd\n")
@@ -970,6 +978,7 @@ class RiderAccessibilityService : AccessibilityService() {
                     cachedOfferSeenAtMs = 0L
                     cachedOfferPrevOrderCode = ""
                     RiderRideStateBus.markCallAccepted(label, offerFee, offerOrd)
+                    logCallAccepted(label, offerFee, offerOrd, currentOrderCode)
                     if (isDiagModeEnabled(applicationContext)) {
                         val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
                         appendDump(applicationContext, "[$ts] [OFFER_ACCEPT_AUTO][웹] $label | fee=${offerFee}원 | orders=$offerOrd | ord=$currentOrderCode\n")
@@ -1614,6 +1623,16 @@ class RiderAccessibilityService : AccessibilityService() {
             orderDistanceKm = orderDistanceKm,
             orderDurationSec = orderDurationSec
         )
+        val pickDistKm = if (legDistanceKm >= 0.0) legDistanceKm else orderDistanceKm.coerceAtLeast(0.0)
+        val pickDurSec = if (legDurationSec > 0L) legDurationSec else orderDurationSec.coerceAtLeast(0L)
+        logPickupCompleted(
+            platformLabel = platformLabel,
+            cookWaitSec = cookWaitSec.coerceAtLeast(0L),
+            storeName = storeName,
+            distKm = pickDistKm,
+            durSec = pickDurSec,
+            orderCode = orderCode
+        )
         if (isDiagModeEnabled(applicationContext)) {
             val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
             val distTag = buildString {
@@ -1700,7 +1719,34 @@ class RiderAccessibilityService : AccessibilityService() {
             if (feeStatus.shouldPlaySiren) {
                 logCycleFeeMismatch(platformLabel, outcome.cycleSeq, outcome.cycleOrders, feeStatus.expectedFeeWon, feeStatus.actualFeeWon)
             }
+            val todayIso = LocalDate.now().toString()
+            val deliverDistKm = if (outcome.orderCode.isNotBlank() && outcome.orderDistanceKm >= 0.0) {
+                outcome.orderDistanceKm
+            } else {
+                outcome.legDistanceKm.coerceAtLeast(0.0)
+            }
+            val deliverDurSec = if (outcome.orderCode.isNotBlank() && outcome.orderDurationSec > 0L) {
+                outcome.orderDurationSec
+            } else {
+                outcome.legDurationSec.coerceAtLeast(0L)
+            }
+            val deliverKey = "deliver|$todayIso|$platformLabel|${outcome.orderCode.ifBlank { "ord${outcome.completedOrders}" }}"
+            lastDeliveryPopupDeliverEventKey = deliverKey
+            lastDeliveryPopupDeliverDistKm = deliverDistKm
+            lastDeliveryPopupDeliverDurSec = deliverDurSec
+            lastDeliveryPopupCycleStartClock = outcome.cycleStartClock
+            logDeliveryCompleted(
+                platformLabel = platformLabel,
+                feeWon = feeWon,
+                storeName = storeName,
+                distKm = deliverDistKm,
+                durSec = deliverDurSec,
+                orderCode = outcome.orderCode,
+                eventKey = deliverKey
+            )
             if (outcome.cycleCompleted && outcome.cycleOrders > 0) {
+                val cycKey = "cycle|$todayIso|${outcome.cycleSeq}"
+                lastDeliveryPopupCycleEventKey = cycKey
                 logCycleCompleted(
                     platformLabel = platformLabel,
                     cycleSeq = outcome.cycleSeq,
@@ -1709,8 +1755,12 @@ class RiderAccessibilityService : AccessibilityService() {
                     cycleDurationSec = outcome.cycleDurationSec,
                     startClock = outcome.cycleStartClock,
                     nextAnchored = outcome.cycleNextAnchored,
-                    cycleFeeWon = feeStatus.actualFeeWon
+                    cycleFeeWon = feeStatus.actualFeeWon,
+                    expectedFeeWon = feeStatus.expectedFeeWon,
+                    eventKey = cycKey
                 )
+            } else {
+                lastDeliveryPopupCycleEventKey = ""
             }
             if (isDiagModeEnabled(applicationContext)) {
                 val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
@@ -1780,6 +1830,31 @@ class RiderAccessibilityService : AccessibilityService() {
                 )
                 if (feeStatus.shouldPlaySiren) {
                     logCycleFeeMismatch(platformLabel, lastDeliveryPopupCycleSeq, lastDeliveryPopupCycleOrders, feeStatus.expectedFeeWon, feeStatus.actualFeeWon)
+                }
+                if (lastDeliveryPopupDeliverEventKey.isNotBlank()) {
+                    logDeliveryCompleted(
+                        platformLabel = platformLabel,
+                        feeWon = feeWon,
+                        storeName = storeName.ifBlank { lastDeliveryPopupStore },
+                        distKm = lastDeliveryPopupDeliverDistKm,
+                        durSec = lastDeliveryPopupDeliverDurSec,
+                        orderCode = lastDeliveryPopupOrderCode,
+                        eventKey = lastDeliveryPopupDeliverEventKey
+                    )
+                }
+                if (lastDeliveryPopupCycleCompleted && lastDeliveryPopupCycleOrders > 0 && lastDeliveryPopupCycleEventKey.isNotBlank()) {
+                    logCycleCompleted(
+                        platformLabel = platformLabel,
+                        cycleSeq = lastDeliveryPopupCycleSeq,
+                        cycleOrders = lastDeliveryPopupCycleOrders,
+                        cycleDistanceKm = lastDeliveryPopupCycleDistKm,
+                        cycleDurationSec = lastDeliveryPopupCycleDurSec,
+                        startClock = lastDeliveryPopupCycleStartClock,
+                        nextAnchored = lastDeliveryPopupCycleNextAnchored,
+                        cycleFeeWon = feeStatus.actualFeeWon,
+                        expectedFeeWon = feeStatus.expectedFeeWon,
+                        eventKey = lastDeliveryPopupCycleEventKey
+                    )
                 }
                 if (isDiagModeEnabled(applicationContext)) {
                     val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
@@ -1874,6 +1949,31 @@ class RiderAccessibilityService : AccessibilityService() {
                 )
                 if (feeStatus.shouldPlaySiren) {
                     logCycleFeeMismatch("쿠팡", lastDeliveryPopupCycleSeq, lastDeliveryPopupCycleOrders, feeStatus.expectedFeeWon, feeStatus.actualFeeWon)
+                }
+                if (lastDeliveryPopupDeliverEventKey.isNotBlank()) {
+                    logDeliveryCompleted(
+                        platformLabel = "쿠팡",
+                        feeWon = delta,
+                        storeName = lastDeliveryPopupStore,
+                        distKm = lastDeliveryPopupDeliverDistKm,
+                        durSec = lastDeliveryPopupDeliverDurSec,
+                        orderCode = lastDeliveryPopupOrderCode,
+                        eventKey = lastDeliveryPopupDeliverEventKey
+                    )
+                }
+                if (lastDeliveryPopupCycleCompleted && lastDeliveryPopupCycleOrders > 0 && lastDeliveryPopupCycleEventKey.isNotBlank()) {
+                    logCycleCompleted(
+                        platformLabel = "쿠팡",
+                        cycleSeq = lastDeliveryPopupCycleSeq,
+                        cycleOrders = lastDeliveryPopupCycleOrders,
+                        cycleDistanceKm = lastDeliveryPopupCycleDistKm,
+                        cycleDurationSec = lastDeliveryPopupCycleDurSec,
+                        startClock = lastDeliveryPopupCycleStartClock,
+                        nextAnchored = lastDeliveryPopupCycleNextAnchored,
+                        cycleFeeWon = feeStatus.actualFeeWon,
+                        expectedFeeWon = feeStatus.expectedFeeWon,
+                        eventKey = lastDeliveryPopupCycleEventKey
+                    )
                 }
             }
         }
@@ -2031,6 +2131,7 @@ class RiderAccessibilityService : AccessibilityService() {
         val expStr = String.format(Locale.KOREA, "%,d", expectedWon)
         val actStr = String.format(Locale.KOREA, "%,d", actualWon)
         val msg = "$platformLabel: 🚨 사이클 #$cycleSeq (${cycleOrders}건) 금액 차이 ${sign}${diffStr}원 (제시 ${expStr}원 → 실정산 ${actStr}원)"
+        val mismatchKey = "mismatch|${LocalDate.now()}|$cycleSeq"
         executor.execute {
             runCatching {
                 QueueDbHelper(applicationContext).addLog(
@@ -2040,7 +2141,10 @@ class RiderAccessibilityService : AccessibilityService() {
                     createdAt = ts,
                     platform = platformLabel,
                     cycleSeq = cycleSeq,
-                    cycleOrders = cycleOrders
+                    cycleOrders = cycleOrders,
+                    feeWon = actualWon,
+                    expectedFeeWon = expectedWon,
+                    eventKey = mismatchKey
                 )
                 dispatchActivityLogToWeb(
                     category = "금액차이",
@@ -2049,30 +2153,173 @@ class RiderAccessibilityService : AccessibilityService() {
                     message = msg,
                     occurredAt = ts,
                     cycleSeq = cycleSeq,
-                    cycleOrders = cycleOrders
+                    cycleOrders = cycleOrders,
+                    feeWon = actualWon,
+                    expectedFeeWon = expectedWon,
+                    eventKey = mismatchKey
                 )
             }
         }
     }
 
     private fun logPhaseChange(platformLabel: String, message: String) {
+        if (isDiagModeEnabled(applicationContext)) {
+            val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
+            appendDump(applicationContext, "[$ts] [PHASE][웹] $platformLabel: $message\n")
+        }
+    }
+
+    private fun formatDurCompact(sec: Long): String {
+        val s = sec.coerceAtLeast(0L)
+        if (s <= 0L) return "0초"
+        val h = s / 3600L
+        val m = (s % 3600L) / 60L
+        val rem = s % 60L
+        return when {
+            h > 0L && m > 0L -> "${h}시간 ${m}분"
+            h > 0L -> "${h}시간"
+            m > 0L && rem > 0L -> "${m}분 ${rem}초"
+            m > 0L -> "${m}분"
+            else -> "${rem}초"
+        }
+    }
+
+    private fun logCallAccepted(
+        platformLabel: String,
+        offerFeeWon: Int,
+        offerOrders: Int,
+        orderCode: String = ""
+    ) {
+        if (offerFeeWon <= 0) return
         val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.KOREA).format(Date())
-        val fullMsg = "$platformLabel: $message"
+        val feeStr = String.format(Locale.KOREA, "%,d원", offerFeeWon)
+        val ordTag = if (orderCode.isNotBlank()) " · #$orderCode" else ""
+        val msg = "$platformLabel 콜 수락 (${offerOrders}건) · 제시 $feeStr$ordTag"
         executor.execute {
             runCatching {
                 QueueDbHelper(applicationContext).addLog(
-                    category = "운행상태",
-                    status = "ok",
-                    message = fullMsg,
+                    category = "콜수락",
+                    status = "",
+                    message = msg,
                     createdAt = ts,
-                    platform = platformLabel
+                    platform = platformLabel,
+                    cycleOrders = offerOrders.coerceAtLeast(1),
+                    expectedFeeWon = offerFeeWon,
+                    orderCode = orderCode
                 )
                 dispatchActivityLogToWeb(
-                    category = "운행상태",
+                    category = "콜수락",
                     platform = platformLabel,
-                    status = "ok",
-                    message = fullMsg,
-                    occurredAt = ts
+                    status = "",
+                    message = msg,
+                    occurredAt = ts,
+                    cycleOrders = offerOrders.coerceAtLeast(1),
+                    expectedFeeWon = offerFeeWon,
+                    orderCode = orderCode
+                )
+            }
+        }
+    }
+
+    private fun logPickupCompleted(
+        platformLabel: String,
+        cookWaitSec: Long,
+        storeName: String,
+        distKm: Double,
+        durSec: Long,
+        orderCode: String
+    ) {
+        val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.KOREA).format(Date())
+        val kmSafe = distKm.coerceAtLeast(0.0)
+        val parts = mutableListOf<String>()
+        if (storeName.isNotBlank()) parts.add(storeName)
+        if (orderCode.isNotBlank()) parts.add("#$orderCode")
+        if (kmSafe > 0.01) parts.add(String.format(Locale.US, "%.1fkm", kmSafe))
+        if (durSec > 0L) parts.add("이동 ${formatDurCompact(durSec)}")
+        if (cookWaitSec > 0L) parts.add("조리 ${formatDurCompact(cookWaitSec)}")
+        val msg = "$platformLabel 픽업 완료" + if (parts.isNotEmpty()) " · ${parts.joinToString(" · ")}" else ""
+        val key = "pickup|${LocalDate.now()}|$platformLabel|${orderCode.ifBlank { System.currentTimeMillis().toString() }}"
+        executor.execute {
+            runCatching {
+                QueueDbHelper(applicationContext).addLog(
+                    category = "픽업",
+                    status = "",
+                    message = msg,
+                    createdAt = ts,
+                    platform = platformLabel,
+                    cycleOrders = 1,
+                    cycleDistanceKm = kmSafe,
+                    cycleDurationSec = durSec.coerceAtLeast(0L),
+                    cookWaitSec = cookWaitSec.coerceAtLeast(0L),
+                    orderCode = orderCode,
+                    storeName = storeName,
+                    eventKey = key
+                )
+                dispatchActivityLogToWeb(
+                    category = "픽업",
+                    platform = platformLabel,
+                    status = "",
+                    message = msg,
+                    occurredAt = ts,
+                    cycleOrders = 1,
+                    cycleDistanceKm = kmSafe,
+                    cycleDurationSec = durSec.coerceAtLeast(0L),
+                    cookWaitSec = cookWaitSec.coerceAtLeast(0L),
+                    orderCode = orderCode,
+                    storeName = storeName,
+                    eventKey = key
+                )
+            }
+        }
+    }
+
+    private fun logDeliveryCompleted(
+        platformLabel: String,
+        feeWon: Int,
+        storeName: String,
+        distKm: Double,
+        durSec: Long,
+        orderCode: String,
+        eventKey: String
+    ) {
+        val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.KOREA).format(Date())
+        val kmSafe = distKm.coerceAtLeast(0.0)
+        val parts = mutableListOf<String>()
+        if (storeName.isNotBlank()) parts.add(storeName)
+        if (orderCode.isNotBlank()) parts.add("#$orderCode")
+        if (feeWon > 0) parts.add(String.format(Locale.KOREA, "%,d원", feeWon))
+        if (kmSafe > 0.01) parts.add(String.format(Locale.US, "%.1fkm", kmSafe))
+        if (durSec > 0L) parts.add(formatDurCompact(durSec))
+        val msg = "$platformLabel 배달 완료" + if (parts.isNotEmpty()) " · ${parts.joinToString(" · ")}" else ""
+        executor.execute {
+            runCatching {
+                QueueDbHelper(applicationContext).addLog(
+                    category = "완료",
+                    status = "",
+                    message = msg,
+                    createdAt = ts,
+                    platform = platformLabel,
+                    cycleOrders = 1,
+                    cycleDistanceKm = kmSafe,
+                    cycleDurationSec = durSec.coerceAtLeast(0L),
+                    feeWon = feeWon.coerceAtLeast(0),
+                    orderCode = orderCode,
+                    storeName = storeName,
+                    eventKey = eventKey
+                )
+                dispatchActivityLogToWeb(
+                    category = "완료",
+                    platform = platformLabel,
+                    status = "",
+                    message = msg,
+                    occurredAt = ts,
+                    cycleOrders = 1,
+                    cycleDistanceKm = kmSafe,
+                    cycleDurationSec = durSec.coerceAtLeast(0L),
+                    feeWon = feeWon.coerceAtLeast(0),
+                    orderCode = orderCode,
+                    storeName = storeName,
+                    eventKey = eventKey
                 )
             }
         }
@@ -2086,7 +2333,9 @@ class RiderAccessibilityService : AccessibilityService() {
         cycleDurationSec: Long,
         startClock: String,
         nextAnchored: Boolean,
-        cycleFeeWon: Int = 0
+        cycleFeeWon: Int = 0,
+        expectedFeeWon: Int = 0,
+        eventKey: String = ""
     ) {
         val nowDate = Date()
         val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.KOREA).format(nowDate)
@@ -2095,24 +2344,16 @@ class RiderAccessibilityService : AccessibilityService() {
         val kmSafe = cycleDistanceKm.coerceAtLeast(0.0)
         val kmText = String.format(Locale.US, "%.1fkm", kmSafe)
         val durSec = cycleDurationSec.coerceAtLeast(0L)
-        val h = durSec / 3600L
-        val m = (durSec % 3600L) / 60L
-        val s = durSec % 60L
-        val durText = when {
-            h > 0L && m > 0L -> "${h}시간 ${m}분"
-            h > 0L -> "${h}시간"
-            m > 0L && s > 0L -> "${m}분 ${s}초"
-            m > 0L -> "${m}분"
-            else -> "${s}초"
-        }
+        val durText = formatDurCompact(durSec)
         val feeTag = if (cycleFeeWon > 0) " · 합계 ${String.format(Locale.KOREA, "%,d", cycleFeeWon)}원" else ""
         val nextTag = if (nextAnchored) " · 후속 콜 시작" else ""
         val msg = "$platformLabel: 사이클 #$cycleSeq 완료 (${cycleOrders}건)$feeTag · $fromClock~$endClock · $kmText · $durText$nextTag"
+        val cycKey = eventKey.ifBlank { "cycle|${LocalDate.now()}|$cycleSeq" }
         executor.execute {
             runCatching {
                 QueueDbHelper(applicationContext).addLog(
                     category = "사이클",
-                    status = "ok",
+                    status = "",
                     message = msg,
                     createdAt = ts,
                     platform = platformLabel,
@@ -2122,12 +2363,15 @@ class RiderAccessibilityService : AccessibilityService() {
                     cycleDurationSec = durSec,
                     startClock = fromClock,
                     endClock = endClock,
-                    nextAnchored = nextAnchored
+                    nextAnchored = nextAnchored,
+                    feeWon = cycleFeeWon.coerceAtLeast(0),
+                    expectedFeeWon = expectedFeeWon.coerceAtLeast(0),
+                    eventKey = cycKey
                 )
                 dispatchActivityLogToWeb(
                     category = "사이클",
                     platform = platformLabel,
-                    status = "ok",
+                    status = "",
                     message = msg,
                     occurredAt = ts,
                     cycleSeq = cycleSeq,
@@ -2136,7 +2380,10 @@ class RiderAccessibilityService : AccessibilityService() {
                     cycleDurationSec = durSec,
                     startClock = fromClock,
                     endClock = endClock,
-                    nextAnchored = nextAnchored
+                    nextAnchored = nextAnchored,
+                    feeWon = cycleFeeWon.coerceAtLeast(0),
+                    expectedFeeWon = expectedFeeWon.coerceAtLeast(0),
+                    eventKey = cycKey
                 )
             }
         }
@@ -2154,8 +2401,15 @@ class RiderAccessibilityService : AccessibilityService() {
         cycleDurationSec: Long = 0L,
         startClock: String = "",
         endClock: String = "",
-        nextAnchored: Boolean = false
+        nextAnchored: Boolean = false,
+        feeWon: Int = 0,
+        expectedFeeWon: Int = 0,
+        cookWaitSec: Long = 0L,
+        orderCode: String = "",
+        storeName: String = "",
+        eventKey: String = ""
     ) {
+        if (category in setOf("운행상태", "배달화면", "미션화면")) return
         val store = SecureStore(applicationContext)
         if (!store.isLoggedIn()) return
         val workDate = if (occurredAt.length >= 10) occurredAt.substring(0, 10) else LocalDate.now().toString()
@@ -2173,6 +2427,12 @@ class RiderAccessibilityService : AccessibilityService() {
             put("start_clock", startClock)
             put("end_clock", endClock)
             put("next_anchored", nextAnchored)
+            put("fee_won", feeWon)
+            put("expected_fee_won", expectedFeeWon)
+            put("cook_wait_sec", cookWaitSec)
+            put("order_code", orderCode)
+            put("store_name", storeName)
+            put("event_key", eventKey)
         }
         val payloadJson = JSONObject().put("items", JSONArray().put(itemObj)).toString()
         val res = ApiClient.sendWebhook(
@@ -2513,6 +2773,31 @@ class RiderAccessibilityService : AccessibilityService() {
                         )
                         if (feeStatus.shouldPlaySiren) {
                             logCycleFeeMismatch("배민", lastDeliveryPopupCycleSeq, lastDeliveryPopupCycleOrders, feeStatus.expectedFeeWon, feeStatus.actualFeeWon)
+                        }
+                        if (lastDeliveryPopupDeliverEventKey.isNotBlank()) {
+                            logDeliveryCompleted(
+                                platformLabel = "배민",
+                                feeWon = delta,
+                                storeName = lastDeliveryPopupStore,
+                                distKm = lastDeliveryPopupDeliverDistKm,
+                                durSec = lastDeliveryPopupDeliverDurSec,
+                                orderCode = lastDeliveryPopupOrderCode,
+                                eventKey = lastDeliveryPopupDeliverEventKey
+                            )
+                        }
+                        if (lastDeliveryPopupCycleCompleted && lastDeliveryPopupCycleOrders > 0 && lastDeliveryPopupCycleEventKey.isNotBlank()) {
+                            logCycleCompleted(
+                                platformLabel = "배민",
+                                cycleSeq = lastDeliveryPopupCycleSeq,
+                                cycleOrders = lastDeliveryPopupCycleOrders,
+                                cycleDistanceKm = lastDeliveryPopupCycleDistKm,
+                                cycleDurationSec = lastDeliveryPopupCycleDurSec,
+                                startClock = lastDeliveryPopupCycleStartClock,
+                                nextAnchored = lastDeliveryPopupCycleNextAnchored,
+                                cycleFeeWon = feeStatus.actualFeeWon,
+                                expectedFeeWon = feeStatus.expectedFeeWon,
+                                eventKey = lastDeliveryPopupCycleEventKey
+                            )
                         }
                     }
                 }

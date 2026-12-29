@@ -34,6 +34,13 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-29 #59] `v2.1.45` (`versionCode 59`) 콜·픽업·완료·사이클 전용 분석 로그 개편 (노이즈·`ok` 제거, 가격·효율 집계)
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{LocalLedgerDb.kt,LocalAccessibilityService.kt,BackupManager.kt,MainActivity.kt}}`, `README.md`
+- **내용**:
+  - `LocalLedgerDb` `DB_VERSION` `5 → 6`: `activity_logs`에 `fee_won`, `expected_fee_won`, `cook_wait_sec`, `order_code`, `store_name`, `event_key` 컬럼 및 `event_key` 제자리 Upsert 추가, 업그레이드 시 `운행상태`·`배달화면`·`미션화면` 노이즈 행 정리 및 기존 `사이클` 금액 자동 백필.
+  - `LocalAccessibilityService`: 불필요한 `운행상태` DB 기록 중단(진단 모드 덤프만 유지), `콜수락`·`픽업`(이동거리·이동시간·조리대기)·`완료`(건별 거리·시간·가격, 지연 배달료 수신 시 `event_key` 제자리 갱신)·`사이클`(합계·제시금액 제자리 갱신)만 구조화 기록.
+  - `MainActivity` `로그` 탭 및 `BackupManager`: `OK` 표시 제거, 필터(`전체 / 🔄사이클 / ✅완료 / 🍳픽업 / 📞콜`), 요약 카드(사이클 합계·km당 단가·환산 시급·평균 조리대기), 21컬럼 분석용 CSV 내보내기 적용.
+
 ### [2026-12-29 #58] `v2.1.44` (`versionCode 58`) 사이클 제시 금액 vs 실정산 합계 불일치 감지 · `삐용삐용삐용` 사이렌 경고음
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,DeliveryEventPopup.kt,LocalAccessibilityService.kt,MainActivity.kt}}`
 - **내용**:

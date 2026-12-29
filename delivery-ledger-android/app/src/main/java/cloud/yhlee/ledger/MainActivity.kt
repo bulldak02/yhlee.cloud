@@ -1240,27 +1240,41 @@ class MainActivity : AppCompatActivity() {
                     db.listActivityLogs(startDate, endDate, selectedLogCategory, 500)
                 }
                 val cycles = allInPeriod.filter { it.category == "사이클" }
+                val pickups = allInPeriod.filter { it.category == "픽업" && it.cookWaitSec > 0L }
                 val cycCount = cycles.size
                 val cycOrders = cycles.sumOf { it.cycleOrders }
                 val cycKm = cycles.sumOf { it.cycleDistanceKm }
                 val cycSec = cycles.sumOf { it.cycleDurationSec }
+                val cycFee = cycles.sumOf { it.feeWon.toLong() }
                 val avgKm = if (cycCount > 0) cycKm / cycCount else 0.0
                 val avgSec = if (cycCount > 0) cycSec / cycCount else 0L
                 val perOrderSec = if (cycOrders > 0) cycSec / cycOrders else 0L
+                val wonPerKm = if (cycKm >= 0.1 && cycFee > 0L) Math.round(cycFee / cycKm) else 0L
+                val hourlyWage = if (cycSec >= 60L && cycFee > 0L) (cycFee * 3600L) / cycSec else 0L
+                val avgCookSec = if (pickups.isNotEmpty()) pickups.sumOf { it.cookWaitSec } / pickups.size else 0L
 
-                tvListHint.text = "활동 로그 ${logs.size}건 · 완료 사이클 ${cycCount}회 (${cycOrders}건) · 최대 3,000건 보관"
+                tvListHint.text = "콜·픽업·완료·사이클 ${logs.size}건 · 사이클 ${cycCount}회 (${cycOrders}건)"
 
-                // 1) 사이클 분석 요약 카드
+                // 1) 콜·사이클 분석 요약 카드
                 val summaryBody = if (cycCount > 0) {
-                    "완료 사이클 ${cycCount}회 (총 ${cycOrders}건 · 평균 ${String.format(Locale.US, "%.1f", cycOrders.toDouble() / cycCount)}건)\n" +
-                        "평균 거리 ${String.format(Locale.US, "%.1f", avgKm)}km (총 ${String.format(Locale.US, "%.1f", cycKm)}km) · 평균 ${formatDurHMS(avgSec)}\n" +
-                        "건당 평균 소요 ${formatDurHMS(perOrderSec)}"
+                    val line1 = "완료 사이클 ${cycCount}회 (총 ${cycOrders}건 · 평균 ${String.format(Locale.US, "%.1f", cycOrders.toDouble() / cycCount)}건)"
+                    val line2 = buildString {
+                        append("평균 ${String.format(Locale.US, "%.1f", avgKm)}km (누적 ${String.format(Locale.US, "%.1f", cycKm)}km)")
+                        if (wonPerKm > 0L) append(" · km당 ${fmtWon(wonPerKm)}원")
+                    }
+                    val line3 = buildString {
+                        append("평균 ${formatDurHMS(avgSec)} · 건당 ${formatDurHMS(perOrderSec)}")
+                        if (hourlyWage > 0L) append(" · 시급 ${fmtWon(hourlyWage)}원")
+                        if (avgCookSec > 0L) append("\n평균 조리대기 ${formatDurHMS(avgCookSec)}")
+                    }
+                    "$line1\n$line2\n$line3"
                 } else {
-                    "선택 기간에 완료된 사이클 기록이 없습니다. 운행 시작 후 배달 완료 시 자동 누적됩니다."
+                    "선택 기간에 완료된 사이클 기록이 없습니다. 운행 시 콜수락·픽업·완료·사이클이 자동 집계됩니다."
                 }
-                addRowCard("🔄 사이클 분석 요약", "${cycCount}회", summaryBody, "#38BDF8", null)
+                val rightSummary = if (cycFee > 0L) "${fmtWon(cycFee)}원" else "${cycCount}회"
+                addRowCard("📊 콜 · 사이클 분석 요약", rightSummary, summaryBody, "#FDE047", null)
 
-                // 2) 카테고리 필터 칩 행
+                // 2) 분석 카테고리 필터 칩 행 (불필요한 상태 전환 로그 제외)
                 val dp = resources.displayMetrics.density
                 val filterRow = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -1271,23 +1285,24 @@ class MainActivity : AppCompatActivity() {
                 }
                 val filterItems = listOf(
                     "" to "전체",
-                    "사이클" to "🔄 사이클",
-                    "운행상태" to "🛵 운행",
-                    "수익·주유" to "📱 수익·주유"
+                    "사이클" to "🔄사이클",
+                    "완료" to "✅완료",
+                    "픽업" to "🍳픽업",
+                    "콜수락" to "📞콜"
                 )
                 for ((key, label) in filterItems) {
                     val active = selectedLogCategory == key
                     val chip = MaterialButton(this).apply {
                         text = label
-                        textSize = 11.5f
+                        textSize = 11f
                         setTextColor(Color.WHITE)
                         backgroundTintList = ColorStateList.valueOf(Color.parseColor(if (active) "#0284C7" else "#1E293B"))
                         cornerRadius = (10 * dp).toInt()
                         minWidth = 0
                         minimumWidth = 0
-                        setPadding((6 * dp).toInt(), (4 * dp).toInt(), (6 * dp).toInt(), (4 * dp).toInt())
+                        setPadding((4 * dp).toInt(), (4 * dp).toInt(), (4 * dp).toInt(), (4 * dp).toInt())
                         layoutParams = LinearLayout.LayoutParams(0, (38 * dp).toInt(), 1f).apply {
-                            marginEnd = (4 * dp).toInt()
+                            marginEnd = (3 * dp).toInt()
                         }
                         setOnClickListener {
                             selectedLogCategory = key
@@ -1334,29 +1349,75 @@ class MainActivity : AppCompatActivity() {
                 listContainer.addView(actionRow)
 
                 if (logs.isEmpty()) {
-                    addEmptyNotice("선택 조건에 맞는 활동 로그가 없습니다.")
+                    addEmptyNotice("조회된 콜·픽업·완료·사이클 기록이 없습니다.")
                     return
                 }
                 for (log in logs.take(200)) {
-                    val accent = when {
-                        log.category == "사이클" -> "#38BDF8"
-                        log.status == "ok" -> "#34D399"
-                        log.status == "excluded" || log.status == "duplicate" -> "#FBBF24"
+                    val shortTime = if (log.occurredAt.length >= 16) log.occurredAt.substring(5, 16) else log.occurredAt
+                    val catIcon = when (log.category) {
+                        "사이클" -> "🔄 사이클"
+                        "완료" -> "✅ 완료"
+                        "픽업" -> "🍳 픽업"
+                        "콜수락" -> "📞 콜수락"
+                        "금액차이" -> "🚨 금액차이"
+                        "메모" -> "📝 메모"
+                        else -> log.category
+                    }
+                    val accent = when (log.category) {
+                        "사이클" -> "#FDE047"
+                        "완료" -> "#34D399"
+                        "픽업" -> "#FDBA74"
+                        "콜수락" -> "#60A5FA"
+                        "금액차이" -> "#F87171"
                         else -> "#94A3B8"
                     }
-                    val rightLabel = if (log.category == "사이클" && log.cycleOrders > 0) {
-                        "#${log.cycleSeq} · ${log.cycleOrders}건"
-                    } else {
-                        log.platform.ifBlank { log.status.uppercase(Locale.ROOT) }
+                    val rightLabel = when {
+                        log.feeWon > 0 -> "${fmtWon(log.feeWon.toLong())}원"
+                        log.expectedFeeWon > 0 -> "제시 ${fmtWon(log.expectedFeeWon.toLong())}원"
+                        log.category == "픽업" && log.cookWaitSec > 0L -> "조리 ${formatDurHMS(log.cookWaitSec)}"
+                        log.category == "사이클" && log.cycleOrders > 0 -> "#${log.cycleSeq} · ${log.cycleOrders}건"
+                        else -> log.platform.ifBlank { "-" }
                     }
-                    addRowCard("[${log.category}] ${log.occurredAt}", rightLabel, log.message, accent) {
+                    val metricParts = mutableListOf<String>()
+                    if (log.platform.isNotBlank()) metricParts.add(log.platform)
+                    if (log.category == "사이클" && log.cycleSeq > 0) metricParts.add("#${log.cycleSeq}(${log.cycleOrders}건)")
+                    if (log.cycleDistanceKm > 0.01) metricParts.add(String.format(Locale.US, "%.1fkm", log.cycleDistanceKm))
+                    if (log.cycleDurationSec > 0L) metricParts.add(formatDurHMS(log.cycleDurationSec))
+                    if (log.category == "픽업" && log.cookWaitSec > 0L) metricParts.add("조리 ${formatDurHMS(log.cookWaitSec)}")
+                    if (log.startClock.isNotBlank() && log.endClock.isNotBlank()) metricParts.add("${log.startClock}~${log.endClock}")
+                    if (log.feeWon > 0 && log.cycleDistanceKm >= 0.1) {
+                        metricParts.add("${fmtWon(Math.round(log.feeWon / log.cycleDistanceKm))}원/km")
+                    }
+                    if (log.feeWon > 0 && log.cycleDurationSec >= 60L) {
+                        metricParts.add("시급 ${fmtWon((log.feeWon.toLong() * 3600L) / log.cycleDurationSec)}원")
+                    }
+                    val detailLine = buildString {
+                        if (metricParts.isNotEmpty()) append(metricParts.joinToString(" · "))
+                        val extra = listOfNotNull(
+                            log.storeName.takeIf { it.isNotBlank() },
+                            log.orderCode.takeIf { it.isNotBlank() }?.let { "#$it" }
+                        ).joinToString(" ")
+                        if (extra.isNotBlank()) {
+                            if (isNotEmpty()) append("\n")
+                            append(extra)
+                        } else if (isEmpty() || log.category == "메모" || log.category == "금액차이") {
+                            if (isNotEmpty()) append("\n")
+                            append(log.message)
+                        }
+                        if (log.feeWon > 0 && log.expectedFeeWon > 0 && log.feeWon != log.expectedFeeWon) {
+                            val diff = log.feeWon - log.expectedFeeWon
+                            val sign = if (diff > 0) "+" else ""
+                            append("\n제시 대비 ${sign}${fmtWon(diff.toLong())}원")
+                        }
+                    }
+                    addRowCard("$catIcon · $shortTime", rightLabel, detailLine, accent) {
                         AlertDialog.Builder(this)
-                            .setTitle("활동 로그 상세")
-                            .setMessage("[${log.category}] ${log.occurredAt}\n\n${log.message}")
+                            .setTitle("$catIcon 상세")
+                            .setMessage("발생시각: ${log.occurredAt}\n${detailLine}\n\n${log.message}")
                             .setNegativeButton("닫기", null)
                             .setNeutralButton("삭제") { _, _ ->
                                 db.deleteActivityLog(log.id)
-                                toast("활동 로그를 삭제했습니다.")
+                                toast("기록을 삭제했습니다.")
                                 val (s, e, _) = getPeriodRange()
                                 renderList(s, e)
                             }

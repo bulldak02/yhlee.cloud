@@ -568,8 +568,8 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btn_logs_open_web).setOnClickListener { openDeliveryWeb() }
         btnLogFilterAll.setOnClickListener { selectedLogFilter = ""; refreshSyncLogsUi() }
         btnLogFilterCycle.setOnClickListener { selectedLogFilter = "사이클"; refreshSyncLogsUi() }
-        btnLogFilterRide.setOnClickListener { selectedLogFilter = "운행상태"; refreshSyncLogsUi() }
-        btnLogFilterSync.setOnClickListener { selectedLogFilter = "동기화"; refreshSyncLogsUi() }
+        btnLogFilterRide.setOnClickListener { selectedLogFilter = "완료"; refreshSyncLogsUi() }
+        btnLogFilterSync.setOnClickListener { selectedLogFilter = "픽업"; refreshSyncLogsUi() }
         findViewById<Button>(R.id.btn_open_web).setOnClickListener { openDeliveryWeb() }
         findViewById<Button>(R.id.btn_logout).setOnClickListener { handleLogout() }
 
@@ -2020,47 +2020,98 @@ class MainActivity : AppCompatActivity() {
         val allLogs = db.listRecentLogs(category = "", limit = 500)
         val logs = if (selectedLogFilter.isBlank()) allLogs else db.listRecentLogs(category = selectedLogFilter, limit = 200)
         val cycles = allLogs.filter { it.category == "사이클" }
+        val pickups = allLogs.filter { it.category == "픽업" && it.cookWaitSec > 0L }
         val cycCount = cycles.size
         val cycOrders = cycles.sumOf { it.cycleOrders }
         val cycKm = cycles.sumOf { it.cycleDistanceKm }
         val cycSec = cycles.sumOf { it.cycleDurationSec }
+        val cycFee = cycles.sumOf { it.feeWon.toLong() }
         val avgKm = if (cycCount > 0) cycKm / cycCount else 0.0
         val avgSec = if (cycCount > 0) cycSec / cycCount else 0L
         val perOrderSec = if (cycOrders > 0) cycSec / cycOrders else 0L
+        val wonPerKm = if (cycKm >= 0.1 && cycFee > 0L) Math.round(cycFee / cycKm) else 0L
+        val hourlyWage = if (cycSec >= 60L && cycFee > 0L) (cycFee * 3600L) / cycSec else 0L
+        val avgCookSec = if (pickups.isNotEmpty()) pickups.sumOf { it.cookWaitSec } / pickups.size else 0L
 
         btnOpenSyncLogs.text = if (pendingCount > 0) {
-            "활동·전송 로그 (대기 ${pendingCount}건)"
+            "콜·사이클 분석 (대기 ${pendingCount}건)"
         } else {
-            "활동·전송 로그 (${allLogs.size}건)"
+            "콜·사이클 분석 (${allLogs.size}건)"
         }
         txtLogsCycleSummary.text = if (cycCount > 0) {
-            "🔄 완료 사이클 ${cycCount}회 (총 ${cycOrders}건 · 평균 ${String.format(Locale.US, "%.1f", cycOrders.toDouble() / cycCount)}건)\n" +
-                "평균 ${String.format(Locale.US, "%.1f", avgKm)}km (누적 ${String.format(Locale.US, "%.1f", cycKm)}km) · 평균 ${formatDurHMS(avgSec)} · 건당 ${formatDurHMS(perOrderSec)}"
+            val feePart = if (cycFee > 0L) " · 합계 ${fmtWon(cycFee)}원" else ""
+            val effParts = mutableListOf<String>()
+            if (wonPerKm > 0L) effParts.add("${fmtWon(wonPerKm)}원/km")
+            if (hourlyWage > 0L) effParts.add("시급 ${fmtWon(hourlyWage)}원")
+            if (avgCookSec > 0L) effParts.add("조리 ${formatDurHMS(avgCookSec)}")
+            val line3 = if (effParts.isNotEmpty()) "\n${effParts.joinToString(" · ")}" else ""
+            "📊 사이클 ${cycCount}회 (총 ${cycOrders}건)$feePart\n" +
+                "평균 ${String.format(Locale.US, "%.1f", avgKm)}km (누적 ${String.format(Locale.US, "%.1f", cycKm)}km) · 평균 ${formatDurHMS(avgSec)} · 건당 ${formatDurHMS(perOrderSec)}$line3"
         } else {
-            "🔄 완료 사이클 0회 · 운행 시 사이클·운행상태 로그가 웹(📋 활동로그)과 폰에 자동 저장됩니다."
+            "📊 완료 사이클 0회 · 운행 시 콜수락·픽업·완료·사이클 기록이 웹(📊 콜·사이클 분석)과 폰에 자동 정리됩니다."
         }
         val filterPairs = listOf(
             btnLogFilterAll to "",
             btnLogFilterCycle to "사이클",
-            btnLogFilterRide to "운행상태",
-            btnLogFilterSync to "동기화"
+            btnLogFilterRide to "완료",
+            btnLogFilterSync to "픽업"
         )
         for ((btn, key) in filterPairs) {
             btn.backgroundTintList = ColorStateList.valueOf(
                 Color.parseColor(if (selectedLogFilter == key) "#0284C7" else "#334155")
             )
         }
-        txtLogsQueueInfo.text = "보관 ${allLogs.size}건 (최대 1,000건) · 미전송 대기열 ${pendingCount}건 (웹 자동 동기화)"
+        txtLogsQueueInfo.text = "분석 기록 ${allLogs.size}건 (최대 1,000건) · 미전송 대기열 ${pendingCount}건"
         txtSyncLogs.text = if (logs.isEmpty()) {
-            "선택 조건에 해당하는 활동 로그가 없습니다."
+            "조회된 콜·픽업·완료·사이클 기록이 없습니다."
         } else {
             logs.take(120).joinToString("\n\n") { entry ->
-                val badge = if (entry.category == "사이클" && entry.cycleOrders > 0) {
-                    "🔄 #${entry.cycleSeq} (${entry.cycleOrders}건 · ${String.format(Locale.US, "%.1f", entry.cycleDistanceKm)}km)"
-                } else {
-                    "${entry.category} · ${entry.status}"
+                val shortTs = if (entry.createdAt.length >= 16) entry.createdAt.substring(5, 16) else entry.createdAt
+                val catIcon = when (entry.category) {
+                    "사이클" -> "🔄 사이클"
+                    "완료" -> "✅ 완료"
+                    "픽업" -> "🍳 픽업"
+                    "콜수락" -> "📞 콜수락"
+                    "금액차이" -> "🚨 금액차이"
+                    else -> entry.category
                 }
-                "[${entry.createdAt}] $badge\n${entry.message}"
+                val headParts = mutableListOf(catIcon)
+                if (entry.platform.isNotBlank()) headParts.add(entry.platform)
+                if (entry.feeWon > 0) headParts.add("${fmtWon(entry.feeWon.toLong())}원")
+                else if (entry.expectedFeeWon > 0) headParts.add("제시 ${fmtWon(entry.expectedFeeWon.toLong())}원")
+
+                val metrics = mutableListOf<String>()
+                if (entry.category == "사이클" && entry.cycleSeq > 0) metrics.add("#${entry.cycleSeq}(${entry.cycleOrders}건)")
+                if (entry.cycleDistanceKm > 0.01) metrics.add(String.format(Locale.US, "%.1fkm", entry.cycleDistanceKm))
+                if (entry.cycleDurationSec > 0L) metrics.add(formatDurHMS(entry.cycleDurationSec))
+                if (entry.category == "픽업" && entry.cookWaitSec > 0L) metrics.add("조리 ${formatDurHMS(entry.cookWaitSec)}")
+                if (entry.startClock.isNotBlank() && entry.endClock.isNotBlank()) metrics.add("${entry.startClock}~${entry.endClock}")
+                if (entry.feeWon > 0 && entry.cycleDistanceKm >= 0.1) {
+                    metrics.add("${fmtWon(Math.round(entry.feeWon / entry.cycleDistanceKm))}원/km")
+                }
+                if (entry.feeWon > 0 && entry.cycleDurationSec >= 60L) {
+                    metrics.add("시급 ${fmtWon((entry.feeWon.toLong() * 3600L) / entry.cycleDurationSec)}원")
+                }
+                val extra = listOfNotNull(
+                    entry.storeName.takeIf { it.isNotBlank() },
+                    entry.orderCode.takeIf { it.isNotBlank() }?.let { "#$it" }
+                ).joinToString(" ")
+                val body = buildString {
+                    if (metrics.isNotEmpty()) append(metrics.joinToString(" · "))
+                    if (extra.isNotBlank()) {
+                        if (isNotEmpty()) append(" · ")
+                        append(extra)
+                    } else if (isEmpty() || entry.category == "금액차이") {
+                        if (isNotEmpty()) append("\n")
+                        append(entry.message)
+                    }
+                    if (entry.feeWon > 0 && entry.expectedFeeWon > 0 && entry.feeWon != entry.expectedFeeWon) {
+                        val diff = entry.feeWon - entry.expectedFeeWon
+                        val sign = if (diff > 0) "+" else ""
+                        append(" (제시 대비 ${sign}${fmtWon(diff.toLong())}원)")
+                    }
+                }
+                "[$shortTs] ${headParts.joinToString(" · ")}\n$body"
             }
         }
     }

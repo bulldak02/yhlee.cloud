@@ -27,7 +27,13 @@ data class SyncLogEntry(
     val cycleDurationSec: Long = 0L,
     val startClock: String = "",
     val endClock: String = "",
-    val nextAnchored: Boolean = false
+    val nextAnchored: Boolean = false,
+    val feeWon: Int = 0,
+    val expectedFeeWon: Int = 0,
+    val cookWaitSec: Long = 0L,
+    val orderCode: String = "",
+    val storeName: String = "",
+    val eventKey: String = ""
 )
 
 data class RearCameraRecord(
@@ -41,7 +47,7 @@ data class RearCameraRecord(
     val memo: String
 )
 
-class QueueDbHelper(context: Context) : SQLiteOpenHelper(context, "rider_queue.db", null, 3) {
+class QueueDbHelper(context: Context) : SQLiteOpenHelper(context, "rider_queue.db", null, 4) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -71,10 +77,17 @@ class QueueDbHelper(context: Context) : SQLiteOpenHelper(context, "rider_queue.d
                 cycle_duration_sec INTEGER NOT NULL DEFAULT 0,
                 start_clock TEXT NOT NULL DEFAULT '',
                 end_clock TEXT NOT NULL DEFAULT '',
-                next_anchored INTEGER NOT NULL DEFAULT 0
+                next_anchored INTEGER NOT NULL DEFAULT 0,
+                fee_won INTEGER NOT NULL DEFAULT 0,
+                expected_fee_won INTEGER NOT NULL DEFAULT 0,
+                cook_wait_sec INTEGER NOT NULL DEFAULT 0,
+                order_code TEXT NOT NULL DEFAULT '',
+                store_name TEXT NOT NULL DEFAULT '',
+                event_key TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_sync_logs_event_key ON sync_logs(event_key)")
         createRearCamerasTable(db)
     }
 
@@ -95,6 +108,34 @@ class QueueDbHelper(context: Context) : SQLiteOpenHelper(context, "rider_queue.d
             )
             for (sql in alters) {
                 runCatching { db.execSQL(sql) }
+            }
+        }
+        if (oldVersion < 4) {
+            val altersV4 = listOf(
+                "ALTER TABLE sync_logs ADD COLUMN fee_won INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE sync_logs ADD COLUMN expected_fee_won INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE sync_logs ADD COLUMN cook_wait_sec INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE sync_logs ADD COLUMN order_code TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE sync_logs ADD COLUMN store_name TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE sync_logs ADD COLUMN event_key TEXT NOT NULL DEFAULT ''"
+            )
+            for (sql in altersV4) {
+                runCatching { db.execSQL(sql) }
+            }
+            runCatching { db.execSQL("CREATE INDEX IF NOT EXISTS idx_sync_logs_event_key ON sync_logs(event_key)") }
+            runCatching { db.execSQL("DELETE FROM sync_logs WHERE category IN ('운행상태', '배달화면', '미션화면')") }
+            runCatching {
+                val regex = Regex("""합계\s*([\d,]+)원""")
+                db.rawQuery("SELECT id, message FROM sync_logs WHERE category = '사이클' AND fee_won = 0", null).use { c ->
+                    while (c.moveToNext()) {
+                        val id = c.getLong(0)
+                        val msg = c.getString(1).orEmpty()
+                        val fee = regex.find(msg)?.groupValues?.get(1)?.replace(",", "")?.toIntOrNull() ?: 0
+                        if (fee in 500..500_000) {
+                            db.execSQL("UPDATE sync_logs SET fee_won = ? WHERE id = ?", arrayOf(fee, id))
+                        }
+                    }
+                }
             }
         }
     }
@@ -179,12 +220,50 @@ class QueueDbHelper(context: Context) : SQLiteOpenHelper(context, "rider_queue.d
         cycleDurationSec: Long = 0L,
         startClock: String = "",
         endClock: String = "",
-        nextAnchored: Boolean = false
+        nextAnchored: Boolean = false,
+        feeWon: Int = 0,
+        expectedFeeWon: Int = 0,
+        cookWaitSec: Long = 0L,
+        orderCode: String = "",
+        storeName: String = "",
+        eventKey: String = ""
     ) {
+        val cleanCat = category.trim().ifBlank { "기타" }.take(24)
+        if (cleanCat in setOf("운행상태", "배달화면", "미션화면")) return
+        val db = writableDatabase
+        val cleanKey = eventKey.trim().take(100)
+        val cleanMsg = message.take(320)
+        val cleanStore = storeName.trim().take(80)
+        val cleanOrder = orderCode.trim().take(24)
+        val safeFee = feeWon.coerceAtLeast(0)
+        val safeExpected = expectedFeeWon.coerceAtLeast(0)
+        val safeCook = cookWaitSec.coerceAtLeast(0L)
+        if (cleanKey.isNotEmpty()) {
+            var existingId = -1L
+            db.rawQuery(
+                "SELECT id FROM sync_logs WHERE event_key = ? ORDER BY id DESC LIMIT 1",
+                arrayOf(cleanKey)
+            ).use { c ->
+                if (c.moveToFirst()) existingId = c.getLong(0)
+            }
+            if (existingId > 0L) {
+                val up = ContentValues().apply {
+                    if (safeFee > 0) put("fee_won", safeFee)
+                    if (safeExpected > 0) put("expected_fee_won", safeExpected)
+                    if (cleanMsg.isNotBlank()) put("message", cleanMsg)
+                    if (cleanStore.isNotBlank()) put("store_name", cleanStore)
+                    if (cleanOrder.isNotBlank()) put("order_code", cleanOrder)
+                }
+                if (up.size() > 0) {
+                    db.update("sync_logs", up, "id = ?", arrayOf(existingId.toString()))
+                }
+                return
+            }
+        }
         val cv = ContentValues().apply {
-            put("category", category.trim().ifBlank { "기타" }.take(24))
-            put("status", status.trim().ifBlank { "ok" }.take(24))
-            put("message", message.take(320))
+            put("category", cleanCat)
+            put("status", status.trim().take(24))
+            put("message", cleanMsg)
             put("created_at", createdAt)
             put("platform", platform.trim().take(24))
             put("cycle_seq", cycleSeq.coerceAtLeast(0))
@@ -194,9 +273,15 @@ class QueueDbHelper(context: Context) : SQLiteOpenHelper(context, "rider_queue.d
             put("start_clock", startClock.trim().take(12))
             put("end_clock", endClock.trim().take(12))
             put("next_anchored", if (nextAnchored) 1 else 0)
+            put("fee_won", safeFee)
+            put("expected_fee_won", safeExpected)
+            put("cook_wait_sec", safeCook)
+            put("order_code", cleanOrder)
+            put("store_name", cleanStore)
+            put("event_key", cleanKey)
         }
-        writableDatabase.insert("sync_logs", null, cv)
-        writableDatabase.execSQL(
+        db.insert("sync_logs", null, cv)
+        db.execSQL(
             "DELETE FROM sync_logs WHERE id NOT IN (SELECT id FROM sync_logs ORDER BY id DESC LIMIT 1000)"
         )
     }
@@ -365,8 +450,7 @@ class QueueDbHelper(context: Context) : SQLiteOpenHelper(context, "rider_queue.d
         val list = mutableListOf<SyncLogEntry>()
         val args = ArrayList<String>()
         val where = when (category.trim()) {
-            "", "all" -> ""
-            "동기화" -> "WHERE category NOT IN ('사이클','운행상태')"
+            "", "all" -> "WHERE category NOT IN ('운행상태', '배달화면', '미션화면')"
             else -> {
                 args.add(category.trim())
                 "WHERE category = ?"
@@ -377,7 +461,8 @@ class QueueDbHelper(context: Context) : SQLiteOpenHelper(context, "rider_queue.d
             """
             SELECT id, category, status, message, created_at, platform,
                    cycle_seq, cycle_orders, cycle_distance_km, cycle_duration_sec,
-                   start_clock, end_clock, next_anchored
+                   start_clock, end_clock, next_anchored,
+                   fee_won, expected_fee_won, cook_wait_sec, order_code, store_name, event_key
             FROM sync_logs
             $where
             ORDER BY id DESC
@@ -400,7 +485,13 @@ class QueueDbHelper(context: Context) : SQLiteOpenHelper(context, "rider_queue.d
                         cycleDurationSec = c.getLong(9),
                         startClock = c.getString(10).orEmpty(),
                         endClock = c.getString(11).orEmpty(),
-                        nextAnchored = c.getInt(12) != 0
+                        nextAnchored = c.getInt(12) != 0,
+                        feeWon = c.getInt(13),
+                        expectedFeeWon = c.getInt(14),
+                        cookWaitSec = c.getLong(15),
+                        orderCode = c.getString(16).orEmpty(),
+                        storeName = c.getString(17).orEmpty(),
+                        eventKey = c.getString(18).orEmpty()
                     )
                 )
             }
@@ -429,19 +520,29 @@ class QueueDbHelper(context: Context) : SQLiteOpenHelper(context, "rider_queue.d
         }
         return buildString {
             append('\uFEFF')
-            append("날짜,발생시각,구분,플랫폼,상태,사이클번호,건수,거리(km),소요시간(초),소요시간,시작시각,종료시각,후속콜연결,상세내용\n")
+            append("날짜,발생시각,구분,플랫폼,주문번호,매장명,사이클번호,건수,거리(km),소요시간(초),소요시간,조리대기(초),가격(원),제시금액(원),차액(원),km당단가(원),시급환산(원),시작시각,종료시각,후속콜,상세내용\n")
             for (l in logs) {
                 val datePart = if (l.createdAt.length >= 10) l.createdAt.substring(0, 10) else ""
+                val diffStr = if (l.feeWon > 0 && l.expectedFeeWon > 0) (l.feeWon - l.expectedFeeWon).toString() else ""
+                val wonPerKmStr = if (l.feeWon > 0 && l.cycleDistanceKm >= 0.1) Math.round(l.feeWon / l.cycleDistanceKm).toString() else ""
+                val hourlyStr = if (l.feeWon > 0 && l.cycleDurationSec >= 60L) ((l.feeWon.toLong() * 3600L) / l.cycleDurationSec).toString() else ""
                 append(cell(datePart)).append(',')
                 append(cell(l.createdAt)).append(',')
                 append(cell(l.category)).append(',')
                 append(cell(l.platform)).append(',')
-                append(cell(l.status)).append(',')
+                append(cell(l.orderCode)).append(',')
+                append(cell(l.storeName)).append(',')
                 append(if (l.cycleSeq > 0) l.cycleSeq.toString() else "").append(',')
                 append(if (l.cycleOrders > 0) l.cycleOrders.toString() else "").append(',')
                 append(if (l.cycleDistanceKm > 0.0 || l.category == "사이클") String.format(java.util.Locale.US, "%.2f", l.cycleDistanceKm) else "").append(',')
                 append(if (l.cycleDurationSec > 0L) l.cycleDurationSec.toString() else "").append(',')
                 append(cell(fmtDur(l.cycleDurationSec))).append(',')
+                append(if (l.cookWaitSec > 0L) l.cookWaitSec.toString() else "").append(',')
+                append(if (l.feeWon > 0) l.feeWon.toString() else "").append(',')
+                append(if (l.expectedFeeWon > 0) l.expectedFeeWon.toString() else "").append(',')
+                append(diffStr).append(',')
+                append(wonPerKmStr).append(',')
+                append(hourlyStr).append(',')
                 append(cell(l.startClock)).append(',')
                 append(cell(l.endClock)).append(',')
                 append(if (l.nextAnchored) "Y" else "").append(',')

@@ -3371,33 +3371,62 @@ pub async fn export_activity_logs_csv(
         "발생시각",
         "구분",
         "플랫폼",
-        "상태",
+        "주문번호",
+        "매장명",
         "사이클번호",
         "건수",
         "거리(km)",
         "소요시간(초)",
         "소요시간",
+        "조리대기(초)",
+        "가격(원)",
+        "제시금액(원)",
+        "차액(원)",
+        "km당단가(원)",
+        "시급환산(원)",
         "시작시각",
         "종료시각",
-        "후속콜연결",
+        "후속콜",
         "상세내용",
     ]);
     for item in items {
+        let diff_won = if item.expected_fee_won > 0 && item.fee_won > 0 {
+            Some(item.fee_won - item.expected_fee_won)
+        } else {
+            None
+        };
+        let won_per_km = if item.fee_won > 0 && item.cycle_distance_km >= 0.1 {
+            Some(((item.fee_won as f64) / item.cycle_distance_km).round() as i64)
+        } else {
+            None
+        };
+        let hourly = if item.fee_won > 0 && item.cycle_duration_sec >= 60 {
+            Some((item.fee_won * 3600) / item.cycle_duration_sec)
+        } else {
+            None
+        };
         let _ = wtr.write_record([
             sanitize_csv_cell(&item.work_date),
             sanitize_csv_cell(&item.occurred_at),
             sanitize_csv_cell(&item.category),
             sanitize_csv_cell(&item.platform),
-            sanitize_csv_cell(&item.status),
+            sanitize_csv_cell(&item.order_code),
+            sanitize_csv_cell(&item.store_name),
             if item.cycle_seq > 0 { item.cycle_seq.to_string() } else { String::new() },
             if item.cycle_orders > 0 { item.cycle_orders.to_string() } else { String::new() },
-            if item.cycle_distance_km > 0.0 || item.category == "사이클" {
+            if item.cycle_distance_km > 0.0 || matches!(item.category.as_str(), "사이클" | "픽업" | "완료") {
                 format!("{:.2}", item.cycle_distance_km)
             } else {
                 String::new()
             },
             if item.cycle_duration_sec > 0 { item.cycle_duration_sec.to_string() } else { String::new() },
             format_duration_korean(item.cycle_duration_sec),
+            if item.cook_wait_sec > 0 { item.cook_wait_sec.to_string() } else { String::new() },
+            if item.fee_won > 0 { item.fee_won.to_string() } else { String::new() },
+            if item.expected_fee_won > 0 { item.expected_fee_won.to_string() } else { String::new() },
+            diff_won.map(|d| d.to_string()).unwrap_or_default(),
+            won_per_km.map(|v| v.to_string()).unwrap_or_default(),
+            hourly.map(|v| v.to_string()).unwrap_or_default(),
             sanitize_csv_cell(&item.start_clock),
             sanitize_csv_cell(&item.end_clock),
             if item.next_anchored { "Y".to_string() } else { String::new() },

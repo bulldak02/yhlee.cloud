@@ -2208,7 +2208,7 @@
                         android:backgroundTint="#334155"
                         android:minWidth="0dp"
                         android:paddingHorizontal="4dp"
-                        android:text="🛵 운행"
+                        android:text="✅ 완료"
                         android:textColor="#FFFFFF"
                         android:textSize="11.5sp"
                         android:textStyle="bold" />
@@ -2221,7 +2221,7 @@
                         android:backgroundTint="#334155"
                         android:minWidth="0dp"
                         android:paddingHorizontal="4dp"
-                        android:text="📱 동기화"
+                        android:text="🍳 픽업"
                         android:textColor="#FFFFFF"
                         android:textSize="11.5sp"
                         android:textStyle="bold" />

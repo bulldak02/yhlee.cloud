@@ -323,20 +323,30 @@ object BackupManager {
         val logs = db.listActivityLogs(startDate, endDate, category, 3000)
         return buildString {
             append('\uFEFF')
-            append("날짜,발생시각,구분,플랫폼,상태,사이클번호,건수,거리(km),소요시간(초),소요시간,시작시각,종료시각,후속콜연결,상세내용\n")
+            append("날짜,발생시각,구분,플랫폼,주문번호,매장명,사이클번호,건수,거리(km),소요시간(초),소요시간,조리대기(초),가격(원),제시금액(원),차액(원),km당단가(원),시급환산(원),시작시각,종료시각,후속콜,상세내용\n")
             for (l in logs) {
                 val datePart = if (l.occurredAt.length >= 10) l.occurredAt.substring(0, 10) else ""
                 val durStr = formatDurSec(l.cycleDurationSec)
+                val diffStr = if (l.feeWon > 0 && l.expectedFeeWon > 0) (l.feeWon - l.expectedFeeWon).toString() else ""
+                val wonPerKmStr = if (l.feeWon > 0 && l.cycleDistanceKm >= 0.1) Math.round(l.feeWon / l.cycleDistanceKm).toString() else ""
+                val hourlyStr = if (l.feeWon > 0 && l.cycleDurationSec >= 60L) ((l.feeWon.toLong() * 3600L) / l.cycleDurationSec).toString() else ""
                 append(csvCell(datePart)).append(',')
                 append(csvCell(l.occurredAt)).append(',')
                 append(csvCell(l.category)).append(',')
                 append(csvCell(l.platform)).append(',')
-                append(csvCell(l.status)).append(',')
+                append(csvCell(l.orderCode)).append(',')
+                append(csvCell(l.storeName)).append(',')
                 append(if (l.cycleSeq > 0) l.cycleSeq.toString() else "").append(',')
                 append(if (l.cycleOrders > 0) l.cycleOrders.toString() else "").append(',')
                 append(if (l.cycleDistanceKm > 0.0 || l.category == "사이클") String.format(Locale.US, "%.2f", l.cycleDistanceKm) else "").append(',')
                 append(if (l.cycleDurationSec > 0L) l.cycleDurationSec.toString() else "").append(',')
                 append(csvCell(durStr)).append(',')
+                append(if (l.cookWaitSec > 0L) l.cookWaitSec.toString() else "").append(',')
+                append(if (l.feeWon > 0) l.feeWon.toString() else "").append(',')
+                append(if (l.expectedFeeWon > 0) l.expectedFeeWon.toString() else "").append(',')
+                append(diffStr).append(',')
+                append(wonPerKmStr).append(',')
+                append(hourlyStr).append(',')
                 append(csvCell(l.startClock)).append(',')
                 append(csvCell(l.endClock)).append(',')
                 append(if (l.nextAnchored) "Y" else "").append(',')

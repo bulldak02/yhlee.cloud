@@ -176,7 +176,7 @@ impl Database {
                 occurred_at TEXT NOT NULL,
                 category TEXT NOT NULL DEFAULT '기타',
                 platform TEXT NOT NULL DEFAULT '',
-                status TEXT NOT NULL DEFAULT 'ok',
+                status TEXT NOT NULL DEFAULT '',
                 message TEXT NOT NULL DEFAULT '',
                 cycle_seq INTEGER NOT NULL DEFAULT 0,
                 cycle_orders INTEGER NOT NULL DEFAULT 0,
@@ -185,6 +185,12 @@ impl Database {
                 start_clock TEXT NOT NULL DEFAULT '',
                 end_clock TEXT NOT NULL DEFAULT '',
                 next_anchored INTEGER NOT NULL DEFAULT 0,
+                fee_won INTEGER NOT NULL DEFAULT 0,
+                expected_fee_won INTEGER NOT NULL DEFAULT 0,
+                cook_wait_sec INTEGER NOT NULL DEFAULT 0,
+                order_code TEXT NOT NULL DEFAULT '',
+                store_name TEXT NOT NULL DEFAULT '',
+                event_key TEXT NOT NULL DEFAULT '',
                 source_hash TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
             );
@@ -243,6 +249,38 @@ impl Database {
             "ALTER TABLE ride_sessions ADD COLUMN events_json TEXT NOT NULL DEFAULT '[]'",
             [],
         );
+        let _ = conn.execute("ALTER TABLE activity_logs ADD COLUMN fee_won INTEGER NOT NULL DEFAULT 0", []);
+        let _ = conn.execute("ALTER TABLE activity_logs ADD COLUMN expected_fee_won INTEGER NOT NULL DEFAULT 0", []);
+        let _ = conn.execute("ALTER TABLE activity_logs ADD COLUMN cook_wait_sec INTEGER NOT NULL DEFAULT 0", []);
+        let _ = conn.execute("ALTER TABLE activity_logs ADD COLUMN order_code TEXT NOT NULL DEFAULT ''", []);
+        let _ = conn.execute("ALTER TABLE activity_logs ADD COLUMN store_name TEXT NOT NULL DEFAULT ''", []);
+        let _ = conn.execute("ALTER TABLE activity_logs ADD COLUMN event_key TEXT NOT NULL DEFAULT ''", []);
+        let _ = conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_activity_user_event_key ON activity_logs(user_id, event_key)",
+            [],
+        );
+        // 분석용으로 불필요한 운행상태/화면수집 노이즈 행 정리 및 기존 사이클 행 금액 백필
+        let _ = conn.execute(
+            "DELETE FROM activity_logs WHERE category IN ('운행상태', '배달화면', '미션화면')",
+            [],
+        );
+        {
+            let mut stmt = conn.prepare(
+                "SELECT id, message FROM activity_logs WHERE category = '사이클' AND fee_won = 0 AND message LIKE '%합계 %원%'",
+            )?;
+            let pairs: Vec<(i64, String)> = stmt
+                .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
+                .filter_map(|x| x.ok())
+                .collect();
+            for (row_id, msg) in pairs {
+                if let Some(fee) = extract_sum_fee_from_message(&msg) {
+                    let _ = conn.execute(
+                        "UPDATE activity_logs SET fee_won = ?1 WHERE id = ?2",
+                        params![fee, row_id],
+                    );
+                }
+            }
+        }
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_earnings_source_hash ON earnings(source_hash)",
             [],
@@ -2077,6 +2115,10 @@ impl Database {
                 c.chars().take(24).collect()
             }
         };
+        // 운행상태/화면수집 전환 노이즈는 분석 DB에 저장하지 않음 (콜수락·픽업·완료·사이클·금액차이·메모만 기록)
+        if matches!(category.as_str(), "운행상태" | "배달화면" | "미션화면") {
+            return Ok((None, true));
+        }
         let platform: String = item.platform.trim().chars().take(24).collect();
         let status: String = {
             let s = item.status.trim();
@@ -2087,9 +2129,6 @@ impl Database {
             }
         };
         let message: String = item.message.trim().chars().take(320).collect();
-        if message.is_empty() {
-            return Ok((None, true));
-        }
 
         let cycle_seq = item.cycle_seq.max(0);
         let cycle_orders = item.cycle_orders.max(0);
@@ -2102,15 +2141,56 @@ impl Database {
         let start_clock: String = item.start_clock.trim().chars().take(12).collect();
         let end_clock: String = item.end_clock.trim().chars().take(12).collect();
         let next_anchored_int: i64 = if item.next_anchored { 1 } else { 0 };
+        let fee_won = if item.fee_won > 0 {
+            item.fee_won
+        } else if category == "사이클" {
+            extract_sum_fee_from_message(&message).unwrap_or(0)
+        } else {
+            0
+        };
+        let expected_fee_won = item.expected_fee_won.max(0);
+        let cook_wait_sec = item.cook_wait_sec.max(0).min(86_400);
+        let order_code: String = item.order_code.trim().chars().take(24).collect();
+        let store_name: String = item.store_name.trim().chars().take(80).collect();
+        let event_key: String = item.event_key.trim().chars().take(100).collect();
+
+        if message.is_empty() && fee_won == 0 && cycle_distance_km <= 0.0 && cycle_duration_sec == 0 {
+            return Ok((None, true));
+        }
 
         let mut hasher = Sha256::new();
         hasher.update(format!(
-            "{}|{}|{}|{}|{}|{}|{}",
-            user_id, occurred_at, category, platform, cycle_seq, cycle_orders, message
+            "{}|{}|{}|{}|{}|{}|{}|{}",
+            user_id, occurred_at, category, platform, cycle_seq, cycle_orders, order_code, message
         ));
         let source_hash = format!("{:x}", hasher.finalize());
 
         let conn = self.conn.lock().expect("db lock poisoned");
+        // 동일 event_key(예: 지연 배달료 업그레이드)가 있으면 새 행 추가 대신 가격·메시지를 제자리 갱신
+        if !event_key.is_empty() {
+            let existing_id: Option<i64> = conn
+                .query_row(
+                    "SELECT id FROM activity_logs WHERE user_id = ?1 AND event_key = ?2 ORDER BY id DESC LIMIT 1",
+                    params![user_id, &event_key],
+                    |row| row.get(0),
+                )
+                .ok();
+            if let Some(eid) = existing_id {
+                conn.execute(
+                    "UPDATE activity_logs
+                     SET fee_won = CASE WHEN ?1 > 0 THEN ?1 ELSE fee_won END,
+                         expected_fee_won = CASE WHEN ?2 > 0 THEN ?2 ELSE expected_fee_won END,
+                         message = CASE WHEN ?3 != '' THEN ?3 ELSE message END,
+                         store_name = CASE WHEN ?4 != '' THEN ?4 ELSE store_name END,
+                         order_code = CASE WHEN ?5 != '' THEN ?5 ELSE order_code END
+                     WHERE id = ?6 AND user_id = ?7",
+                    params![fee_won, expected_fee_won, &message, &store_name, &order_code, eid, user_id],
+                )?;
+                let updated = query_activity_log_by_id(&conn, eid)?;
+                return Ok((Some(updated), false));
+            }
+        }
+
         let exists: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM activity_logs WHERE user_id = ?1 AND source_hash = ?2",
@@ -2126,8 +2206,9 @@ impl Database {
             "INSERT INTO activity_logs
                 (user_id, work_date, occurred_at, category, platform, status, message,
                  cycle_seq, cycle_orders, cycle_distance_km, cycle_duration_sec,
-                 start_clock, end_clock, next_anchored, source_hash)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                 start_clock, end_clock, next_anchored, fee_won, expected_fee_won,
+                 cook_wait_sec, order_code, store_name, event_key, source_hash)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
             params![
                 user_id,
                 work_date,
@@ -2143,36 +2224,17 @@ impl Database {
                 start_clock,
                 end_clock,
                 next_anchored_int,
+                fee_won,
+                expected_fee_won,
+                cook_wait_sec,
+                order_code,
+                store_name,
+                event_key,
                 source_hash,
             ],
         )?;
         let id = conn.last_insert_rowid();
-        let row = conn.query_row(
-            "SELECT id, work_date, occurred_at, category, platform, status, message,
-                    cycle_seq, cycle_orders, cycle_distance_km, cycle_duration_sec,
-                    start_clock, end_clock, next_anchored, created_at
-             FROM activity_logs WHERE id = ?1",
-            params![id],
-            |r| {
-                Ok(ActivityLog {
-                    id: r.get(0)?,
-                    work_date: r.get(1)?,
-                    occurred_at: r.get(2)?,
-                    category: r.get(3)?,
-                    platform: r.get(4)?,
-                    status: r.get(5)?,
-                    message: r.get(6)?,
-                    cycle_seq: r.get(7)?,
-                    cycle_orders: r.get(8)?,
-                    cycle_distance_km: r.get(9)?,
-                    cycle_duration_sec: r.get(10)?,
-                    start_clock: r.get(11)?,
-                    end_clock: r.get(12)?,
-                    next_anchored: r.get::<_, i64>(13)? != 0,
-                    created_at: r.get(14)?,
-                })
-            },
-        )?;
+        let row = query_activity_log_by_id(&conn, id)?;
         Ok((Some(row), false))
     }
 
@@ -2185,8 +2247,9 @@ impl Database {
         let mut sql = String::from(
             "SELECT id, work_date, occurred_at, category, platform, status, message,
                     cycle_seq, cycle_orders, cycle_distance_km, cycle_duration_sec,
-                    start_clock, end_clock, next_anchored, created_at
-             FROM activity_logs WHERE user_id = ?1",
+                    start_clock, end_clock, next_anchored, fee_won, expected_fee_won,
+                    cook_wait_sec, order_code, store_name, event_key, created_at
+             FROM activity_logs WHERE user_id = ?1 AND category NOT IN ('운행상태', '배달화면', '미션화면')",
         );
         let mut bound: Vec<rusqlite::types::Value> = vec![user_id.into()];
 
@@ -2226,7 +2289,7 @@ impl Database {
             if !qt.is_empty() {
                 bound.push(format!("%{}%", qt).into());
                 sql.push_str(&format!(
-                    " AND (message LIKE ?{idx} OR category LIKE ?{idx} OR platform LIKE ?{idx} OR work_date LIKE ?{idx})",
+                    " AND (message LIKE ?{idx} OR category LIKE ?{idx} OR platform LIKE ?{idx} OR order_code LIKE ?{idx} OR store_name LIKE ?{idx} OR work_date LIKE ?{idx})",
                     idx = bound.len()
                 ));
             }
@@ -2240,35 +2303,33 @@ impl Database {
         ));
 
         let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(rusqlite::params_from_iter(bound.iter()), |r| {
-            Ok(ActivityLog {
-                id: r.get(0)?,
-                work_date: r.get(1)?,
-                occurred_at: r.get(2)?,
-                category: r.get(3)?,
-                platform: r.get(4)?,
-                status: r.get(5)?,
-                message: r.get(6)?,
-                cycle_seq: r.get(7)?,
-                cycle_orders: r.get(8)?,
-                cycle_distance_km: r.get(9)?,
-                cycle_duration_sec: r.get(10)?,
-                start_clock: r.get(11)?,
-                end_clock: r.get(12)?,
-                next_anchored: r.get::<_, i64>(13)? != 0,
-                created_at: r.get(14)?,
-            })
-        })?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(bound.iter()), map_activity_log_row)?;
 
         let mut items = Vec::new();
         let mut summary = ActivityLogSummary::default();
+        let mut cook_total_sec: i64 = 0;
+        let mut cook_samples: i64 = 0;
         for item in rows {
             let log = item?;
-            if log.category == "사이클" {
-                summary.cycle_count += 1;
-                summary.cycle_total_orders += log.cycle_orders.max(0);
-                summary.cycle_total_km += log.cycle_distance_km.max(0.0);
-                summary.cycle_total_sec += log.cycle_duration_sec.max(0);
+            match log.category.as_str() {
+                "사이클" => {
+                    summary.cycle_count += 1;
+                    summary.cycle_total_orders += log.cycle_orders.max(0);
+                    summary.cycle_total_km += log.cycle_distance_km.max(0.0);
+                    summary.cycle_total_sec += log.cycle_duration_sec.max(0);
+                    summary.cycle_total_fee_won += log.fee_won.max(0);
+                }
+                "픽업" => {
+                    summary.pickup_count += 1;
+                    if log.cook_wait_sec > 0 {
+                        cook_total_sec += log.cook_wait_sec;
+                        cook_samples += 1;
+                    }
+                }
+                "완료" => {
+                    summary.deliver_count += 1;
+                }
+                _ => {}
             }
             items.push(log);
         }
@@ -2278,11 +2339,22 @@ impl Database {
             let cc = summary.cycle_count as f64;
             summary.avg_cycle_km = ((summary.cycle_total_km / cc) * 100.0).round() / 100.0;
             summary.avg_cycle_sec = summary.cycle_total_sec / (summary.cycle_count as i64);
+            summary.avg_cycle_fee_won = summary.cycle_total_fee_won / (summary.cycle_count as i64);
             summary.avg_orders_per_cycle =
                 (((summary.cycle_total_orders as f64) / cc) * 100.0).round() / 100.0;
         }
         if summary.cycle_total_orders > 0 {
             summary.avg_sec_per_order = summary.cycle_total_sec / summary.cycle_total_orders;
+            summary.avg_fee_per_order = summary.cycle_total_fee_won / summary.cycle_total_orders;
+        }
+        if summary.cycle_total_km >= 0.1 && summary.cycle_total_fee_won > 0 {
+            summary.won_per_km = ((summary.cycle_total_fee_won as f64) / summary.cycle_total_km).round() as i64;
+        }
+        if summary.cycle_total_sec >= 60 && summary.cycle_total_fee_won > 0 {
+            summary.hourly_wage = (summary.cycle_total_fee_won * 3600) / summary.cycle_total_sec;
+        }
+        if cook_samples > 0 {
+            summary.avg_cook_wait_sec = cook_total_sec / cook_samples;
         }
         Ok((items, summary))
     }
@@ -2295,6 +2367,72 @@ impl Database {
         )?;
         Ok(changed > 0)
     }
+}
+
+fn map_activity_log_row(r: &rusqlite::Row<'_>) -> SqlResult<ActivityLog> {
+    Ok(ActivityLog {
+        id: r.get(0)?,
+        work_date: r.get(1)?,
+        occurred_at: r.get(2)?,
+        category: r.get(3)?,
+        platform: r.get(4)?,
+        status: r.get(5)?,
+        message: r.get(6)?,
+        cycle_seq: r.get(7)?,
+        cycle_orders: r.get(8)?,
+        cycle_distance_km: r.get(9)?,
+        cycle_duration_sec: r.get(10)?,
+        start_clock: r.get(11)?,
+        end_clock: r.get(12)?,
+        next_anchored: r.get::<_, i64>(13)? != 0,
+        fee_won: r.get(14)?,
+        expected_fee_won: r.get(15)?,
+        cook_wait_sec: r.get(16)?,
+        order_code: r.get(17)?,
+        store_name: r.get(18)?,
+        event_key: r.get(19)?,
+        created_at: r.get(20)?,
+    })
+}
+
+fn query_activity_log_by_id(conn: &Connection, id: i64) -> SqlResult<ActivityLog> {
+    conn.query_row(
+        "SELECT id, work_date, occurred_at, category, platform, status, message,
+                cycle_seq, cycle_orders, cycle_distance_km, cycle_duration_sec,
+                start_clock, end_clock, next_anchored, fee_won, expected_fee_won,
+                cook_wait_sec, order_code, store_name, event_key, created_at
+         FROM activity_logs WHERE id = ?1",
+        params![id],
+        map_activity_log_row,
+    )
+}
+
+fn extract_sum_fee_from_message(msg: &str) -> Option<i64> {
+    for marker in ["합계 ", "실제 "] {
+        if let Some(pos) = msg.find(marker) {
+            let tail = &msg[pos + marker.len()..];
+            let mut digits = String::new();
+            let mut consumed = 0usize;
+            for ch in tail.chars() {
+                if ch.is_ascii_digit() {
+                    digits.push(ch);
+                    consumed += ch.len_utf8();
+                } else if ch == ',' {
+                    consumed += 1;
+                } else {
+                    break;
+                }
+            }
+            if !digits.is_empty() && tail[consumed..].starts_with('원') {
+                if let Ok(val) = digits.parse::<i64>() {
+                    if (500..=500_000).contains(&val) {
+                        return Some(val);
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 fn normalize_station_name(raw: &str) -> String {

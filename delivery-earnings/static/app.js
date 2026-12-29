@@ -5048,54 +5048,148 @@ function renderActivityLogs() {
   const cycCount = Number(sum.cycle_count || 0);
   const cycOrders = Number(sum.cycle_total_orders || 0);
   const avgOrders = Number(sum.avg_orders_per_cycle || 0);
+  const cycFee = Number(sum.cycle_total_fee_won || 0);
+  const avgCycFee = Number(sum.avg_cycle_fee_won || 0);
+  const avgOrderFee = Number(sum.avg_fee_per_order || 0);
   const avgKm = Number(sum.avg_cycle_km || 0);
   const totKm = Number(sum.cycle_total_km || 0);
+  const wonPerKm = Number(sum.won_per_km || 0);
   const avgSec = Number(sum.avg_cycle_sec || 0);
   const perOrderSec = Number(sum.avg_sec_per_order || 0);
+  const hourlyWage = Number(sum.hourly_wage || 0);
+  const avgCookSec = Number(sum.avg_cook_wait_sec || 0);
 
   if (el("act-kpi-cycles")) el("act-kpi-cycles").textContent = `${cycCount}회`;
   if (el("act-kpi-cycles-sub")) {
-    el("act-kpi-cycles-sub").textContent = `총 ${cycOrders}건 · 평균 ${avgOrders.toFixed(1)}건/사이클`;
+    const cookHint = avgCookSec > 0 ? ` · 평균조리 ${fmtDurationHMS(avgCookSec)}` : "";
+    el("act-kpi-cycles-sub").textContent = `총 ${cycOrders}건 · 평균 ${avgOrders.toFixed(1)}건/사이클${cookHint}`;
+  }
+  if (el("act-kpi-fee")) el("act-kpi-fee").textContent = fmtWon(cycFee);
+  if (el("act-kpi-fee-sub")) {
+    el("act-kpi-fee-sub").textContent = cycCount > 0
+      ? `사이클 평균 ${fmtWon(avgCycFee)} · 건당 ${fmtWon(avgOrderFee)}`
+      : "사이클 금액 누적 시 산출";
   }
   if (el("act-kpi-avg-km")) el("act-kpi-avg-km").textContent = `${avgKm.toFixed(1)} km`;
-  if (el("act-kpi-total-km")) el("act-kpi-total-km").textContent = `누적 총 ${totKm.toFixed(1)} km`;
+  if (el("act-kpi-total-km")) {
+    el("act-kpi-total-km").textContent = wonPerKm > 0
+      ? `누적 ${totKm.toFixed(1)} km · km당 ${fmtWon(wonPerKm)}`
+      : `누적 총 ${totKm.toFixed(1)} km`;
+  }
   if (el("act-kpi-avg-dur")) el("act-kpi-avg-dur").textContent = avgSec > 0 ? fmtDurationHMS(avgSec) : "0분";
   if (el("act-kpi-per-order")) {
-    el("act-kpi-per-order").textContent = perOrderSec > 0 ? `건당 평균 ${fmtDurationHMS(perOrderSec)}` : "사이클 데이터 누적 시 산출";
+    const parts = [];
+    if (perOrderSec > 0) parts.push(`건당 ${fmtDurationHMS(perOrderSec)}`);
+    if (hourlyWage > 0) parts.push(`시급 ${fmtWon(hourlyWage)}`);
+    el("act-kpi-per-order").textContent = parts.length ? parts.join(" · ") : "사이클 데이터 누적 시 산출";
   }
-  if (el("act-kpi-total")) el("act-kpi-total").textContent = `${items.length}건`;
   if (el("act-table-count")) el("act-table-count").textContent = `총 ${items.length}건`;
 
   const tbody = el("act-tbody");
   if (!tbody) return;
   if (!items.length) {
-    tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">조회된 활동 로그가 없습니다. 모바일 앱 운행 시 사이클·운행상태·수집 로그가 자동 동기화됩니다.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">조회된 콜·픽업·완료·사이클 기록이 없습니다. 앱에서 운행하면 시각·거리·소요시간·가격이 자동 집계됩니다.</td></tr>`;
     return;
   }
 
-  const catColor = (cat) => {
+  const catMeta = (cat) => {
     switch (cat) {
-      case "사이클": return "#0284c7";
-      case "운행상태": return "#059669";
-      case "배달화면": return "#2563eb";
-      case "미션화면": return "#d97706";
-      case "주유": return "#ea580c";
-      case "메모": return "#7c3aed";
-      default: return "#475569";
+      case "사이클": return { bg: "#0284c7", label: "🔄 사이클" };
+      case "완료": return { bg: "#16a34a", label: "✅ 완료" };
+      case "픽업": return { bg: "#ea580c", label: "🍳 픽업" };
+      case "콜수락": return { bg: "#2563eb", label: "📞 콜수락" };
+      case "금액차이": return { bg: "#dc2626", label: "🚨 차액" };
+      case "메모": return { bg: "#7c3aed", label: "📝 메모" };
+      default: return { bg: "#475569", label: cat || "기록" };
     }
   };
 
+  const fmtShortWhen = (raw) => {
+    const s = String(raw || "").trim();
+    // "2026-12-29 21:06:11" -> "12-29 21:06"
+    if (s.length >= 16 && s[4] === "-" && s[7] === "-") return s.slice(5, 16);
+    return s;
+  };
+
   tbody.innerHTML = items.map((item) => {
-    const metricHtml = item.category === "사이클"
-      ? `<strong>#${item.cycle_seq || "-"} · ${item.cycle_orders || 0}건</strong> · ${Number(item.cycle_distance_km || 0).toFixed(1)}km · ${fmtDurationHMS(item.cycle_duration_sec || 0)}${item.start_clock ? ` <span class="muted">(${escapeHtml(item.start_clock)}~${escapeHtml(item.end_clock)})</span>` : ""}${item.next_anchored ? ` <span class="badge" style="background:#0891b2;color:#fff;">후속콜</span>` : ""}`
-      : `<span class="muted">${escapeHtml(item.status || "ok")}</span>`;
+    const meta = catMeta(item.category);
+    const dist = Number(item.cycle_distance_km || 0);
+    const dur = Number(item.cycle_duration_sec || 0);
+    const fee = Number(item.fee_won || 0);
+    const expFee = Number(item.expected_fee_won || 0);
+    const cookSec = Number(item.cook_wait_sec || 0);
+
+    const distCell = dist > 0.01
+      ? `<strong style="color:#38bdf8;">${dist.toFixed(1)} km</strong>`
+      : `<span class="muted">-</span>`;
+
+    let durCell = dur > 0
+      ? `<strong style="color:#fdba74;">${fmtDurationHMS(dur)}</strong>`
+      : `<span class="muted">-</span>`;
+    if (item.category === "픽업" && cookSec > 0) {
+      durCell += `<div style="font-size:11px;color:#fbbf24;margin-top:2px;">조리 ${fmtDurationHMS(cookSec)}</div>`;
+    } else if (item.start_clock && item.end_clock) {
+      durCell += `<div class="muted" style="font-size:11px;margin-top:2px;">${escapeHtml(item.start_clock)}~${escapeHtml(item.end_clock)}</div>`;
+    }
+
+    let feeCell = `<span class="muted">-</span>`;
+    if (fee > 0) {
+      feeCell = `<strong style="color:#fde047;">${fmtWon(fee)}</strong>`;
+      if (expFee > 0 && expFee !== fee) {
+        const diff = fee - expFee;
+        const diffColor = diff < 0 ? "#f87171" : "#34d399";
+        const sign = diff > 0 ? "+" : "";
+        feeCell += `<div style="font-size:11px;font-weight:700;color:${diffColor};margin-top:2px;">제시 대비 ${sign}${fmtWon(diff)}</div>`;
+      }
+    } else if (expFee > 0) {
+      feeCell = `<strong style="color:#93c5fd;">제시 ${fmtWon(expFee)}</strong>`;
+    }
+
+    const detailBadges = [];
+    if (item.category === "사이클") {
+      detailBadges.push(`<strong>#${item.cycle_seq || "-"} (${item.cycle_orders || 0}건)</strong>`);
+      if (item.next_anchored) {
+        detailBadges.push(`<span class="badge" style="background:#0891b2;color:#fff;">후속콜</span>`);
+      }
+    } else if (item.category === "콜수락" && item.cycle_orders > 0) {
+      detailBadges.push(`<strong>${item.cycle_orders}건 배차</strong>`);
+    }
+    if (item.store_name) {
+      detailBadges.push(`<strong>${escapeHtml(item.store_name)}</strong>`);
+    }
+    if (item.order_code) {
+      detailBadges.push(`<span class="muted">#${escapeHtml(item.order_code)}</span>`);
+    }
+
+    const effParts = [];
+    if (fee > 0 && dist >= 0.1) {
+      effParts.push(`${fmtWon(Math.round(fee / dist))}/km`);
+    }
+    if (fee > 0 && dur >= 60) {
+      effParts.push(`시급 ${fmtWon(Math.round((fee * 3600) / dur))}`);
+    }
+    const effHtml = effParts.length
+      ? `<div style="font-size:11px;color:#34d399;font-weight:600;margin-top:2px;">${effParts.join(" · ")}</div>`
+      : "";
+
+    const msgText = (item.message || "").trim();
+    const showMsg = msgText && (item.category === "메모" || item.category === "금액차이" || (!item.store_name && !detailBadges.length));
+    const msgHtml = showMsg
+      ? `<div class="muted" style="font-size:12px;margin-top:2px;">${escapeHtml(msgText)}</div>`
+      : "";
+
+    const platBadge = item.platform
+      ? `<div style="font-size:11px;color:#94a3b8;margin-top:3px;">${escapeHtml(item.platform)}</div>`
+      : "";
+
     return `
       <tr>
-        <td style="white-space:nowrap;">${escapeHtml(item.occurred_at || item.work_date || "")}</td>
-        <td><span class="badge" style="background:${catColor(item.category)};color:#fff;">${escapeHtml(item.category || "기타")}</span></td>
-        <td>${escapeHtml(item.platform || "-")}</td>
-        <td>${metricHtml}</td>
-        <td>${escapeHtml(item.message || "")}</td>
+        <td style="white-space:nowrap;" title="${escapeHtml(item.occurred_at || item.work_date || "")}">${escapeHtml(fmtShortWhen(item.occurred_at || item.work_date || ""))}</td>
+        <td style="white-space:nowrap;"><span class="badge" style="background:${meta.bg};color:#fff;">${escapeHtml(meta.label)}</span>${platBadge}</td>
+        <td class="num" style="white-space:nowrap;">${distCell}</td>
+        <td class="num" style="white-space:nowrap;">${durCell}</td>
+        <td class="num" style="white-space:nowrap;">${feeCell}</td>
+        <td>${detailBadges.join(" · ")}${effHtml}${msgHtml}</td>
         <td class="actions-col">
           <button type="button" class="btn btn-sm btn-ghost act-del-btn" data-act-id="${item.id}">삭제</button>
         </td>

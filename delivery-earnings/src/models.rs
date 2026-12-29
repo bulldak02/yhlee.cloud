@@ -558,6 +558,12 @@ pub struct ActivityLog {
     pub start_clock: String,
     pub end_clock: String,
     pub next_anchored: bool,
+    pub fee_won: i64,
+    pub expected_fee_won: i64,
+    pub cook_wait_sec: i64,
+    pub order_code: String,
+    pub store_name: String,
+    pub event_key: String,
     pub created_at: String,
 }
 
@@ -568,10 +574,18 @@ pub struct ActivityLogSummary {
     pub cycle_total_orders: i64,
     pub cycle_total_km: f64,
     pub cycle_total_sec: i64,
+    pub cycle_total_fee_won: i64,
     pub avg_cycle_km: f64,
     pub avg_cycle_sec: i64,
+    pub avg_cycle_fee_won: i64,
     pub avg_orders_per_cycle: f64,
     pub avg_sec_per_order: i64,
+    pub avg_fee_per_order: i64,
+    pub won_per_km: i64,
+    pub hourly_wage: i64,
+    pub pickup_count: usize,
+    pub deliver_count: usize,
+    pub avg_cook_wait_sec: i64,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -612,6 +626,18 @@ pub struct ActivityLogItemInput {
     pub end_clock: String,
     #[serde(default)]
     pub next_anchored: bool,
+    #[serde(default)]
+    pub fee_won: i64,
+    #[serde(default)]
+    pub expected_fee_won: i64,
+    #[serde(default)]
+    pub cook_wait_sec: i64,
+    #[serde(default)]
+    pub order_code: String,
+    #[serde(default)]
+    pub store_name: String,
+    #[serde(default)]
+    pub event_key: String,
 }
 
 #[derive(Debug, Deserialize)]

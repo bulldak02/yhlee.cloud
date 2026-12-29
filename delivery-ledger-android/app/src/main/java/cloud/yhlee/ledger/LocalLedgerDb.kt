@@ -61,7 +61,13 @@ data class ActivityLogEntry(
     val cycleDurationSec: Long = 0L,
     val startClock: String = "",
     val endClock: String = "",
-    val nextAnchored: Boolean = false
+    val nextAnchored: Boolean = false,
+    val feeWon: Int = 0,
+    val expectedFeeWon: Int = 0,
+    val cookWaitSec: Long = 0L,
+    val orderCode: String = "",
+    val storeName: String = "",
+    val eventKey: String = ""
 )
 
 data class RideSessionRecord(
@@ -183,12 +189,19 @@ class LocalLedgerDb(context: Context) : SQLiteOpenHelper(context.applicationCont
                 cycle_duration_sec INTEGER NOT NULL DEFAULT 0,
                 start_clock TEXT NOT NULL DEFAULT '',
                 end_clock TEXT NOT NULL DEFAULT '',
-                next_anchored INTEGER NOT NULL DEFAULT 0
+                next_anchored INTEGER NOT NULL DEFAULT 0,
+                fee_won INTEGER NOT NULL DEFAULT 0,
+                expected_fee_won INTEGER NOT NULL DEFAULT 0,
+                cook_wait_sec INTEGER NOT NULL DEFAULT 0,
+                order_code TEXT NOT NULL DEFAULT '',
+                store_name TEXT NOT NULL DEFAULT '',
+                event_key TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_activity_logs_time ON activity_logs(occurred_at)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_activity_logs_cat ON activity_logs(category)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_activity_logs_event_key ON activity_logs(event_key)")
 
         createMissionClaimsTable(db)
         createMaintenanceTable(db)
@@ -207,6 +220,38 @@ class LocalLedgerDb(context: Context) : SQLiteOpenHelper(context.applicationCont
         }
         if (oldVersion < 5) {
             upgradeActivityLogsTable(db)
+        }
+        if (oldVersion < 6) {
+            upgradeActivityLogsV6(db)
+        }
+    }
+
+    private fun upgradeActivityLogsV6(db: SQLiteDatabase) {
+        val alters = listOf(
+            "ALTER TABLE activity_logs ADD COLUMN fee_won INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE activity_logs ADD COLUMN expected_fee_won INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE activity_logs ADD COLUMN cook_wait_sec INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE activity_logs ADD COLUMN order_code TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE activity_logs ADD COLUMN store_name TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE activity_logs ADD COLUMN event_key TEXT NOT NULL DEFAULT ''"
+        )
+        for (sql in alters) {
+            runCatching { db.execSQL(sql) }
+        }
+        runCatching { db.execSQL("CREATE INDEX IF NOT EXISTS idx_activity_logs_event_key ON activity_logs(event_key)") }
+        runCatching { db.execSQL("DELETE FROM activity_logs WHERE category IN ('운행상태', '배달화면', '미션화면')") }
+        runCatching {
+            val regex = Regex("""합계\s*([\d,]+)원""")
+            db.rawQuery("SELECT id, message FROM activity_logs WHERE category = '사이클' AND fee_won = 0", null).use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getLong(0)
+                    val msg = c.getString(1).orEmpty()
+                    val fee = regex.find(msg)?.groupValues?.get(1)?.replace(",", "")?.toIntOrNull() ?: 0
+                    if (fee in 500..500_000) {
+                        db.execSQL("UPDATE activity_logs SET fee_won = ? WHERE id = ?", arrayOf(fee, id))
+                    }
+                }
+            }
         }
     }
 
@@ -1057,13 +1102,50 @@ class LocalLedgerDb(context: Context) : SQLiteOpenHelper(context.applicationCont
         cycleDurationSec: Long = 0L,
         startClock: String = "",
         endClock: String = "",
-        nextAnchored: Boolean = false
+        nextAnchored: Boolean = false,
+        feeWon: Int = 0,
+        expectedFeeWon: Int = 0,
+        cookWaitSec: Long = 0L,
+        orderCode: String = "",
+        storeName: String = "",
+        eventKey: String = ""
     ) {
+        val cleanCat = category.trim().ifBlank { "기타" }.take(24)
+        if (cleanCat in setOf("운행상태", "배달화면", "미션화면")) return
         val db = writableDatabase
+        val cleanKey = eventKey.trim().take(100)
+        val cleanMsg = message.take(320)
+        val cleanStore = storeName.trim().take(80)
+        val cleanOrder = orderCode.trim().take(24)
+        val safeFee = feeWon.coerceAtLeast(0)
+        val safeExpected = expectedFeeWon.coerceAtLeast(0)
+        val safeCook = cookWaitSec.coerceAtLeast(0L)
+        if (cleanKey.isNotEmpty()) {
+            var existingId = -1L
+            db.rawQuery(
+                "SELECT id FROM activity_logs WHERE event_key = ? ORDER BY id DESC LIMIT 1",
+                arrayOf(cleanKey)
+            ).use { c ->
+                if (c.moveToFirst()) existingId = c.getLong(0)
+            }
+            if (existingId > 0L) {
+                val up = ContentValues().apply {
+                    if (safeFee > 0) put("fee_won", safeFee)
+                    if (safeExpected > 0) put("expected_fee_won", safeExpected)
+                    if (cleanMsg.isNotBlank()) put("message", cleanMsg)
+                    if (cleanStore.isNotBlank()) put("store_name", cleanStore)
+                    if (cleanOrder.isNotBlank()) put("order_code", cleanOrder)
+                }
+                if (up.size() > 0) {
+                    db.update("activity_logs", up, "id = ?", arrayOf(existingId.toString()))
+                }
+                return
+            }
+        }
         val cv = ContentValues().apply {
-            put("category", category.trim().ifBlank { "기타" }.take(24))
-            put("status", status.trim().ifBlank { "ok" }.take(24))
-            put("message", message.take(320))
+            put("category", cleanCat)
+            put("status", status.trim().take(24))
+            put("message", cleanMsg)
             put("occurred_at", occurredAt)
             put("platform", platform.trim().take(24))
             put("cycle_seq", cycleSeq.coerceAtLeast(0))
@@ -1073,6 +1155,12 @@ class LocalLedgerDb(context: Context) : SQLiteOpenHelper(context.applicationCont
             put("start_clock", startClock.trim().take(12))
             put("end_clock", endClock.trim().take(12))
             put("next_anchored", if (nextAnchored) 1 else 0)
+            put("fee_won", safeFee)
+            put("expected_fee_won", safeExpected)
+            put("cook_wait_sec", safeCook)
+            put("order_code", cleanOrder)
+            put("store_name", cleanStore)
+            put("event_key", cleanKey)
         }
         db.insert("activity_logs", null, cv)
         db.execSQL("DELETE FROM activity_logs WHERE id NOT IN (SELECT id FROM activity_logs ORDER BY id DESC LIMIT 3000)")
@@ -1090,6 +1178,7 @@ class LocalLedgerDb(context: Context) : SQLiteOpenHelper(context.applicationCont
         val out = ArrayList<ActivityLogEntry>()
         val clauses = ArrayList<String>()
         val args = ArrayList<String>()
+        clauses.add("category NOT IN ('운행상태', '배달화면', '미션화면')")
         if (!startDate.isNullOrBlank()) {
             clauses.add("substr(occurred_at, 1, 10) >= ?")
             args.add(startDate)
@@ -1100,21 +1189,19 @@ class LocalLedgerDb(context: Context) : SQLiteOpenHelper(context.applicationCont
         }
         when (category.trim()) {
             "", "all" -> Unit
-            "수익·주유" -> {
-                clauses.add("category IN ('배달화면','미션화면','미션수동','주유','정비')")
-            }
             else -> {
                 clauses.add("category = ?")
                 args.add(category.trim())
             }
         }
-        val where = if (clauses.isEmpty()) "" else "WHERE " + clauses.joinToString(" AND ")
+        val where = "WHERE " + clauses.joinToString(" AND ")
         args.add(limit.coerceIn(1, 3000).toString())
         readableDatabase.rawQuery(
             """
             SELECT id, category, status, message, occurred_at, platform,
                    cycle_seq, cycle_orders, cycle_distance_km, cycle_duration_sec,
-                   start_clock, end_clock, next_anchored
+                   start_clock, end_clock, next_anchored,
+                   fee_won, expected_fee_won, cook_wait_sec, order_code, store_name, event_key
             FROM activity_logs
             $where
             ORDER BY occurred_at DESC, id DESC
@@ -1137,7 +1224,13 @@ class LocalLedgerDb(context: Context) : SQLiteOpenHelper(context.applicationCont
                         cycleDurationSec = c.getLong(9),
                         startClock = c.getString(10).orEmpty(),
                         endClock = c.getString(11).orEmpty(),
-                        nextAnchored = c.getInt(12) != 0
+                        nextAnchored = c.getInt(12) != 0,
+                        feeWon = c.getInt(13),
+                        expectedFeeWon = c.getInt(14),
+                        cookWaitSec = c.getLong(15),
+                        orderCode = c.getString(16).orEmpty(),
+                        storeName = c.getString(17).orEmpty(),
+                        eventKey = c.getString(18).orEmpty()
                     )
                 )
             }
@@ -1442,7 +1535,7 @@ class LocalLedgerDb(context: Context) : SQLiteOpenHelper(context.applicationCont
 
     companion object {
         private const val DB_NAME = "delivery_ledger.db"
-        private const val DB_VERSION = 5
+        private const val DB_VERSION = 6
 
         fun nowText(): String =
             SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.KOREA).format(Date())

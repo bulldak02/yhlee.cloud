@@ -34,6 +34,14 @@ cargo run --release
 
 > 전체 서버 스택(`caddy`, `webmail`, `sendmail`, `dovecot`, `rspamd`, `http`, `rocky-dns`)의 통합 인수인계 기록은 `../webmail/README.md`를 함께 참고한다. 민감 정보(비밀번호, API 키, 토큰)는 이 문서에 절대 기록하지 않는다.
 
+### [2026-12-29 #36] 콜·픽업·완료·사이클 전용 분석 개편 — 노이즈/`ok` 제거 및 금액·효율(원/km·시급) 집계 (`?v=20261229b`)
+- **변경 파일**: `src/{models.rs,db.rs,handlers.rs}`, `static/{index.html,app.js}`, `README.md`
+- **내용**:
+  - `activity_logs` 스키마에 분석 전용 6개 컬럼(`fee_won`, `expected_fee_won`, `cook_wait_sec`, `order_code`, `store_name`, `event_key`)과 `(user_id, event_key)` 인덱스를 추가해 지연 배달료 업그레이드 시 중복 행 대신 제자리 갱신(Upsert) 지원.
+  - 분석에 불필요한 `운행상태`·`배달화면`·`미션화면` 노이즈 행을 DB 초기화 시 일괄 정리·신규 유입 차단하고, 기존 `사이클` 행은 `합계 X,XXX원` 텍스트에서 `fee_won`을 자동 백필.
+  - 탭 UI를 **`📊 콜·사이클 분석`**으로 개편(`콜수락`·`픽업`·`완료`·`사이클`·`금액차이`·`메모` 전용, `ok` 상태 표시 완전 제거): 4종 KPI(완료 사이클·합계/평균 단가·평균 거리/km당 단가·평균 소요/환산 시급) 및 모바일 친화 테이블(`[발생 시각 | 구분·플랫폼 | 거리 | 소요시간 | 가격 | 효율·상세 | 관리]`), 21컬럼 분석용 CSV 내보내기 적용.
+- **검증**: `node --check static/app.js`, `docker compose up -d --build delivery-earnings` (`cargo test --release` 통과), 라이브 DB `운행상태` 0건·기존 사이클 `fee_won` 백필 확인, HTTPS 정적 번들 `?v=20261229b` 확인.
+
 ### [2026-12-29 #35] 활동 로그 · 사이클 분석 탭 신설, 웹훅 자동 동기화 및 CSV 분석 내보내기 (`?v=20261229a`)
 - **변경 파일**: `src/{models.rs,db.rs,handlers.rs,main.rs}`, `static/{index.html,app.js}`, `README.md`
 - **내용**:

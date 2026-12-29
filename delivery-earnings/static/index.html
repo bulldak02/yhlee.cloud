@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>배달 수익 통합 대시보드 | 배민커넥트 · 쿠팡이츠</title>
-  <link rel="stylesheet" href="/styles.css?v=20261229a" />
+  <link rel="stylesheet" href="/styles.css?v=20261229b" />
 </head>
 <body>
   <div class="quick-bar-wrap">
@@ -381,7 +381,7 @@
           <button id="tab-fuel" class="tab-btn" data-view="fuel" type="button">주유 관리</button>
           <button id="tab-maintenance" class="tab-btn" data-view="maintenance" type="button">🔧 정비 관리</button>
           <button id="tab-ride" class="tab-btn" data-view="ride" type="button">🛵 운행·단속</button>
-          <button id="tab-activity" class="tab-btn" data-view="activity" type="button">📋 활동로그</button>
+          <button id="tab-activity" class="tab-btn" data-view="activity" type="button">📊 콜·사이클 분석</button>
         </div>
 
         <div class="topbar-primary-actions">
@@ -969,10 +969,10 @@
       </section>
     </section>
 
-    <!-- 활동 로그 · 사이클 분석 뷰 -->
+    <!-- 콜 · 픽업 · 완료 · 사이클 분석 뷰 -->
     <section id="activity-view" class="hidden">
       <section class="card filter-bar">
-        <div class="preset-group" role="group" aria-label="활동 로그 기간 프리셋">
+        <div class="preset-group" role="group" aria-label="분석 기간 프리셋">
           <button class="preset-btn act-preset-btn" data-act-preset="today" type="button">오늘</button>
           <button class="preset-btn act-preset-btn" data-act-preset="yesterday" type="button">어제</button>
           <button class="preset-btn act-preset-btn active" data-act-preset="7d" type="button">최근 7일</button>
@@ -988,13 +988,13 @@
             <span>종료일</span>
             <input type="date" id="act-end" />
           </label>
-          <select id="act-category" aria-label="활동 구분 필터">
-            <option value="">전체 구분</option>
-            <option value="사이클">🔄 사이클</option>
-            <option value="운행상태">🛵 운행상태</option>
-            <option value="배달화면">📱 배달화면</option>
-            <option value="미션화면">🏆 미션화면</option>
-            <option value="주유">⛽ 주유</option>
+          <select id="act-category" aria-label="분석 구분 필터">
+            <option value="">전체 (콜·픽업·완료·사이클)</option>
+            <option value="사이클">🔄 사이클 완료</option>
+            <option value="완료">✅ 건별 완료</option>
+            <option value="픽업">🍳 픽업 완료</option>
+            <option value="콜수락">📞 콜 수락</option>
+            <option value="금액차이">🚨 금액 차이</option>
             <option value="메모">📝 메모</option>
           </select>
           <select id="act-platform" aria-label="플랫폼 필터">
@@ -1002,7 +1002,7 @@
             <option value="쿠팡">쿠팡이츠</option>
             <option value="배민">배민커넥트</option>
           </select>
-          <input type="search" id="act-search" autocomplete="off" placeholder="내용·사이클 검색..." />
+          <input type="search" id="act-search" autocomplete="off" placeholder="매장명·주문번호·사이클 검색..." />
           <button id="btn-act-filter" class="btn btn-primary btn-sm" type="button">조회</button>
           <button id="btn-act-export-csv" class="btn btn-cta btn-sm" type="button">📤 분석용 CSV</button>
         </div>
@@ -1015,27 +1015,27 @@
           <div id="act-kpi-cycles-sub" class="kpi-sub">총 0건 · 평균 0.0건/사이클</div>
         </article>
         <article class="card kpi-card">
-          <div class="kpi-label">🛣️ 사이클 평균 거리</div>
-          <div id="act-kpi-avg-km" class="kpi-value">0.0 km</div>
-          <div id="act-kpi-total-km" class="kpi-sub">누적 총 0.0 km</div>
+          <div class="kpi-label">💰 사이클 합계 · 평균 단가</div>
+          <div id="act-kpi-fee" class="kpi-value" style="color:#fde047;">0원</div>
+          <div id="act-kpi-fee-sub" class="kpi-sub">사이클 평균 0원 · 건당 0원</div>
         </article>
         <article class="card kpi-card">
-          <div class="kpi-label">⏱️ 사이클 평균 소요시간</div>
-          <div id="act-kpi-avg-dur" class="kpi-value">0분</div>
-          <div id="act-kpi-per-order" class="kpi-sub">건당 평균 0분</div>
+          <div class="kpi-label">🛣️ 평균 거리 · km당 단가</div>
+          <div id="act-kpi-avg-km" class="kpi-value" style="color:#38bdf8;">0.0 km</div>
+          <div id="act-kpi-total-km" class="kpi-sub">누적 0.0 km · km당 0원</div>
         </article>
         <article class="card kpi-card">
-          <div class="kpi-label">📋 기록된 활동 로그</div>
-          <div id="act-kpi-total" class="kpi-value">0건</div>
-          <div id="act-kpi-sub" class="kpi-sub">웹 연동 앱 자동 동기화 · CSV 분석 지원</div>
+          <div class="kpi-label">⏱️ 평균 소요 · 환산 시급</div>
+          <div id="act-kpi-avg-dur" class="kpi-value" style="color:#fdba74;">0분</div>
+          <div id="act-kpi-per-order" class="kpi-sub">건당 0분 · 시급 0원</div>
         </article>
       </section>
 
       <section class="card table-card">
         <div class="card-header">
           <div>
-            <h2>📋 활동 로그 · 사이클 분석 기록</h2>
-            <p class="muted">모바일 앱에서 기록된 완료 사이클(건수·거리·소요시간·후속콜 연결), 운행 상태 전환, 화면 수집 내역이 자동 축적됩니다.</p>
+            <h2>📊 콜 · 픽업 · 완료 · 사이클 분석 기록</h2>
+            <p class="muted">불필요한 상태 전환 없이 콜수락·픽업·배달완료·사이클별 발생시각·거리·소요시간·가격·효율(원/km·시급)만 정리합니다.</p>
           </div>
           <div class="filter-group">
             <span id="act-table-count" class="muted">총 0건</span>
@@ -1046,16 +1046,17 @@
           <table>
             <thead>
               <tr>
-                <th>발생 일시</th>
-                <th>구분</th>
-                <th>플랫폼</th>
-                <th>사이클 · 분석 지표</th>
-                <th>상세 내용</th>
+                <th>발생 시각</th>
+                <th>구분 · 플랫폼</th>
+                <th class="num">거리</th>
+                <th class="num">소요시간</th>
+                <th class="num">가격</th>
+                <th>효율 · 상세 (매장 · 주문 · 구간)</th>
                 <th class="actions-col">관리</th>
               </tr>
             </thead>
             <tbody id="act-tbody">
-              <tr><td colspan="6" class="empty-cell">기록된 활동 로그가 없습니다.</td></tr>
+              <tr><td colspan="7" class="empty-cell">조회된 콜·픽업·완료·사이클 기록이 없습니다.</td></tr>
             </tbody>
           </table>
         </div>
@@ -1832,6 +1833,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/app.js?v=20261229a"></script>
+  <script src="/app.js?v=20261229b"></script>
 </body>
 </html>
