@@ -181,6 +181,11 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2026-12-29 #129] 웹 연동 앱 화면 캡처 허용 (`FLAG_SECURE` 제거 · `v1.7.44`)
+- **변경 파일**: `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/MainActivity.kt},README.md}`, `webmail/README.md`
+- **내용**: `delivery-rider-android`의 `MainActivity`에 적용돼 있던 `WindowManager.LayoutParams.FLAG_SECURE`를 제거해 앱 화면 스크린샷 및 화면 녹화가 가능하도록 변경 (`delivery-ledger-android`는 기존에도 미적용).
+- **검증**: 양쪽 앱 `FLAG_SECURE` 0건·OPSEC 점검 후 `main` 푸시, GitHub Actions(`.github/workflows/android-release.yml`) 빌드·서명 및 자동 게시 검증 완료.
+
 ### [2026-12-29 #128] 배달 완료 팝업 사이클 박스 확대·거리/시간 색상 강조 및 사이클 합계 금액 합산 표시 (`v2.1.43` · `v1.7.43`)
 - **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,DeliveryEventPopup.kt,LocalAccessibilityService.kt,MainActivity.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,DeliveryEventPopup.kt,RiderAccessibilityService.kt,MainActivity.kt}},README.md}`, `webmail/README.md`
 - **내용**: 배달 완료 팝업의 사이클 영역을 2행 확대 카드 박스로 개편해 시인성을 높이고(1행 제목 `14dp` + 우측 **`합계 X,XXX원`** 골드 배지 `15dp`, 2행 **거리 하늘색 `#38BDF8` `17dp` · 시간 주황색 `#FDBA74` `17dp`** + `다음 콜 ▶` 칩), 양쪽 운행 상태 버스(`RideStateBus` / `RiderRideStateBus`)에 `recordDeliveryFeeForCycle`를 구현해 다건 사이클 배달료 합산 및 지연 배달료 업그레이드(배너·지도 수입 차분) 시에도 완료 사이클 합계 금액이 누락 없이 합산·갱신되도록 반영.
