@@ -541,3 +541,90 @@ pub struct DeleteCameraNearRequest {
     pub lat: f64,
     pub lng: f64,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActivityLog {
+    pub id: i64,
+    pub work_date: String,
+    pub occurred_at: String,
+    pub category: String,
+    pub platform: String,
+    pub status: String,
+    pub message: String,
+    pub cycle_seq: i64,
+    pub cycle_orders: i64,
+    pub cycle_distance_km: f64,
+    pub cycle_duration_sec: i64,
+    pub start_clock: String,
+    pub end_clock: String,
+    pub next_anchored: bool,
+    pub created_at: String,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct ActivityLogSummary {
+    pub total_logs: usize,
+    pub cycle_count: usize,
+    pub cycle_total_orders: i64,
+    pub cycle_total_km: f64,
+    pub cycle_total_sec: i64,
+    pub avg_cycle_km: f64,
+    pub avg_cycle_sec: i64,
+    pub avg_orders_per_cycle: f64,
+    pub avg_sec_per_order: i64,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct ActivityLogQuery {
+    pub start_date: Option<String>,
+    pub end_date: Option<String>,
+    pub category: Option<String>,
+    pub platform: Option<String>,
+    pub search: Option<String>,
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ActivityLogItemInput {
+    #[serde(default)]
+    pub work_date: String,
+    #[serde(default)]
+    pub occurred_at: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub platform: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub message: String,
+    #[serde(default)]
+    pub cycle_seq: i64,
+    #[serde(default)]
+    pub cycle_orders: i64,
+    #[serde(default)]
+    pub cycle_distance_km: f64,
+    #[serde(default)]
+    pub cycle_duration_sec: i64,
+    #[serde(default)]
+    pub start_clock: String,
+    #[serde(default)]
+    pub end_clock: String,
+    #[serde(default)]
+    pub next_anchored: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ActivityLogWebhookRequest {
+    pub items: Vec<ActivityLogItemInput>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ActivityLogWebhookResponse {
+    pub status: String,
+    pub duplicate: bool,
+    pub added: usize,
+    pub skipped: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}

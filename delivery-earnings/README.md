@@ -34,6 +34,13 @@ cargo run --release
 
 > 전체 서버 스택(`caddy`, `webmail`, `sendmail`, `dovecot`, `rspamd`, `http`, `rocky-dns`)의 통합 인수인계 기록은 `../webmail/README.md`를 함께 참고한다. 민감 정보(비밀번호, API 키, 토큰)는 이 문서에 절대 기록하지 않는다.
 
+### [2026-12-29 #35] 활동 로그 · 사이클 분석 탭 신설, 웹훅 자동 동기화 및 CSV 분석 내보내기 (`?v=20261229a`)
+- **변경 파일**: `src/{models.rs,db.rs,handlers.rs,main.rs}`, `static/{index.html,app.js}`, `README.md`
+- **내용**:
+  - `activity_logs` SQLite 테이블 신설(`work_date`, `occurred_at`, `category`, `platform`, `status`, `message`, 구조화 사이클 컬럼 `cycle_seq`/`cycle_orders`/`cycle_distance_km`/`cycle_duration_sec`/`start_clock`/`end_clock`/`next_anchored`, `source_hash` SHA-256 중복 방지).
+  - `POST /api/webhook/activity-logs`(모바일 앱 자동 동기화), `GET/POST /api/activity-logs`(기간·구분·플랫폼·검색 필터 + 사이클 통계 집계), `DELETE /api/activity-logs/:id`, `GET /api/activity-logs/export/csv`(UTF-8 BOM 분석용 CSV) 엔드포인트 추가.
+  - 상단 내비게이션에 **`📋 활동로그`** 탭(`#activity-view`) 신설: 기간 프리셋·카테고리/플랫폼/검색 필터, 사이클 분석 KPI 카드 4종(완료 사이클·평균 거리·평균 소요시간·건당 시간), 메모 기록 및 분석용 CSV 다운로드 지원.
+
 ### [2026-12-25 #34] 회원가입 시 이름·전화번호·개인정보 수집 이용 동의 필수 수집 및 관리자 표시 (`?v=20261225b`)
 - **변경 파일**: `src/{models.rs,db.rs,handlers.rs,mail.rs}`, `static/{index.html,styles.css,app.js}`, `README.md`
 - **내용**:

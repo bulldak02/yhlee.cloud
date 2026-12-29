@@ -36,6 +36,13 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-29 #59] `v1.7.42` (`versionCode 61`) 활동 로그 · 사이클 웹 자동 동기화, 1,000건 보관·필터·분석용 CSV 내보내기
+- **변경 파일**: `app/{build.gradle.kts,src/main/res/layout/activity_main.xml,src/main/java/cloud/yhlee/rider/{QueueDbHelper.kt,RiderAccessibilityService.kt,MainActivity.kt}}`
+- **내용**:
+  - `QueueDbHelper` DB `v2 → v3`: `sync_logs` 구조화 사이클 컬럼 추가 및 보관 한도 40건 → **1,000건** 확장, `buildActivityLogsCsv` 구현.
+  - `RiderAccessibilityService`에서 완료 사이클(`사이클`)·운행 상태 전환(`운행상태`)을 `POST /api/webhook/activity-logs`로 웹 서버(`delivery.yhlee.cloud`)에 자동 동기화(오프라인 시 `pending_webhooks` 재전송 대기열 적재).
+  - `📋 활동 · 사이클 · 전송 로그` 화면에 사이클 분석 요약, 카테고리 필터(`전체 / 🔄 사이클 / 🛵 운행 / 📱 동기화`), **`📤 CSV 저장`**, **`🌐 웹 분석`** 바로가기 추가.
+
 ### [2026-12-29 #58] `v1.7.41` (`versionCode 60`) 단속 DB·CSV 메뉴 중복 정리, 로컬 DB 중복 자동 제거 및 경고 거리 `100m` 추가
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{MainActivity.kt,QueueDbHelper.kt,RearCameraNavEngine.kt}}`
 - **내용**: `delivery-ledger-android` `v2.1.41`과 동일 패리티로 `단속 DB · CSV · 음성` 다이얼로그 중복 메뉴(오버레이·HUD·팝업 5종) 제거, `QueueDbHelper.deduplicateRearCameras()` 로컬 DB 중복 지점 자동 정리(반대 방향 쌍 보존), 경고 거리 `100m` 추가(`100 / 200 / 300 / 500m`) 및 `RearCameraNavEngine` 100m 정밀 반경·근접 경고 충돌 방지를 반영.

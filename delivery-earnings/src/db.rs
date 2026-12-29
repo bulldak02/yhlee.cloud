@@ -4,12 +4,14 @@ use std::sync::{Arc, Mutex};
 
 use chrono::{Datelike, Duration, Local};
 use rusqlite::{params, Connection, Result as SqlResult};
+use sha2::{Digest, Sha256};
 
 use crate::models::{
-    CreateCameraRequest, CreateEarningRequest, CreateFuelRequest, CreateMaintenanceRequest,
-    CreateRideRequest, DailyBreakdown, DashboardSummary, EarningEntry, FuelLog, FuelSummary,
-    ListQuery, MaintenanceLog, MaintenanceSummary, Platform, PlatformStats, RearCamera,
-    RideSession, RideSummary, TaxSettings, UserPublic,
+    ActivityLog, ActivityLogItemInput, ActivityLogQuery, ActivityLogSummary, CreateCameraRequest,
+    CreateEarningRequest, CreateFuelRequest, CreateMaintenanceRequest, CreateRideRequest,
+    DailyBreakdown, DashboardSummary, EarningEntry, FuelLog, FuelSummary, ListQuery,
+    MaintenanceLog, MaintenanceSummary, Platform, PlatformStats, RearCamera, RideSession,
+    RideSummary, TaxSettings, UserPublic,
 };
 
 #[derive(Clone)]
@@ -166,6 +168,29 @@ impl Database {
                 created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
             );
             CREATE INDEX IF NOT EXISTS idx_cameras_lat_lng ON rear_cameras(lat, lng);
+
+            CREATE TABLE IF NOT EXISTS activity_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL DEFAULT 1,
+                work_date TEXT NOT NULL,
+                occurred_at TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT '기타',
+                platform TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'ok',
+                message TEXT NOT NULL DEFAULT '',
+                cycle_seq INTEGER NOT NULL DEFAULT 0,
+                cycle_orders INTEGER NOT NULL DEFAULT 0,
+                cycle_distance_km REAL NOT NULL DEFAULT 0,
+                cycle_duration_sec INTEGER NOT NULL DEFAULT 0,
+                start_clock TEXT NOT NULL DEFAULT '',
+                end_clock TEXT NOT NULL DEFAULT '',
+                next_anchored INTEGER NOT NULL DEFAULT 0,
+                source_hash TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+            );
+            CREATE INDEX IF NOT EXISTS idx_activity_user_date ON activity_logs(user_id, work_date, occurred_at);
+            CREATE INDEX IF NOT EXISTS idx_activity_user_cat ON activity_logs(user_id, category);
+            CREATE INDEX IF NOT EXISTS idx_activity_user_hash ON activity_logs(user_id, source_hash);
             ",
         )?;
         let _ = conn.execute("ALTER TABLE fuel_logs ADD COLUMN source_hash TEXT NOT NULL DEFAULT ''", []);
@@ -2013,6 +2038,261 @@ impl Database {
                 params![id, user_id],
             )?
         };
+        Ok(changed > 0)
+    }
+
+    // ---- Activity Logs & Cycle Analytics ----
+
+    pub fn insert_activity_log(
+        &self,
+        user_id: i64,
+        item: &ActivityLogItemInput,
+    ) -> SqlResult<(Option<ActivityLog>, bool)> {
+        let now_dt = Local::now();
+        let occurred_at = {
+            let t = item.occurred_at.trim();
+            if t.is_empty() {
+                now_dt.format("%Y-%m-%d %H:%M:%S").to_string()
+            } else {
+                t.chars().take(32).collect()
+            }
+        };
+        let work_date = {
+            let d = item.work_date.trim();
+            if d.len() == 10 && chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").is_ok() {
+                d.to_string()
+            } else if occurred_at.len() >= 10
+                && chrono::NaiveDate::parse_from_str(&occurred_at[..10], "%Y-%m-%d").is_ok()
+            {
+                occurred_at[..10].to_string()
+            } else {
+                now_dt.format("%Y-%m-%d").to_string()
+            }
+        };
+        let category: String = {
+            let c = item.category.trim();
+            if c.is_empty() {
+                "기타".to_string()
+            } else {
+                c.chars().take(24).collect()
+            }
+        };
+        let platform: String = item.platform.trim().chars().take(24).collect();
+        let status: String = {
+            let s = item.status.trim();
+            if s.is_empty() {
+                "ok".to_string()
+            } else {
+                s.chars().take(24).collect()
+            }
+        };
+        let message: String = item.message.trim().chars().take(320).collect();
+        if message.is_empty() {
+            return Ok((None, true));
+        }
+
+        let cycle_seq = item.cycle_seq.max(0);
+        let cycle_orders = item.cycle_orders.max(0);
+        let cycle_distance_km = if item.cycle_distance_km.is_finite() && item.cycle_distance_km >= 0.0 {
+            (item.cycle_distance_km * 100.0).round() / 100.0
+        } else {
+            0.0
+        };
+        let cycle_duration_sec = item.cycle_duration_sec.max(0).min(86_400);
+        let start_clock: String = item.start_clock.trim().chars().take(12).collect();
+        let end_clock: String = item.end_clock.trim().chars().take(12).collect();
+        let next_anchored_int: i64 = if item.next_anchored { 1 } else { 0 };
+
+        let mut hasher = Sha256::new();
+        hasher.update(format!(
+            "{}|{}|{}|{}|{}|{}|{}",
+            user_id, occurred_at, category, platform, cycle_seq, cycle_orders, message
+        ));
+        let source_hash = format!("{:x}", hasher.finalize());
+
+        let conn = self.conn.lock().expect("db lock poisoned");
+        let exists: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM activity_logs WHERE user_id = ?1 AND source_hash = ?2",
+                params![user_id, &source_hash],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+        if exists > 0 {
+            return Ok((None, true));
+        }
+
+        conn.execute(
+            "INSERT INTO activity_logs
+                (user_id, work_date, occurred_at, category, platform, status, message,
+                 cycle_seq, cycle_orders, cycle_distance_km, cycle_duration_sec,
+                 start_clock, end_clock, next_anchored, source_hash)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+            params![
+                user_id,
+                work_date,
+                occurred_at,
+                category,
+                platform,
+                status,
+                message,
+                cycle_seq,
+                cycle_orders,
+                cycle_distance_km,
+                cycle_duration_sec,
+                start_clock,
+                end_clock,
+                next_anchored_int,
+                source_hash,
+            ],
+        )?;
+        let id = conn.last_insert_rowid();
+        let row = conn.query_row(
+            "SELECT id, work_date, occurred_at, category, platform, status, message,
+                    cycle_seq, cycle_orders, cycle_distance_km, cycle_duration_sec,
+                    start_clock, end_clock, next_anchored, created_at
+             FROM activity_logs WHERE id = ?1",
+            params![id],
+            |r| {
+                Ok(ActivityLog {
+                    id: r.get(0)?,
+                    work_date: r.get(1)?,
+                    occurred_at: r.get(2)?,
+                    category: r.get(3)?,
+                    platform: r.get(4)?,
+                    status: r.get(5)?,
+                    message: r.get(6)?,
+                    cycle_seq: r.get(7)?,
+                    cycle_orders: r.get(8)?,
+                    cycle_distance_km: r.get(9)?,
+                    cycle_duration_sec: r.get(10)?,
+                    start_clock: r.get(11)?,
+                    end_clock: r.get(12)?,
+                    next_anchored: r.get::<_, i64>(13)? != 0,
+                    created_at: r.get(14)?,
+                })
+            },
+        )?;
+        Ok((Some(row), false))
+    }
+
+    pub fn list_activity_logs(
+        &self,
+        user_id: i64,
+        query: &ActivityLogQuery,
+    ) -> SqlResult<(Vec<ActivityLog>, ActivityLogSummary)> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        let mut sql = String::from(
+            "SELECT id, work_date, occurred_at, category, platform, status, message,
+                    cycle_seq, cycle_orders, cycle_distance_km, cycle_duration_sec,
+                    start_clock, end_clock, next_anchored, created_at
+             FROM activity_logs WHERE user_id = ?1",
+        );
+        let mut bound: Vec<rusqlite::types::Value> = vec![user_id.into()];
+
+        if let Some(ref s) = query.start_date {
+            let st = s.trim();
+            if !st.is_empty() {
+                bound.push(st.to_string().into());
+                sql.push_str(&format!(" AND work_date >= ?{}", bound.len()));
+            }
+        }
+        if let Some(ref e) = query.end_date {
+            let et = e.trim();
+            if !et.is_empty() {
+                bound.push(et.to_string().into());
+                sql.push_str(&format!(" AND work_date <= ?{}", bound.len()));
+            }
+        }
+        if let Some(ref cat) = query.category {
+            let ct = cat.trim();
+            if !ct.is_empty() && ct != "all" {
+                bound.push(ct.to_string().into());
+                sql.push_str(&format!(" AND category = ?{}", bound.len()));
+            }
+        }
+        if let Some(ref plat) = query.platform {
+            let pt = plat.trim();
+            if !pt.is_empty() && pt != "all" {
+                bound.push(format!("%{}%", pt).into());
+                sql.push_str(&format!(
+                    " AND (platform LIKE ?{idx} OR message LIKE ?{idx})",
+                    idx = bound.len()
+                ));
+            }
+        }
+        if let Some(ref q) = query.search {
+            let qt = q.trim();
+            if !qt.is_empty() {
+                bound.push(format!("%{}%", qt).into());
+                sql.push_str(&format!(
+                    " AND (message LIKE ?{idx} OR category LIKE ?{idx} OR platform LIKE ?{idx} OR work_date LIKE ?{idx})",
+                    idx = bound.len()
+                ));
+            }
+        }
+
+        let limit = query.limit.unwrap_or(500).clamp(1, 3000) as i64;
+        bound.push(limit.into());
+        sql.push_str(&format!(
+            " ORDER BY occurred_at DESC, id DESC LIMIT ?{}",
+            bound.len()
+        ));
+
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(bound.iter()), |r| {
+            Ok(ActivityLog {
+                id: r.get(0)?,
+                work_date: r.get(1)?,
+                occurred_at: r.get(2)?,
+                category: r.get(3)?,
+                platform: r.get(4)?,
+                status: r.get(5)?,
+                message: r.get(6)?,
+                cycle_seq: r.get(7)?,
+                cycle_orders: r.get(8)?,
+                cycle_distance_km: r.get(9)?,
+                cycle_duration_sec: r.get(10)?,
+                start_clock: r.get(11)?,
+                end_clock: r.get(12)?,
+                next_anchored: r.get::<_, i64>(13)? != 0,
+                created_at: r.get(14)?,
+            })
+        })?;
+
+        let mut items = Vec::new();
+        let mut summary = ActivityLogSummary::default();
+        for item in rows {
+            let log = item?;
+            if log.category == "사이클" {
+                summary.cycle_count += 1;
+                summary.cycle_total_orders += log.cycle_orders.max(0);
+                summary.cycle_total_km += log.cycle_distance_km.max(0.0);
+                summary.cycle_total_sec += log.cycle_duration_sec.max(0);
+            }
+            items.push(log);
+        }
+        summary.total_logs = items.len();
+        summary.cycle_total_km = (summary.cycle_total_km * 100.0).round() / 100.0;
+        if summary.cycle_count > 0 {
+            let cc = summary.cycle_count as f64;
+            summary.avg_cycle_km = ((summary.cycle_total_km / cc) * 100.0).round() / 100.0;
+            summary.avg_cycle_sec = summary.cycle_total_sec / (summary.cycle_count as i64);
+            summary.avg_orders_per_cycle =
+                (((summary.cycle_total_orders as f64) / cc) * 100.0).round() / 100.0;
+        }
+        if summary.cycle_total_orders > 0 {
+            summary.avg_sec_per_order = summary.cycle_total_sec / summary.cycle_total_orders;
+        }
+        Ok((items, summary))
+    }
+
+    pub fn delete_activity_log(&self, user_id: i64, id: i64) -> SqlResult<bool> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        let changed = conn.execute(
+            "DELETE FROM activity_logs WHERE id = ?1 AND user_id = ?2",
+            params![id, user_id],
+        )?;
         Ok(changed > 0)
     }
 }

@@ -19,7 +19,15 @@ data class SyncLogEntry(
     val category: String,
     val status: String,
     val message: String,
-    val createdAt: String
+    val createdAt: String,
+    val platform: String = "",
+    val cycleSeq: Int = 0,
+    val cycleOrders: Int = 0,
+    val cycleDistanceKm: Double = 0.0,
+    val cycleDurationSec: Long = 0L,
+    val startClock: String = "",
+    val endClock: String = "",
+    val nextAnchored: Boolean = false
 )
 
 data class RearCameraRecord(
@@ -33,7 +41,7 @@ data class RearCameraRecord(
     val memo: String
 )
 
-class QueueDbHelper(context: Context) : SQLiteOpenHelper(context, "rider_queue.db", null, 2) {
+class QueueDbHelper(context: Context) : SQLiteOpenHelper(context, "rider_queue.db", null, 3) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -55,7 +63,15 @@ class QueueDbHelper(context: Context) : SQLiteOpenHelper(context, "rider_queue.d
                 category TEXT NOT NULL,
                 status TEXT NOT NULL,
                 message TEXT NOT NULL,
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                platform TEXT NOT NULL DEFAULT '',
+                cycle_seq INTEGER NOT NULL DEFAULT 0,
+                cycle_orders INTEGER NOT NULL DEFAULT 0,
+                cycle_distance_km REAL NOT NULL DEFAULT 0,
+                cycle_duration_sec INTEGER NOT NULL DEFAULT 0,
+                start_clock TEXT NOT NULL DEFAULT '',
+                end_clock TEXT NOT NULL DEFAULT '',
+                next_anchored INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
@@ -65,6 +81,21 @@ class QueueDbHelper(context: Context) : SQLiteOpenHelper(context, "rider_queue.d
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             createRearCamerasTable(db)
+        }
+        if (oldVersion < 3) {
+            val alters = listOf(
+                "ALTER TABLE sync_logs ADD COLUMN platform TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE sync_logs ADD COLUMN cycle_seq INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE sync_logs ADD COLUMN cycle_orders INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE sync_logs ADD COLUMN cycle_distance_km REAL NOT NULL DEFAULT 0",
+                "ALTER TABLE sync_logs ADD COLUMN cycle_duration_sec INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE sync_logs ADD COLUMN start_clock TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE sync_logs ADD COLUMN end_clock TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE sync_logs ADD COLUMN next_anchored INTEGER NOT NULL DEFAULT 0"
+            )
+            for (sql in alters) {
+                runCatching { db.execSQL(sql) }
+            }
         }
     }
 
@@ -136,16 +167,37 @@ class QueueDbHelper(context: Context) : SQLiteOpenHelper(context, "rider_queue.d
         )
     }
 
-    fun addLog(category: String, status: String, message: String, createdAt: String) {
+    fun addLog(
+        category: String,
+        status: String,
+        message: String,
+        createdAt: String,
+        platform: String = "",
+        cycleSeq: Int = 0,
+        cycleOrders: Int = 0,
+        cycleDistanceKm: Double = 0.0,
+        cycleDurationSec: Long = 0L,
+        startClock: String = "",
+        endClock: String = "",
+        nextAnchored: Boolean = false
+    ) {
         val cv = ContentValues().apply {
-            put("category", category)
-            put("status", status)
-            put("message", message)
+            put("category", category.trim().ifBlank { "기타" }.take(24))
+            put("status", status.trim().ifBlank { "ok" }.take(24))
+            put("message", message.take(320))
             put("created_at", createdAt)
+            put("platform", platform.trim().take(24))
+            put("cycle_seq", cycleSeq.coerceAtLeast(0))
+            put("cycle_orders", cycleOrders.coerceAtLeast(0))
+            put("cycle_distance_km", if (cycleDistanceKm.isFinite() && cycleDistanceKm >= 0.0) cycleDistanceKm else 0.0)
+            put("cycle_duration_sec", cycleDurationSec.coerceAtLeast(0L))
+            put("start_clock", startClock.trim().take(12))
+            put("end_clock", endClock.trim().take(12))
+            put("next_anchored", if (nextAnchored) 1 else 0)
         }
         writableDatabase.insert("sync_logs", null, cv)
         writableDatabase.execSQL(
-            "DELETE FROM sync_logs WHERE id NOT IN (SELECT id FROM sync_logs ORDER BY id DESC LIMIT 40)"
+            "DELETE FROM sync_logs WHERE id NOT IN (SELECT id FROM sync_logs ORDER BY id DESC LIMIT 1000)"
         )
     }
 
@@ -309,25 +361,93 @@ class QueueDbHelper(context: Context) : SQLiteOpenHelper(context, "rider_queue.d
         }
     }
 
-    fun listRecentLogs(): List<SyncLogEntry> {
+    fun listRecentLogs(category: String = "", limit: Int = 200): List<SyncLogEntry> {
         val list = mutableListOf<SyncLogEntry>()
+        val args = ArrayList<String>()
+        val where = when (category.trim()) {
+            "", "all" -> ""
+            "동기화" -> "WHERE category NOT IN ('사이클','운행상태')"
+            else -> {
+                args.add(category.trim())
+                "WHERE category = ?"
+            }
+        }
+        args.add(limit.coerceIn(1, 1000).toString())
         readableDatabase.rawQuery(
-            "SELECT id, category, status, message, created_at FROM sync_logs ORDER BY id DESC LIMIT 30",
-            null
+            """
+            SELECT id, category, status, message, created_at, platform,
+                   cycle_seq, cycle_orders, cycle_distance_km, cycle_duration_sec,
+                   start_clock, end_clock, next_anchored
+            FROM sync_logs
+            $where
+            ORDER BY id DESC
+            LIMIT ?
+            """.trimIndent(),
+            args.toTypedArray()
         ).use { c ->
             while (c.moveToNext()) {
                 list.add(
                     SyncLogEntry(
                         id = c.getLong(0),
-                        category = c.getString(1),
-                        status = c.getString(2),
-                        message = c.getString(3),
-                        createdAt = c.getString(4)
+                        category = c.getString(1).orEmpty(),
+                        status = c.getString(2).orEmpty(),
+                        message = c.getString(3).orEmpty(),
+                        createdAt = c.getString(4).orEmpty(),
+                        platform = c.getString(5).orEmpty(),
+                        cycleSeq = c.getInt(6),
+                        cycleOrders = c.getInt(7),
+                        cycleDistanceKm = c.getDouble(8),
+                        cycleDurationSec = c.getLong(9),
+                        startClock = c.getString(10).orEmpty(),
+                        endClock = c.getString(11).orEmpty(),
+                        nextAnchored = c.getInt(12) != 0
                     )
                 )
             }
         }
         return list
+    }
+
+    fun buildActivityLogsCsv(category: String = ""): String {
+        val logs = listRecentLogs(category = category, limit = 1000)
+        fun cell(v: String): String {
+            val safe = if (v.startsWith("=") || v.startsWith("+") || v.startsWith("-") || v.startsWith("@")) "'$v" else v
+            return "\"${safe.replace("\"", "\"\"")}\""
+        }
+        fun fmtDur(sec: Long): String {
+            if (sec <= 0L) return ""
+            val h = sec / 3600L
+            val m = (sec % 3600L) / 60L
+            val s = sec % 60L
+            return when {
+                h > 0L && m > 0L -> "${h}시간 ${m}분"
+                h > 0L -> "${h}시간"
+                m > 0L && s > 0L -> "${m}분 ${s}초"
+                m > 0L -> "${m}분"
+                else -> "${s}초"
+            }
+        }
+        return buildString {
+            append('\uFEFF')
+            append("날짜,발생시각,구분,플랫폼,상태,사이클번호,건수,거리(km),소요시간(초),소요시간,시작시각,종료시각,후속콜연결,상세내용\n")
+            for (l in logs) {
+                val datePart = if (l.createdAt.length >= 10) l.createdAt.substring(0, 10) else ""
+                append(cell(datePart)).append(',')
+                append(cell(l.createdAt)).append(',')
+                append(cell(l.category)).append(',')
+                append(cell(l.platform)).append(',')
+                append(cell(l.status)).append(',')
+                append(if (l.cycleSeq > 0) l.cycleSeq.toString() else "").append(',')
+                append(if (l.cycleOrders > 0) l.cycleOrders.toString() else "").append(',')
+                append(if (l.cycleDistanceKm > 0.0 || l.category == "사이클") String.format(java.util.Locale.US, "%.2f", l.cycleDistanceKm) else "").append(',')
+                append(if (l.cycleDurationSec > 0L) l.cycleDurationSec.toString() else "").append(',')
+                append(cell(fmtDur(l.cycleDurationSec))).append(',')
+                append(cell(l.startClock)).append(',')
+                append(cell(l.endClock)).append(',')
+                append(if (l.nextAnchored) "Y" else "").append(',')
+                append(cell(l.message)).append('\n')
+            }
+        }
     }
 
     fun clearAll() {

@@ -66,6 +66,7 @@ async fn main() {
         .route("/api/webhook/earning", post(handlers::webhook_create_earning))
         .route("/api/webhook/fuel-entry", post(handlers::webhook_create_fuel_entry))
         .route("/api/webhook/maintenance", post(handlers::webhook_create_maintenance))
+        .route("/api/webhook/activity-logs", post(handlers::webhook_activity_logs))
         .route("/api/webhook/app/info", get(handlers::webhook_app_info))
         .route("/api/webhook/app/download/:target", get(handlers::webhook_app_download))
         .layer(DefaultBodyLimit::max(512 * 1024))
@@ -184,6 +185,12 @@ async fn main() {
         .route("/api/cameras/geocode", get(handlers::geocode_rear_camera))
         .route("/api/cameras/delete-near", post(handlers::delete_rear_camera_near))
         .route("/api/cameras/:id", delete(handlers::delete_rear_camera))
+        .route(
+            "/api/activity-logs",
+            get(handlers::list_activity_logs).post(handlers::create_activity_log),
+        )
+        .route("/api/activity-logs/export/csv", get(handlers::export_activity_logs_csv))
+        .route("/api/activity-logs/:id", delete(handlers::delete_activity_log))
         .with_state(db)
         .merge(webhook_routes)
         .merge(apk_publish_routes)

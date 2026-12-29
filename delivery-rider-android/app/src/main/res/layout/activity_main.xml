@@ -2141,7 +2141,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginStart="10dp"
                     android:layout_weight="1"
-                    android:text="📋 최근 자동 전송 로그"
+                    android:text="📋 활동 · 사이클 · 전송 로그"
                     android:textColor="#F1F5F9"
                     android:textSize="17sp"
                     android:textStyle="bold" />
@@ -2155,23 +2155,134 @@
                 android:padding="14dp">
 
                 <TextView
-                    android:id="@+id/txt_logs_queue_info"
+                    android:id="@+id/txt_logs_cycle_summary"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="미전송 대기열: 0건"
-                    android:textColor="#CBD5E1"
-                    android:textSize="13sp" />
+                    android:background="#0F172A"
+                    android:padding="10dp"
+                    android:text="🔄 사이클 분석 요약 확인 중..."
+                    android:textColor="#7DD3FC"
+                    android:textSize="12.5sp"
+                    android:textStyle="bold" />
 
-                <Button
-                    android:id="@+id/btn_logs_retry_now"
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:backgroundTint="#2563EB"
-                    android:text="대기열 지금 재전송"
-                    android:textColor="#FFFFFF"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/btn_log_filter_all"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginEnd="4dp"
+                        android:layout_weight="1"
+                        android:backgroundTint="#0284C7"
+                        android:minWidth="0dp"
+                        android:paddingHorizontal="4dp"
+                        android:text="전체"
+                        android:textColor="#FFFFFF"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btn_log_filter_cycle"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginEnd="4dp"
+                        android:layout_weight="1"
+                        android:backgroundTint="#334155"
+                        android:minWidth="0dp"
+                        android:paddingHorizontal="4dp"
+                        android:text="🔄 사이클"
+                        android:textColor="#FFFFFF"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btn_log_filter_ride"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginEnd="4dp"
+                        android:layout_weight="1"
+                        android:backgroundTint="#334155"
+                        android:minWidth="0dp"
+                        android:paddingHorizontal="4dp"
+                        android:text="🛵 운행"
+                        android:textColor="#FFFFFF"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btn_log_filter_sync"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_weight="1"
+                        android:backgroundTint="#334155"
+                        android:minWidth="0dp"
+                        android:paddingHorizontal="4dp"
+                        android:text="📱 동기화"
+                        android:textColor="#FFFFFF"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/txt_logs_queue_info"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="미전송 대기열: 0건"
+                    android:textColor="#CBD5E1"
+                    android:textSize="12.5sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/btn_logs_export_csv"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="4dp"
+                        android:layout_weight="1.15"
+                        android:backgroundTint="#059669"
+                        android:minWidth="0dp"
+                        android:paddingHorizontal="6dp"
+                        android:text="📤 CSV 저장"
+                        android:textColor="#FFFFFF"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btn_logs_open_web"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="4dp"
+                        android:layout_weight="1.1"
+                        android:backgroundTint="#7C3AED"
+                        android:minWidth="0dp"
+                        android:paddingHorizontal="6dp"
+                        android:text="🌐 웹 분석"
+                        android:textColor="#FFFFFF"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btn_logs_retry_now"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="0.95"
+                        android:backgroundTint="#2563EB"
+                        android:minWidth="0dp"
+                        android:paddingHorizontal="6dp"
+                        android:text="재전송"
+                        android:textColor="#FFFFFF"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
 
                 <TextView
                     android:id="@+id/txt_sync_logs"

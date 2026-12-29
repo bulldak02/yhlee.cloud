@@ -34,6 +34,12 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-29 #56] `v2.1.42` (`versionCode 56`) 활동 로그 · 사이클 분석 확장 (3,000건 보관 · 카테고리 필터 · 분석용 CSV 내보내기)
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{LocalLedgerDb.kt,LocalAccessibilityService.kt,BackupManager.kt,MainActivity.kt}}`
+- **내용**:
+  - `LocalLedgerDb` `DB_VERSION 4 → 5`: `activity_logs`에 구조화 컬럼(`platform`, `cycle_seq`, `cycle_orders`, `cycle_distance_km`, `cycle_duration_sec`, `start_clock`, `end_clock`, `next_anchored`)을 추가하고 보관 한도를 80건 → **3,000건**으로 확장.
+  - `로그` 탭에 기간 필터 연동, **🔄 사이클 분석 요약 카드**(완료 사이클·평균 건수·평균 거리·평균 소요시간·건당 평균 시간), 카테고리 필터 칩(`전체 / 🔄 사이클 / 🛵 운행 / 📱 수익·주유`), **`📝 메모 기록`**, **`📤 분석용 CSV 저장`**(UTF-8 BOM), 개별 로그 상세/삭제를 추가.
+
 ### [2026-12-29 #55] `v2.1.41` (`versionCode 55`) 단속 DB·CSV 메뉴 중복 정리, 로컬 DB 중복 자동 제거 및 경고 거리 `100m` 추가
 - **변경 파일**: `app/{build.gradle.kts,src/main/res/layout/activity_main.xml,src/main/java/cloud/yhlee/ledger/{MainActivity.kt,LocalLedgerDb.kt,RearCameraNavEngine.kt}}`
 - **내용**:

@@ -1833,8 +1833,24 @@ class RiderAccessibilityService : AccessibilityService() {
 
     private fun logPhaseChange(platformLabel: String, message: String) {
         val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.KOREA).format(Date())
+        val fullMsg = "$platformLabel: $message"
         executor.execute {
-            runCatching { QueueDbHelper(applicationContext).addLog("운행상태", "ok", "$platformLabel: $message", ts) }
+            runCatching {
+                QueueDbHelper(applicationContext).addLog(
+                    category = "운행상태",
+                    status = "ok",
+                    message = fullMsg,
+                    createdAt = ts,
+                    platform = platformLabel
+                )
+                dispatchActivityLogToWeb(
+                    category = "운행상태",
+                    platform = platformLabel,
+                    status = "ok",
+                    message = fullMsg,
+                    occurredAt = ts
+                )
+            }
         }
     }
 
@@ -1851,7 +1867,8 @@ class RiderAccessibilityService : AccessibilityService() {
         val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.KOREA).format(nowDate)
         val endClock = SimpleDateFormat("HH:mm", Locale.KOREA).format(nowDate)
         val fromClock = startClock.ifBlank { endClock }
-        val kmText = String.format(Locale.US, "%.1fkm", cycleDistanceKm.coerceAtLeast(0.0))
+        val kmSafe = cycleDistanceKm.coerceAtLeast(0.0)
+        val kmText = String.format(Locale.US, "%.1fkm", kmSafe)
         val durSec = cycleDurationSec.coerceAtLeast(0L)
         val h = durSec / 3600L
         val m = (durSec % 3600L) / 60L
@@ -1866,7 +1883,81 @@ class RiderAccessibilityService : AccessibilityService() {
         val nextTag = if (nextAnchored) " · 후속 콜 시작" else ""
         val msg = "$platformLabel: 사이클 #$cycleSeq 완료 (${cycleOrders}건) · $fromClock~$endClock · $kmText · $durText$nextTag"
         executor.execute {
-            runCatching { QueueDbHelper(applicationContext).addLog("사이클", "ok", msg, ts) }
+            runCatching {
+                QueueDbHelper(applicationContext).addLog(
+                    category = "사이클",
+                    status = "ok",
+                    message = msg,
+                    createdAt = ts,
+                    platform = platformLabel,
+                    cycleSeq = cycleSeq,
+                    cycleOrders = cycleOrders,
+                    cycleDistanceKm = kmSafe,
+                    cycleDurationSec = durSec,
+                    startClock = fromClock,
+                    endClock = endClock,
+                    nextAnchored = nextAnchored
+                )
+                dispatchActivityLogToWeb(
+                    category = "사이클",
+                    platform = platformLabel,
+                    status = "ok",
+                    message = msg,
+                    occurredAt = ts,
+                    cycleSeq = cycleSeq,
+                    cycleOrders = cycleOrders,
+                    cycleDistanceKm = kmSafe,
+                    cycleDurationSec = durSec,
+                    startClock = fromClock,
+                    endClock = endClock,
+                    nextAnchored = nextAnchored
+                )
+            }
+        }
+    }
+
+    private fun dispatchActivityLogToWeb(
+        category: String,
+        platform: String,
+        status: String,
+        message: String,
+        occurredAt: String,
+        cycleSeq: Int = 0,
+        cycleOrders: Int = 0,
+        cycleDistanceKm: Double = 0.0,
+        cycleDurationSec: Long = 0L,
+        startClock: String = "",
+        endClock: String = "",
+        nextAnchored: Boolean = false
+    ) {
+        val store = SecureStore(applicationContext)
+        if (!store.isLoggedIn()) return
+        val workDate = if (occurredAt.length >= 10) occurredAt.substring(0, 10) else LocalDate.now().toString()
+        val itemObj = JSONObject().apply {
+            put("work_date", workDate)
+            put("occurred_at", occurredAt)
+            put("category", category)
+            put("platform", platform)
+            put("status", status)
+            put("message", message)
+            put("cycle_seq", cycleSeq)
+            put("cycle_orders", cycleOrders)
+            put("cycle_distance_km", cycleDistanceKm)
+            put("cycle_duration_sec", cycleDurationSec)
+            put("start_clock", startClock)
+            put("end_clock", endClock)
+            put("next_anchored", nextAnchored)
+        }
+        val payloadJson = JSONObject().put("items", JSONArray().put(itemObj)).toString()
+        val res = ApiClient.sendWebhook(
+            store.getServerUrl(),
+            ENDPOINT_ACTIVITY_LOGS,
+            store.getWebhookToken(),
+            payloadJson
+        )
+        if (res is WebhookSendResult.RetryableFailure) {
+            QueueDbHelper(applicationContext).enqueue(ENDPOINT_ACTIVITY_LOGS, payloadJson, occurredAt, res.message)
+            RetryWorker.schedulePeriodic(applicationContext)
         }
     }
 
@@ -2621,6 +2712,7 @@ class RiderAccessibilityService : AccessibilityService() {
         private const val PKG_COUPANG = "com.coupang.mobile.eats.courier"
         private const val ENDPOINT_SCREEN_SYNC = "/api/webhook/screen-sync"
         private const val ENDPOINT_MISSION = "/api/webhook/mission"
+        private const val ENDPOINT_ACTIVITY_LOGS = "/api/webhook/activity-logs"
 
         private val BAEMIN_DATE_REGEX = Regex("""(\d{1,2})\s*월\s*(\d{1,2})\s*일""")
         private val BAEMIN_ITEM_YEAR_REGEX = Regex("""(20\d{2})[.\-/]\s*(\d{1,2})[.\-/]\s*(\d{1,2})""")

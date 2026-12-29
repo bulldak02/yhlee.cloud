@@ -18,6 +18,7 @@ use crate::auth::{
 };
 use crate::db::Database;
 use crate::models::{
+    ActivityLogItemInput, ActivityLogQuery, ActivityLogWebhookRequest, ActivityLogWebhookResponse,
     ApproveQuery, BatchCameraImportRequest, BatchCreateEarningRequest, CameraAutoSyncRequest,
     CameraGeocodeQuery, CreateCameraRequest, CreateEarningRequest, CreateFuelRequest,
     CreateMaintenanceRequest, CreateRideRequest, CsvImportRequest, CsvImportResponse,
@@ -3260,4 +3261,211 @@ pub async fn proxy_map_tile(
     }
 
     StatusCode::BAD_GATEWAY.into_response()
+}
+
+// ---- Activity Logs & Cycle Analytics Handlers ----
+
+fn format_duration_korean(sec: i64) -> String {
+    if sec <= 0 {
+        return String::new();
+    }
+    let h = sec / 3600;
+    let m = (sec % 3600) / 60;
+    let s = sec % 60;
+    if h > 0 && m > 0 {
+        format!("{}시간 {}분", h, m)
+    } else if h > 0 {
+        format!("{}시간", h)
+    } else if m > 0 && s > 0 {
+        format!("{}분 {}초", m, s)
+    } else if m > 0 {
+        format!("{}분", m)
+    } else {
+        format!("{}초", s)
+    }
+}
+
+pub async fn list_activity_logs(
+    State(db): State<Database>,
+    headers: HeaderMap,
+    Query(query): Query<ActivityLogQuery>,
+) -> impl IntoResponse {
+    let user = match require_user(&db, &headers) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    match db.list_activity_logs(user.id, &query) {
+        Ok((items, summary)) => (
+            StatusCode::OK,
+            Json(json!({ "items": items, "summary": summary })),
+        )
+            .into_response(),
+        Err(err) => internal_error(err),
+    }
+}
+
+pub async fn create_activity_log(
+    State(db): State<Database>,
+    headers: HeaderMap,
+    Json(payload): Json<ActivityLogItemInput>,
+) -> impl IntoResponse {
+    let user = match require_user(&db, &headers) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    if payload.message.trim().is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "활동 로그 내용을 입력해 주세요." })),
+        )
+            .into_response();
+    }
+    match db.insert_activity_log(user.id, &payload) {
+        Ok((log, duplicate)) => (
+            if duplicate { StatusCode::OK } else { StatusCode::CREATED },
+            Json(json!({ "item": log, "duplicate": duplicate })),
+        )
+            .into_response(),
+        Err(err) => internal_error(err),
+    }
+}
+
+pub async fn delete_activity_log(
+    State(db): State<Database>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> impl IntoResponse {
+    let user = match require_user(&db, &headers) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    match db.delete_activity_log(user.id, id) {
+        Ok(true) => (StatusCode::OK, Json(json!({ "deleted": true }))).into_response(),
+        Ok(false) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "활동 로그를 찾을 수 없습니다." })),
+        )
+            .into_response(),
+        Err(err) => internal_error(err),
+    }
+}
+
+pub async fn export_activity_logs_csv(
+    State(db): State<Database>,
+    headers: HeaderMap,
+    Query(mut query): Query<ActivityLogQuery>,
+) -> impl IntoResponse {
+    let user = match require_user(&db, &headers) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    query.limit = Some(3000);
+    let (items, _) = match db.list_activity_logs(user.id, &query) {
+        Ok(v) => v,
+        Err(err) => return internal_error(err),
+    };
+
+    let mut wtr = csv::Writer::from_writer(Vec::new());
+    let _ = wtr.write_record([
+        "날짜",
+        "발생시각",
+        "구분",
+        "플랫폼",
+        "상태",
+        "사이클번호",
+        "건수",
+        "거리(km)",
+        "소요시간(초)",
+        "소요시간",
+        "시작시각",
+        "종료시각",
+        "후속콜연결",
+        "상세내용",
+    ]);
+    for item in items {
+        let _ = wtr.write_record([
+            sanitize_csv_cell(&item.work_date),
+            sanitize_csv_cell(&item.occurred_at),
+            sanitize_csv_cell(&item.category),
+            sanitize_csv_cell(&item.platform),
+            sanitize_csv_cell(&item.status),
+            if item.cycle_seq > 0 { item.cycle_seq.to_string() } else { String::new() },
+            if item.cycle_orders > 0 { item.cycle_orders.to_string() } else { String::new() },
+            if item.cycle_distance_km > 0.0 || item.category == "사이클" {
+                format!("{:.2}", item.cycle_distance_km)
+            } else {
+                String::new()
+            },
+            if item.cycle_duration_sec > 0 { item.cycle_duration_sec.to_string() } else { String::new() },
+            format_duration_korean(item.cycle_duration_sec),
+            sanitize_csv_cell(&item.start_clock),
+            sanitize_csv_cell(&item.end_clock),
+            if item.next_anchored { "Y".to_string() } else { String::new() },
+            sanitize_csv_cell(&item.message),
+        ]);
+    }
+    let bytes = wtr.into_inner().unwrap_or_default();
+    let mut bom_bytes = vec![0xEF, 0xBB, 0xBF];
+    bom_bytes.extend_from_slice(&bytes);
+
+    (
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"delivery-activity-logs.csv\"",
+            ),
+        ],
+        bom_bytes,
+    )
+        .into_response()
+}
+
+pub async fn webhook_activity_logs(
+    State((db, limiter)): State<(Database, RateLimiter)>,
+    headers: HeaderMap,
+    raw_body: String,
+) -> impl IntoResponse {
+    let user_id = match authenticate_webhook_user(&db, &limiter, &headers) {
+        Ok(uid) => uid,
+        Err(resp) => return resp,
+    };
+    let payload: ActivityLogWebhookRequest = match parse_webhook_json(&raw_body) {
+        Ok(p) => p,
+        Err(msg) => {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response();
+        }
+    };
+    if payload.items.is_empty() || payload.items.len() > 100 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "활동 로그는 한 번에 1~100건까지 전송할 수 있습니다." })),
+        )
+            .into_response();
+    }
+    let mut added = 0usize;
+    let mut skipped = 0usize;
+    for item in &payload.items {
+        match db.insert_activity_log(user_id, item) {
+            Ok((Some(_), false)) => added += 1,
+            Ok(_) => skipped += 1,
+            Err(err) => return internal_error(err),
+        }
+    }
+    let status = if added > 0 { "created" } else { "duplicate" };
+    (
+        if added > 0 { StatusCode::CREATED } else { StatusCode::OK },
+        Json(ActivityLogWebhookResponse {
+            status: status.to_string(),
+            duplicate: added == 0,
+            added,
+            skipped,
+            reason: if added > 0 {
+                Some(format!("활동 로그 {}건 저장", added))
+            } else {
+                Some("중복 활동 로그 건너뜀".to_string())
+            },
+        }),
+    )
+        .into_response()
 }

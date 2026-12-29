@@ -163,10 +163,18 @@ class MainActivity : AppCompatActivity() {
             exportJsonToUri(uri)
         }
 
+    private var selectedLogCategory: String = ""
+
     private val createCsvExportLauncher =
         registerForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri: Uri? ->
             uri ?: return@registerForActivityResult
             exportCsvToUri(uri)
+        }
+
+    private val createActivityCsvExportLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri: Uri? ->
+            uri ?: return@registerForActivityResult
+            exportActivityLogsCsvToUri(uri)
         }
 
     private val openJsonRestoreLauncher =
@@ -1223,19 +1231,135 @@ class MainActivity : AppCompatActivity() {
             }
 
             ListTab.LOGS -> {
-                tvListHint.text = "최근 로컬 자동수집·백업 기록 (최대 40건)"
-                val logs = db.getRecentLogs(40)
+                val allInPeriod = db.listActivityLogs(startDate, endDate, "", 1000)
+                val logs = if (selectedLogCategory.isBlank()) {
+                    allInPeriod
+                } else {
+                    db.listActivityLogs(startDate, endDate, selectedLogCategory, 500)
+                }
+                val cycles = allInPeriod.filter { it.category == "사이클" }
+                val cycCount = cycles.size
+                val cycOrders = cycles.sumOf { it.cycleOrders }
+                val cycKm = cycles.sumOf { it.cycleDistanceKm }
+                val cycSec = cycles.sumOf { it.cycleDurationSec }
+                val avgKm = if (cycCount > 0) cycKm / cycCount else 0.0
+                val avgSec = if (cycCount > 0) cycSec / cycCount else 0L
+                val perOrderSec = if (cycOrders > 0) cycSec / cycOrders else 0L
+
+                tvListHint.text = "활동 로그 ${logs.size}건 · 완료 사이클 ${cycCount}회 (${cycOrders}건) · 최대 3,000건 보관"
+
+                // 1) 사이클 분석 요약 카드
+                val summaryBody = if (cycCount > 0) {
+                    "완료 사이클 ${cycCount}회 (총 ${cycOrders}건 · 평균 ${String.format(Locale.US, "%.1f", cycOrders.toDouble() / cycCount)}건)\n" +
+                        "평균 거리 ${String.format(Locale.US, "%.1f", avgKm)}km (총 ${String.format(Locale.US, "%.1f", cycKm)}km) · 평균 ${formatDurHMS(avgSec)}\n" +
+                        "건당 평균 소요 ${formatDurHMS(perOrderSec)}"
+                } else {
+                    "선택 기간에 완료된 사이클 기록이 없습니다. 운행 시작 후 배달 완료 시 자동 누적됩니다."
+                }
+                addRowCard("🔄 사이클 분석 요약", "${cycCount}회", summaryBody, "#38BDF8", null)
+
+                // 2) 카테고리 필터 칩 행
+                val dp = resources.displayMetrics.density
+                val filterRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = (8 * dp).toInt() }
+                }
+                val filterItems = listOf(
+                    "" to "전체",
+                    "사이클" to "🔄 사이클",
+                    "운행상태" to "🛵 운행",
+                    "수익·주유" to "📱 수익·주유"
+                )
+                for ((key, label) in filterItems) {
+                    val active = selectedLogCategory == key
+                    val chip = MaterialButton(this).apply {
+                        text = label
+                        textSize = 11.5f
+                        setTextColor(Color.WHITE)
+                        backgroundTintList = ColorStateList.valueOf(Color.parseColor(if (active) "#0284C7" else "#1E293B"))
+                        cornerRadius = (10 * dp).toInt()
+                        minWidth = 0
+                        minimumWidth = 0
+                        setPadding((6 * dp).toInt(), (4 * dp).toInt(), (6 * dp).toInt(), (4 * dp).toInt())
+                        layoutParams = LinearLayout.LayoutParams(0, (38 * dp).toInt(), 1f).apply {
+                            marginEnd = (4 * dp).toInt()
+                        }
+                        setOnClickListener {
+                            selectedLogCategory = key
+                            val (s, e, _) = getPeriodRange()
+                            renderList(s, e)
+                        }
+                    }
+                    filterRow.addView(chip)
+                }
+                listContainer.addView(filterRow)
+
+                // 3) 분석용 CSV 내보내기 · 메모 추가 버튼 행
+                val actionRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = (10 * dp).toInt() }
+                }
+                val btnCsv = MaterialButton(this).apply {
+                    text = "📤 분석용 CSV 저장"
+                    textSize = 12f
+                    setTextColor(Color.WHITE)
+                    backgroundTintList = ColorStateList.valueOf(Color.parseColor("#059669"))
+                    cornerRadius = (10 * dp).toInt()
+                    layoutParams = LinearLayout.LayoutParams(0, (40 * dp).toInt(), 1.3f).apply {
+                        marginEnd = (6 * dp).toInt()
+                    }
+                    setOnClickListener {
+                        createActivityCsvExportLauncher.launch(BackupManager.suggestActivityCsvFileName())
+                    }
+                }
+                val btnMemo = MaterialButton(this).apply {
+                    text = "📝 메모 기록"
+                    textSize = 12f
+                    setTextColor(Color.WHITE)
+                    backgroundTintList = ColorStateList.valueOf(Color.parseColor("#7C3AED"))
+                    cornerRadius = (10 * dp).toInt()
+                    layoutParams = LinearLayout.LayoutParams(0, (40 * dp).toInt(), 1f)
+                    setOnClickListener { showAddActivityMemoDialog() }
+                }
+                actionRow.addView(btnCsv)
+                actionRow.addView(btnMemo)
+                listContainer.addView(actionRow)
+
                 if (logs.isEmpty()) {
-                    addEmptyNotice("기록된 로그가 없습니다.")
+                    addEmptyNotice("선택 조건에 맞는 활동 로그가 없습니다.")
                     return
                 }
-                for (log in logs) {
-                    val accent = when (log.status) {
-                        "ok" -> "#34D399"
-                        "excluded", "duplicate" -> "#FBBF24"
+                for (log in logs.take(200)) {
+                    val accent = when {
+                        log.category == "사이클" -> "#38BDF8"
+                        log.status == "ok" -> "#34D399"
+                        log.status == "excluded" || log.status == "duplicate" -> "#FBBF24"
                         else -> "#94A3B8"
                     }
-                    addRowCard("[${log.category}] ${log.occurredAt}", log.status.uppercase(Locale.ROOT), log.message, accent, null)
+                    val rightLabel = if (log.category == "사이클" && log.cycleOrders > 0) {
+                        "#${log.cycleSeq} · ${log.cycleOrders}건"
+                    } else {
+                        log.platform.ifBlank { log.status.uppercase(Locale.ROOT) }
+                    }
+                    addRowCard("[${log.category}] ${log.occurredAt}", rightLabel, log.message, accent) {
+                        AlertDialog.Builder(this)
+                            .setTitle("활동 로그 상세")
+                            .setMessage("[${log.category}] ${log.occurredAt}\n\n${log.message}")
+                            .setNegativeButton("닫기", null)
+                            .setNeutralButton("삭제") { _, _ ->
+                                db.deleteActivityLog(log.id)
+                                toast("활동 로그를 삭제했습니다.")
+                                val (s, e, _) = getPeriodRange()
+                                renderList(s, e)
+                            }
+                            .show()
+                    }
                 }
             }
 
@@ -1772,6 +1896,59 @@ class MainActivity : AppCompatActivity() {
                     toast("❌ CSV 저장 실패: ${result.exceptionOrNull()?.message}")
                 }
             }
+        }
+    }
+
+    private fun exportActivityLogsCsvToUri(uri: Uri) {
+        val (startDate, endDate, _) = getPeriodRange()
+        val cat = selectedLogCategory
+        bgExecutor.execute {
+            val result = runCatching {
+                val csv = BackupManager.buildActivityLogsCsvExport(applicationContext, startDate, endDate, cat)
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(csv.toByteArray(Charsets.UTF_8))
+                } ?: error("파일 쓰기 스트림을 열 수 없습니다.")
+            }
+            runOnUiThread {
+                if (result.isSuccess) {
+                    toast("✅ 활동로그 분석용 CSV 저장 완료!")
+                } else {
+                    toast("❌ 활동로그 CSV 저장 실패: ${result.exceptionOrNull()?.message}")
+                }
+            }
+        }
+    }
+
+    private fun showAddActivityMemoDialog() {
+        val input = makeInput("분석용 메모 (예: 저녁 피크 운정역 회전 빠름)", "", InputType.TYPE_CLASS_TEXT)
+        AlertDialog.Builder(this)
+            .setTitle("📝 활동 로그 메모 추가")
+            .setView(input)
+            .setPositiveButton("저장") { _, _ ->
+                val text = input.text.toString().trim()
+                if (text.isNotEmpty()) {
+                    db.addLog("메모", "ok", text)
+                    toast("메모 로그를 저장했습니다.")
+                    val (s, e, _) = getPeriodRange()
+                    renderList(s, e)
+                }
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    private fun formatDurHMS(sec: Long): String {
+        val s = sec.coerceAtLeast(0L)
+        if (s <= 0L) return "0초"
+        val h = s / 3600L
+        val m = (s % 3600L) / 60L
+        val rem = s % 60L
+        return when {
+            h > 0L && m > 0L -> "${h}시간 ${m}분"
+            h > 0L -> "${h}시간"
+            m > 0L && rem > 0L -> "${m}분 ${rem}초"
+            m > 0L -> "${m}분"
+            else -> "${rem}초"
         }
     }
 

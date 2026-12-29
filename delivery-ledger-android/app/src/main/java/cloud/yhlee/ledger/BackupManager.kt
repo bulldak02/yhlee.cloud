@@ -308,6 +308,57 @@ object BackupManager {
         return "배달장부_내역_$ts.csv"
     }
 
+    fun suggestActivityCsvFileName(): String {
+        val ts = SimpleDateFormat("yyyyMMdd_HHmm", Locale.KOREA).format(Date())
+        return "배달장부_활동로그_$ts.csv"
+    }
+
+    fun buildActivityLogsCsvExport(
+        context: Context,
+        startDate: String?,
+        endDate: String?,
+        category: String = ""
+    ): String {
+        val db = LocalLedgerDb(context)
+        val logs = db.listActivityLogs(startDate, endDate, category, 3000)
+        return buildString {
+            append('\uFEFF')
+            append("날짜,발생시각,구분,플랫폼,상태,사이클번호,건수,거리(km),소요시간(초),소요시간,시작시각,종료시각,후속콜연결,상세내용\n")
+            for (l in logs) {
+                val datePart = if (l.occurredAt.length >= 10) l.occurredAt.substring(0, 10) else ""
+                val durStr = formatDurSec(l.cycleDurationSec)
+                append(csvCell(datePart)).append(',')
+                append(csvCell(l.occurredAt)).append(',')
+                append(csvCell(l.category)).append(',')
+                append(csvCell(l.platform)).append(',')
+                append(csvCell(l.status)).append(',')
+                append(if (l.cycleSeq > 0) l.cycleSeq.toString() else "").append(',')
+                append(if (l.cycleOrders > 0) l.cycleOrders.toString() else "").append(',')
+                append(if (l.cycleDistanceKm > 0.0 || l.category == "사이클") String.format(Locale.US, "%.2f", l.cycleDistanceKm) else "").append(',')
+                append(if (l.cycleDurationSec > 0L) l.cycleDurationSec.toString() else "").append(',')
+                append(csvCell(durStr)).append(',')
+                append(csvCell(l.startClock)).append(',')
+                append(csvCell(l.endClock)).append(',')
+                append(if (l.nextAnchored) "Y" else "").append(',')
+                append(csvCell(l.message)).append('\n')
+            }
+        }
+    }
+
+    private fun formatDurSec(sec: Long): String {
+        if (sec <= 0L) return ""
+        val h = sec / 3600L
+        val m = (sec % 3600L) / 60L
+        val s = sec % 60L
+        return when {
+            h > 0L && m > 0L -> "${h}시간 ${m}분"
+            h > 0L -> "${h}시간"
+            m > 0L && s > 0L -> "${m}분 ${s}초"
+            m > 0L -> "${m}분"
+            else -> "${s}초"
+        }
+    }
+
     private fun csvCell(v: String): String {
         val safe = if (v.startsWith("=") || v.startsWith("+") || v.startsWith("-") || v.startsWith("@")) {
             "'$v"

@@ -197,6 +197,14 @@ class MainActivity : AppCompatActivity() {
             importCameraCsvFromUri(uri)
         }
 
+    private val createActivityCsvLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri: Uri? ->
+            uri ?: return@registerForActivityResult
+            exportActivityLogsCsvToUri(uri)
+        }
+
+    private var selectedLogFilter: String = ""
+
     // 배달·주유 설정 UI
     private lateinit var loginContainer: LinearLayout
     private lateinit var dashboardContainer: LinearLayout
@@ -212,8 +220,13 @@ class MainActivity : AppCompatActivity() {
     private var updatingVehicleUi = false
 
     // 로그 / 덤프 UI
+    private lateinit var txtLogsCycleSummary: TextView
     private lateinit var txtLogsQueueInfo: TextView
     private lateinit var txtSyncLogs: TextView
+    private lateinit var btnLogFilterAll: Button
+    private lateinit var btnLogFilterCycle: Button
+    private lateinit var btnLogFilterRide: Button
+    private lateinit var btnLogFilterSync: Button
     private lateinit var txtA11yStatus: TextView
     private lateinit var txtA11yDump: TextView
     private lateinit var chkDiagMode: CheckBox
@@ -384,8 +397,13 @@ class MainActivity : AppCompatActivity() {
         txtQueueStatus = findViewById(R.id.txt_queue_status)
         rgVehicleType = findViewById(R.id.rg_vehicle_type)
 
+        txtLogsCycleSummary = findViewById(R.id.txt_logs_cycle_summary)
         txtLogsQueueInfo = findViewById(R.id.txt_logs_queue_info)
         txtSyncLogs = findViewById(R.id.txt_sync_logs)
+        btnLogFilterAll = findViewById(R.id.btn_log_filter_all)
+        btnLogFilterCycle = findViewById(R.id.btn_log_filter_cycle)
+        btnLogFilterRide = findViewById(R.id.btn_log_filter_ride)
+        btnLogFilterSync = findViewById(R.id.btn_log_filter_sync)
         txtA11yStatus = findViewById(R.id.txt_a11y_status)
         txtA11yDump = findViewById(R.id.txt_a11y_dump)
         chkDiagMode = findViewById(R.id.chk_diag_mode)
@@ -548,6 +566,15 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<Button>(R.id.btn_retry_now).setOnClickListener { handleRetryNow() }
         findViewById<Button>(R.id.btn_logs_retry_now).setOnClickListener { handleRetryNow() }
+        findViewById<Button>(R.id.btn_logs_export_csv).setOnClickListener {
+            val ts = SimpleDateFormat("yyyyMMdd_HHmm", Locale.KOREA).format(Date())
+            createActivityCsvLauncher.launch("배달활동로그_$ts.csv")
+        }
+        findViewById<Button>(R.id.btn_logs_open_web).setOnClickListener { openDeliveryWeb() }
+        btnLogFilterAll.setOnClickListener { selectedLogFilter = ""; refreshSyncLogsUi() }
+        btnLogFilterCycle.setOnClickListener { selectedLogFilter = "사이클"; refreshSyncLogsUi() }
+        btnLogFilterRide.setOnClickListener { selectedLogFilter = "운행상태"; refreshSyncLogsUi() }
+        btnLogFilterSync.setOnClickListener { selectedLogFilter = "동기화"; refreshSyncLogsUi() }
         findViewById<Button>(R.id.btn_open_web).setOnClickListener { openDeliveryWeb() }
         findViewById<Button>(R.id.btn_logout).setOnClickListener { handleLogout() }
 
@@ -1993,19 +2020,85 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshSyncLogsUi() {
         val pendingCount = db.pendingCount()
-        val logs = db.listRecentLogs()
+        val allLogs = db.listRecentLogs(category = "", limit = 500)
+        val logs = if (selectedLogFilter.isBlank()) allLogs else db.listRecentLogs(category = selectedLogFilter, limit = 200)
+        val cycles = allLogs.filter { it.category == "사이클" }
+        val cycCount = cycles.size
+        val cycOrders = cycles.sumOf { it.cycleOrders }
+        val cycKm = cycles.sumOf { it.cycleDistanceKm }
+        val cycSec = cycles.sumOf { it.cycleDurationSec }
+        val avgKm = if (cycCount > 0) cycKm / cycCount else 0.0
+        val avgSec = if (cycCount > 0) cycSec / cycCount else 0L
+        val perOrderSec = if (cycOrders > 0) cycSec / cycOrders else 0L
+
         btnOpenSyncLogs.text = if (pendingCount > 0) {
-            "전송 로그 (대기 ${pendingCount}건)"
+            "활동·전송 로그 (대기 ${pendingCount}건)"
         } else {
-            "전송 로그 (${logs.size}건)"
+            "활동·전송 로그 (${allLogs.size}건)"
         }
-        txtLogsQueueInfo.text = "미전송 대기열: ${pendingCount}건 (서버 꺼짐 시 2시간 주기 자동 재전송)"
-        txtSyncLogs.text = if (logs.isEmpty()) {
-            "아직 자동 전송 기록이 없습니다."
+        txtLogsCycleSummary.text = if (cycCount > 0) {
+            "🔄 완료 사이클 ${cycCount}회 (총 ${cycOrders}건 · 평균 ${String.format(Locale.US, "%.1f", cycOrders.toDouble() / cycCount)}건)\n" +
+                "평균 ${String.format(Locale.US, "%.1f", avgKm)}km (누적 ${String.format(Locale.US, "%.1f", cycKm)}km) · 평균 ${formatDurHMS(avgSec)} · 건당 ${formatDurHMS(perOrderSec)}"
         } else {
-            logs.joinToString("\n\n") { entry ->
-                "[${entry.createdAt}] ${entry.category} · ${entry.status}\n${entry.message}"
+            "🔄 완료 사이클 0회 · 운행 시 사이클·운행상태 로그가 웹(📋 활동로그)과 폰에 자동 저장됩니다."
+        }
+        val filterPairs = listOf(
+            btnLogFilterAll to "",
+            btnLogFilterCycle to "사이클",
+            btnLogFilterRide to "운행상태",
+            btnLogFilterSync to "동기화"
+        )
+        for ((btn, key) in filterPairs) {
+            btn.backgroundTintList = ColorStateList.valueOf(
+                Color.parseColor(if (selectedLogFilter == key) "#0284C7" else "#334155")
+            )
+        }
+        txtLogsQueueInfo.text = "보관 ${allLogs.size}건 (최대 1,000건) · 미전송 대기열 ${pendingCount}건 (웹 자동 동기화)"
+        txtSyncLogs.text = if (logs.isEmpty()) {
+            "선택 조건에 해당하는 활동 로그가 없습니다."
+        } else {
+            logs.take(120).joinToString("\n\n") { entry ->
+                val badge = if (entry.category == "사이클" && entry.cycleOrders > 0) {
+                    "🔄 #${entry.cycleSeq} (${entry.cycleOrders}건 · ${String.format(Locale.US, "%.1f", entry.cycleDistanceKm)}km)"
+                } else {
+                    "${entry.category} · ${entry.status}"
+                }
+                "[${entry.createdAt}] $badge\n${entry.message}"
             }
+        }
+    }
+
+    private fun exportActivityLogsCsvToUri(uri: Uri) {
+        val filter = selectedLogFilter
+        ioExecutor.execute {
+            val res = runCatching {
+                val csv = db.buildActivityLogsCsv(filter)
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(csv.toByteArray(Charsets.UTF_8))
+                } ?: error("파일 쓰기 스트림을 열 수 없습니다.")
+            }
+            runOnUiThread {
+                if (res.isSuccess) {
+                    toast("✅ 활동로그 분석용 CSV를 저장했습니다.")
+                } else {
+                    toast("❌ CSV 저장 실패: ${res.exceptionOrNull()?.message}")
+                }
+            }
+        }
+    }
+
+    private fun formatDurHMS(sec: Long): String {
+        val s = sec.coerceAtLeast(0L)
+        if (s <= 0L) return "0초"
+        val h = s / 3600L
+        val m = (s % 3600L) / 60L
+        val rem = s % 60L
+        return when {
+            h > 0L && m > 0L -> "${h}시간 ${m}분"
+            h > 0L -> "${h}시간"
+            m > 0L && rem > 0L -> "${m}분 ${rem}초"
+            m > 0L -> "${m}분"
+            else -> "${rem}초"
         }
     }
 

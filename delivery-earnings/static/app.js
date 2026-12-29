@@ -9,6 +9,9 @@ const state = {
   rideSessions: [],
   rearCameras: [],
   rideInitialized: false,
+  activityLogs: [],
+  activitySummary: null,
+  activityInitialized: false,
   fuelLogs: [],
   fuelSummary: null,
   fuelInitialized: false,
@@ -203,11 +206,13 @@ function switchView(view) {
   el("fuel-view").classList.toggle("hidden", view !== "fuel");
   el("maintenance-view").classList.toggle("hidden", view !== "maintenance");
   el("ride-view")?.classList.toggle("hidden", view !== "ride");
+  el("activity-view")?.classList.toggle("hidden", view !== "activity");
   el("tab-dashboard").classList.toggle("active", view === "dashboard");
   el("tab-calendar").classList.toggle("active", view === "calendar");
   el("tab-fuel").classList.toggle("active", view === "fuel");
   el("tab-maintenance").classList.toggle("active", view === "maintenance");
   el("tab-ride")?.classList.toggle("active", view === "ride");
+  el("tab-activity")?.classList.toggle("active", view === "activity");
   if (view === "calendar") {
     fetchCalendarMonth();
   } else if (view === "fuel") {
@@ -230,6 +235,13 @@ function switchView(view) {
       el("ride-end").value = "";
     }
     fetchRideAndCameras();
+  } else if (view === "activity") {
+    if (!state.activityInitialized) {
+      state.activityInitialized = true;
+      applyActivityPreset("7d");
+    } else {
+      fetchActivityLogs();
+    }
   }
 }
 
@@ -1056,8 +1068,10 @@ function bindEvents() {
   el("tab-fuel").addEventListener("click", () => switchView("fuel"));
   el("tab-maintenance").addEventListener("click", () => switchView("maintenance"));
   el("tab-ride")?.addEventListener("click", () => switchView("ride"));
+  el("tab-activity")?.addEventListener("click", () => switchView("activity"));
   bindFuelEvents();
   bindMaintenanceEvents();
+  bindActivityEvents();
 
   el("cal-prev").addEventListener("click", () => {
     state.calMonth -= 1;
@@ -4946,6 +4960,198 @@ function initAuthShowcase() {
     if (box) {
       box.scrollIntoView({ behavior: "smooth", block: "center" });
       setTimeout(() => el("login-username")?.focus(), 420);
+    }
+  });
+}
+
+// =========================
+// 활동 로그 · 사이클 분석 탭
+// =========================
+
+function fmtDurationHMS(sec) {
+  const s = Math.max(0, Math.round(sec || 0));
+  if (s <= 0) return "0초";
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rem = s % 60;
+  if (h > 0 && m > 0) return `${h}시간 ${m}분`;
+  if (h > 0) return `${h}시간`;
+  if (m > 0 && rem > 0) return `${m}분 ${rem}초`;
+  if (m > 0) return `${m}분`;
+  return `${rem}초`;
+}
+
+function buildActivityQueryString() {
+  const params = new URLSearchParams();
+  const s = el("act-start")?.value?.trim();
+  const e = el("act-end")?.value?.trim();
+  const cat = el("act-category")?.value?.trim();
+  const plat = el("act-platform")?.value?.trim();
+  const q = el("act-search")?.value?.trim();
+  if (s) params.set("start_date", s);
+  if (e) params.set("end_date", e);
+  if (cat) params.set("category", cat);
+  if (plat) params.set("platform", plat);
+  if (q) params.set("search", q);
+  return params.toString();
+}
+
+function applyActivityPreset(preset) {
+  const now = new Date();
+  const todayIso = toIsoDate(now);
+  let start = "";
+  let end = "";
+  if (preset === "today") {
+    start = todayIso;
+    end = todayIso;
+  } else if (preset === "yesterday") {
+    const y = new Date(now);
+    y.setDate(y.getDate() - 1);
+    start = toIsoDate(y);
+    end = start;
+  } else if (preset === "7d") {
+    const d7 = new Date(now);
+    d7.setDate(d7.getDate() - 6);
+    start = toIsoDate(d7);
+    end = todayIso;
+  } else if (preset === "month") {
+    start = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
+    end = todayIso;
+  }
+  if (el("act-start")) el("act-start").value = start;
+  if (el("act-end")) el("act-end").value = end;
+  document.querySelectorAll(".act-preset-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.actPreset === preset);
+  });
+  fetchActivityLogs();
+}
+
+async function fetchActivityLogs() {
+  const qs = buildActivityQueryString();
+  const url = qs ? `/api/activity-logs?${qs}` : "/api/activity-logs";
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return;
+    const data = await res.json();
+    state.activityLogs = data.items || [];
+    state.activitySummary = data.summary || {};
+    renderActivityLogs();
+  } catch (err) {
+    console.error("fetchActivityLogs error", err);
+  }
+}
+
+function renderActivityLogs() {
+  const items = state.activityLogs || [];
+  const sum = state.activitySummary || {};
+
+  const cycCount = Number(sum.cycle_count || 0);
+  const cycOrders = Number(sum.cycle_total_orders || 0);
+  const avgOrders = Number(sum.avg_orders_per_cycle || 0);
+  const avgKm = Number(sum.avg_cycle_km || 0);
+  const totKm = Number(sum.cycle_total_km || 0);
+  const avgSec = Number(sum.avg_cycle_sec || 0);
+  const perOrderSec = Number(sum.avg_sec_per_order || 0);
+
+  if (el("act-kpi-cycles")) el("act-kpi-cycles").textContent = `${cycCount}회`;
+  if (el("act-kpi-cycles-sub")) {
+    el("act-kpi-cycles-sub").textContent = `총 ${cycOrders}건 · 평균 ${avgOrders.toFixed(1)}건/사이클`;
+  }
+  if (el("act-kpi-avg-km")) el("act-kpi-avg-km").textContent = `${avgKm.toFixed(1)} km`;
+  if (el("act-kpi-total-km")) el("act-kpi-total-km").textContent = `누적 총 ${totKm.toFixed(1)} km`;
+  if (el("act-kpi-avg-dur")) el("act-kpi-avg-dur").textContent = avgSec > 0 ? fmtDurationHMS(avgSec) : "0분";
+  if (el("act-kpi-per-order")) {
+    el("act-kpi-per-order").textContent = perOrderSec > 0 ? `건당 평균 ${fmtDurationHMS(perOrderSec)}` : "사이클 데이터 누적 시 산출";
+  }
+  if (el("act-kpi-total")) el("act-kpi-total").textContent = `${items.length}건`;
+  if (el("act-table-count")) el("act-table-count").textContent = `총 ${items.length}건`;
+
+  const tbody = el("act-tbody");
+  if (!tbody) return;
+  if (!items.length) {
+    tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">조회된 활동 로그가 없습니다. 모바일 앱 운행 시 사이클·운행상태·수집 로그가 자동 동기화됩니다.</td></tr>`;
+    return;
+  }
+
+  const catColor = (cat) => {
+    switch (cat) {
+      case "사이클": return "#0284c7";
+      case "운행상태": return "#059669";
+      case "배달화면": return "#2563eb";
+      case "미션화면": return "#d97706";
+      case "주유": return "#ea580c";
+      case "메모": return "#7c3aed";
+      default: return "#475569";
+    }
+  };
+
+  tbody.innerHTML = items.map((item) => {
+    const metricHtml = item.category === "사이클"
+      ? `<strong>#${item.cycle_seq || "-"} · ${item.cycle_orders || 0}건</strong> · ${Number(item.cycle_distance_km || 0).toFixed(1)}km · ${fmtDurationHMS(item.cycle_duration_sec || 0)}${item.start_clock ? ` <span class="muted">(${escapeHtml(item.start_clock)}~${escapeHtml(item.end_clock)})</span>` : ""}${item.next_anchored ? ` <span class="badge" style="background:#0891b2;color:#fff;">후속콜</span>` : ""}`
+      : `<span class="muted">${escapeHtml(item.status || "ok")}</span>`;
+    return `
+      <tr>
+        <td style="white-space:nowrap;">${escapeHtml(item.occurred_at || item.work_date || "")}</td>
+        <td><span class="badge" style="background:${catColor(item.category)};color:#fff;">${escapeHtml(item.category || "기타")}</span></td>
+        <td>${escapeHtml(item.platform || "-")}</td>
+        <td>${metricHtml}</td>
+        <td>${escapeHtml(item.message || "")}</td>
+        <td class="actions-col">
+          <button type="button" class="btn btn-sm btn-ghost act-del-btn" data-act-id="${item.id}">삭제</button>
+        </td>
+      </tr>
+    `;
+  }).join("");
+}
+
+function bindActivityEvents() {
+  document.querySelectorAll(".act-preset-btn").forEach((btn) => {
+    btn.addEventListener("click", () => applyActivityPreset(btn.dataset.actPreset));
+  });
+  el("btn-act-filter")?.addEventListener("click", () => {
+    document.querySelectorAll(".act-preset-btn").forEach((b) => b.classList.remove("active"));
+    fetchActivityLogs();
+  });
+  el("act-category")?.addEventListener("change", fetchActivityLogs);
+  el("act-platform")?.addEventListener("change", fetchActivityLogs);
+  el("act-search")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      fetchActivityLogs();
+    }
+  });
+  el("btn-act-export-csv")?.addEventListener("click", () => {
+    const qs = buildActivityQueryString();
+    const url = qs ? `/api/activity-logs/export/csv?${qs}` : "/api/activity-logs/export/csv";
+    window.location.href = url;
+  });
+  el("btn-act-add-memo")?.addEventListener("click", async () => {
+    const text = prompt("분석용 메모 로그를 입력하세요 (예: 점심 피크 다율동 대기 효율 좋음)");
+    if (!text || !text.trim()) return;
+    const res = await fetch("/api/activity-logs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Requested-With": "fetch" },
+      body: JSON.stringify({ category: "메모", status: "ok", message: text.trim() }),
+    });
+    if (res.ok) {
+      showToast("메모 로그를 저장했습니다.");
+      fetchActivityLogs();
+    } else {
+      showToast("메모 저장에 실패했습니다.");
+    }
+  });
+  el("act-tbody")?.addEventListener("click", async (ev) => {
+    const btn = ev.target.closest(".act-del-btn");
+    if (!btn) return;
+    const id = btn.dataset.actId;
+    if (!id || !confirm("이 활동 로그를 삭제할까요?")) return;
+    const res = await fetch(`/api/activity-logs/${id}`, {
+      method: "DELETE",
+      headers: { "X-Requested-With": "fetch" },
+    });
+    if (res.ok) {
+      showToast("활동 로그를 삭제했습니다.");
+      fetchActivityLogs();
     }
   });
 }

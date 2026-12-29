@@ -181,6 +181,14 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2026-12-29 #127] 활동 로그 · 사이클 분석 시스템 구축 (웹 `📋 활동로그` 탭 · 로컬/웹 연동 앱 보관 확장·필터·CSV·웹 자동 동기화 · `v2.1.42` / `v1.7.42`)
+- **변경 파일**: `delivery-earnings/{src/{models.rs,db.rs,handlers.rs,main.rs},static/{index.html,app.js},README.md}`, `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{LocalLedgerDb.kt,LocalAccessibilityService.kt,BackupManager.kt,MainActivity.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/res/layout/activity_main.xml,src/main/java/cloud/yhlee/rider/{QueueDbHelper.kt,RiderAccessibilityService.kt,MainActivity.kt}},README.md}`, `webmail/README.md`
+- **내용**:
+  - **웹 (`delivery.yhlee.cloud`)**: `activity_logs` 테이블(구조화 사이클 지표 + SHA-256 중복 방지), `POST /api/webhook/activity-logs`, `GET/POST /api/activity-logs`, `DELETE /api/activity-logs/:id`, `GET /api/activity-logs/export/csv` 추가 및 상단 **`📋 활동로그`** 탭(기간 프리셋·구분/플랫폼/검색 필터·사이클 KPI 4종·메모 기록·CSV 다운로드) 신설(`?v=20261229a`).
+  - **로컬 앱 (`v2.1.42`)**: `activity_logs` 스키마 `v5` 구조화 및 보관 한도 `80 → 3,000건` 확장, `로그` 탭에 사이클 분석 요약 카드·카테고리 필터·메모 기록·분석용 CSV 저장 추가.
+  - **웹 연동 앱 (`v1.7.42`)**: `sync_logs` 스키마 `v3` 구조화 및 보관 한도 `40 → 1,000건` 확장, `사이클`/`운행상태` 로그를 `POST /api/webhook/activity-logs`로 웹에 자동 동기화(오프라인 대기열 지원), 로그 화면에 사이클 요약·카테고리 필터·CSV 저장·웹 분석 바로가기 추가.
+- **검증**: `docker compose up -d --build delivery-earnings`(`cargo test --release` 포함) + 실서버 `activity_logs` API·HTML 검증, OPSEC 스캔 후 `main` 푸시 및 GitHub Actions(`.github/workflows/android-release.yml`) 서명 APK 빌드·게시·무결성 확인 완료.
+
 ### [2026-12-29 #126] 단속 DB·CSV 메뉴 중복 정리, 로컬 DB 중복 자동 제거 및 단속 경고 거리 `100m` 추가 (`v2.1.41` · `v1.7.41`)
 - **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/res/layout/activity_main.xml,src/main/java/cloud/yhlee/ledger/{MainActivity.kt,LocalLedgerDb.kt,RearCameraNavEngine.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{MainActivity.kt,QueueDbHelper.kt,RearCameraNavEngine.kt}},README.md}`, `webmail/README.md`
 - **내용**: 양쪽 앱 `단속 DB · CSV · 음성` 팝업(`showCameraHubDialog`)에서 바깥 `⚙️ 설정` 화면과 중복되던 오버레이·HUD·팝업 설정·미리보기 5개 항목을 정리하고, 로컬 SQLite 단속 지점 중복 자동 정리(`deduplicateRearCameras`, 반대편 차선 방향 쌍은 보존)를 동기화·목록 진입 시 자동 적용. 후면단속 경고 거리 순환에 **`100m`** (`100/200/300/500m`)를 추가하고 `RearCameraNavEngine`에서 `alertRadiusM <= 150` 시 속도 가변 확장 없이 100m 기준 정확 발동 및 근접 2차 경고(65m 이하·1차와 3초 이상 분리)로 충돌을 방지.

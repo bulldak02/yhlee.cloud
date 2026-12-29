@@ -1886,7 +1886,12 @@ class LocalAccessibilityService : AccessibilityService() {
     private fun logPhaseChange(platformLabel: String, message: String) {
         executor.execute {
             runCatching {
-                LocalLedgerDb(applicationContext).addLog("운행상태", "ok", "$platformLabel: $message")
+                LocalLedgerDb(applicationContext).addLog(
+                    category = "운행상태",
+                    status = "ok",
+                    message = "$platformLabel: $message",
+                    platform = platformLabel
+                )
             }
         }
     }
@@ -1902,7 +1907,8 @@ class LocalAccessibilityService : AccessibilityService() {
     ) {
         val endClock = SimpleDateFormat("HH:mm", Locale.KOREA).format(Date())
         val fromClock = startClock.ifBlank { endClock }
-        val kmText = String.format(Locale.US, "%.1fkm", cycleDistanceKm.coerceAtLeast(0.0))
+        val kmSafe = cycleDistanceKm.coerceAtLeast(0.0)
+        val kmText = String.format(Locale.US, "%.1fkm", kmSafe)
         val durSec = cycleDurationSec.coerceAtLeast(0L)
         val h = durSec / 3600L
         val m = (durSec % 3600L) / 60L
@@ -1918,7 +1924,19 @@ class LocalAccessibilityService : AccessibilityService() {
         val msg = "$platformLabel: 사이클 #$cycleSeq 완료 (${cycleOrders}건) · $fromClock~$endClock · $kmText · $durText$nextTag"
         executor.execute {
             runCatching {
-                LocalLedgerDb(applicationContext).addLog("사이클", "ok", msg)
+                LocalLedgerDb(applicationContext).addLog(
+                    category = "사이클",
+                    status = "ok",
+                    message = msg,
+                    platform = platformLabel,
+                    cycleSeq = cycleSeq,
+                    cycleOrders = cycleOrders,
+                    cycleDistanceKm = kmSafe,
+                    cycleDurationSec = durSec,
+                    startClock = fromClock,
+                    endClock = endClock,
+                    nextAnchored = nextAnchored
+                )
             }
         }
     }

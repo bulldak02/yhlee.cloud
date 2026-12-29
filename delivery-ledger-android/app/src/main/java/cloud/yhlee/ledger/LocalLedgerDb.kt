@@ -53,7 +53,15 @@ data class ActivityLogEntry(
     val category: String,
     val status: String,
     val message: String,
-    val occurredAt: String
+    val occurredAt: String,
+    val platform: String = "",
+    val cycleSeq: Int = 0,
+    val cycleOrders: Int = 0,
+    val cycleDistanceKm: Double = 0.0,
+    val cycleDurationSec: Long = 0L,
+    val startClock: String = "",
+    val endClock: String = "",
+    val nextAnchored: Boolean = false
 )
 
 data class RideSessionRecord(
@@ -167,10 +175,20 @@ class LocalLedgerDb(context: Context) : SQLiteOpenHelper(context.applicationCont
                 category TEXT NOT NULL,
                 status TEXT NOT NULL,
                 message TEXT NOT NULL,
-                occurred_at TEXT NOT NULL
+                occurred_at TEXT NOT NULL,
+                platform TEXT NOT NULL DEFAULT '',
+                cycle_seq INTEGER NOT NULL DEFAULT 0,
+                cycle_orders INTEGER NOT NULL DEFAULT 0,
+                cycle_distance_km REAL NOT NULL DEFAULT 0,
+                cycle_duration_sec INTEGER NOT NULL DEFAULT 0,
+                start_clock TEXT NOT NULL DEFAULT '',
+                end_clock TEXT NOT NULL DEFAULT '',
+                next_anchored INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_activity_logs_time ON activity_logs(occurred_at)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_activity_logs_cat ON activity_logs(category)")
 
         createMissionClaimsTable(db)
         createMaintenanceTable(db)
@@ -187,6 +205,27 @@ class LocalLedgerDb(context: Context) : SQLiteOpenHelper(context.applicationCont
         if (oldVersion < 4) {
             createRideAndCameraTables(db)
         }
+        if (oldVersion < 5) {
+            upgradeActivityLogsTable(db)
+        }
+    }
+
+    private fun upgradeActivityLogsTable(db: SQLiteDatabase) {
+        val alters = listOf(
+            "ALTER TABLE activity_logs ADD COLUMN platform TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE activity_logs ADD COLUMN cycle_seq INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE activity_logs ADD COLUMN cycle_orders INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE activity_logs ADD COLUMN cycle_distance_km REAL NOT NULL DEFAULT 0",
+            "ALTER TABLE activity_logs ADD COLUMN cycle_duration_sec INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE activity_logs ADD COLUMN start_clock TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE activity_logs ADD COLUMN end_clock TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE activity_logs ADD COLUMN next_anchored INTEGER NOT NULL DEFAULT 0"
+        )
+        for (sql in alters) {
+            runCatching { db.execSQL(sql) }
+        }
+        runCatching { db.execSQL("CREATE INDEX IF NOT EXISTS idx_activity_logs_time ON activity_logs(occurred_at)") }
+        runCatching { db.execSQL("CREATE INDEX IF NOT EXISTS idx_activity_logs_cat ON activity_logs(category)") }
     }
 
     private fun createRideAndCameraTables(db: SQLiteDatabase) {
@@ -1006,38 +1045,108 @@ class LocalLedgerDb(context: Context) : SQLiteOpenHelper(context.applicationCont
         }
     }
 
-    fun addLog(category: String, status: String, message: String, occurredAt: String = nowText()) {
+    fun addLog(
+        category: String,
+        status: String,
+        message: String,
+        occurredAt: String = nowText(),
+        platform: String = "",
+        cycleSeq: Int = 0,
+        cycleOrders: Int = 0,
+        cycleDistanceKm: Double = 0.0,
+        cycleDurationSec: Long = 0L,
+        startClock: String = "",
+        endClock: String = "",
+        nextAnchored: Boolean = false
+    ) {
         val db = writableDatabase
         val cv = ContentValues().apply {
-            put("category", category)
-            put("status", status)
-            put("message", message.take(240))
+            put("category", category.trim().ifBlank { "기타" }.take(24))
+            put("status", status.trim().ifBlank { "ok" }.take(24))
+            put("message", message.take(320))
             put("occurred_at", occurredAt)
+            put("platform", platform.trim().take(24))
+            put("cycle_seq", cycleSeq.coerceAtLeast(0))
+            put("cycle_orders", cycleOrders.coerceAtLeast(0))
+            put("cycle_distance_km", if (cycleDistanceKm.isFinite() && cycleDistanceKm >= 0.0) cycleDistanceKm else 0.0)
+            put("cycle_duration_sec", cycleDurationSec.coerceAtLeast(0L))
+            put("start_clock", startClock.trim().take(12))
+            put("end_clock", endClock.trim().take(12))
+            put("next_anchored", if (nextAnchored) 1 else 0)
         }
         db.insert("activity_logs", null, cv)
-        db.execSQL("DELETE FROM activity_logs WHERE id NOT IN (SELECT id FROM activity_logs ORDER BY id DESC LIMIT 80)")
+        db.execSQL("DELETE FROM activity_logs WHERE id NOT IN (SELECT id FROM activity_logs ORDER BY id DESC LIMIT 3000)")
     }
 
-    fun getRecentLogs(limit: Int = 40): List<ActivityLogEntry> {
+    fun getRecentLogs(limit: Int = 100): List<ActivityLogEntry> =
+        listActivityLogs(startDate = null, endDate = null, category = "", limit = limit)
+
+    fun listActivityLogs(
+        startDate: String?,
+        endDate: String?,
+        category: String = "",
+        limit: Int = 500
+    ): List<ActivityLogEntry> {
         val out = ArrayList<ActivityLogEntry>()
+        val clauses = ArrayList<String>()
+        val args = ArrayList<String>()
+        if (!startDate.isNullOrBlank()) {
+            clauses.add("substr(occurred_at, 1, 10) >= ?")
+            args.add(startDate)
+        }
+        if (!endDate.isNullOrBlank()) {
+            clauses.add("substr(occurred_at, 1, 10) <= ?")
+            args.add(endDate)
+        }
+        when (category.trim()) {
+            "", "all" -> Unit
+            "수익·주유" -> {
+                clauses.add("category IN ('배달화면','미션화면','미션수동','주유','정비')")
+            }
+            else -> {
+                clauses.add("category = ?")
+                args.add(category.trim())
+            }
+        }
+        val where = if (clauses.isEmpty()) "" else "WHERE " + clauses.joinToString(" AND ")
+        args.add(limit.coerceIn(1, 3000).toString())
         readableDatabase.rawQuery(
-            "SELECT id, category, status, message, occurred_at FROM activity_logs ORDER BY id DESC LIMIT ?",
-            arrayOf(limit.toString())
+            """
+            SELECT id, category, status, message, occurred_at, platform,
+                   cycle_seq, cycle_orders, cycle_distance_km, cycle_duration_sec,
+                   start_clock, end_clock, next_anchored
+            FROM activity_logs
+            $where
+            ORDER BY occurred_at DESC, id DESC
+            LIMIT ?
+            """.trimIndent(),
+            args.toTypedArray()
         ).use { c ->
             while (c.moveToNext()) {
                 out.add(
                     ActivityLogEntry(
                         id = c.getLong(0),
-                        category = c.getString(1),
-                        status = c.getString(2),
-                        message = c.getString(3),
-                        occurredAt = c.getString(4)
+                        category = c.getString(1).orEmpty(),
+                        status = c.getString(2).orEmpty(),
+                        message = c.getString(3).orEmpty(),
+                        occurredAt = c.getString(4).orEmpty(),
+                        platform = c.getString(5).orEmpty(),
+                        cycleSeq = c.getInt(6),
+                        cycleOrders = c.getInt(7),
+                        cycleDistanceKm = c.getDouble(8),
+                        cycleDurationSec = c.getLong(9),
+                        startClock = c.getString(10).orEmpty(),
+                        endClock = c.getString(11).orEmpty(),
+                        nextAnchored = c.getInt(12) != 0
                     )
                 )
             }
         }
         return out
     }
+
+    fun deleteActivityLog(id: Long): Int =
+        writableDatabase.delete("activity_logs", "id = ?", arrayOf(id.toString()))
 
     fun clearLogs() {
         writableDatabase.delete("activity_logs", null, null)
@@ -1333,7 +1442,7 @@ class LocalLedgerDb(context: Context) : SQLiteOpenHelper(context.applicationCont
 
     companion object {
         private const val DB_NAME = "delivery_ledger.db"
-        private const val DB_VERSION = 4
+        private const val DB_VERSION = 5
 
         fun nowText(): String =
             SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.KOREA).format(Date())
