@@ -142,15 +142,19 @@ jobs:
         if: steps.mode.outputs.signed == 'true' && (vars.PUBLISH_TUBE_GITHUB_RELEASE == 'true' || inputs.publish_release == true)
         env:
           GH_TOKEN: ${{ github.token }}
+          REL_VERSION: ${{ steps.verify.outputs.version }}
+          REL_VCODE: ${{ steps.verify.outputs.vcode }}
+          REL_APK: ${{ steps.verify.outputs.apk_file }}
+          REL_EXTRACTOR: ${{ steps.verify.outputs.extractor }}
+          REL_SHA256: ${{ steps.verify.outputs.sha256 }}
         run: |
           set -euo pipefail
-          TAG="yhtube-v${{ steps.verify.outputs.version }}"
-          APK="${{ steps.verify.outputs.apk_file }}"
-          NOTES="YhTube v${{ steps.verify.outputs.version }} (code ${{ steps.verify.outputs.vcode }}) · NewPipeExtractor \`${{ steps.verify.outputs.extractor }}\` · SHA-256: \`${{ steps.verify.outputs.sha256 }}\`"
-          gh release create "$TAG" "$APK" \
-            --title "YhTube v${{ steps.verify.outputs.version }}" \
+          TAG="yhtube-v${REL_VERSION}"
+          NOTES="YhTube v${REL_VERSION} (code ${REL_VCODE}) · NewPipeExtractor \`${REL_EXTRACTOR}\` · SHA-256: \`${REL_SHA256}\`"
+          gh release create "$TAG" "$REL_APK" \
+            --title "YhTube v${REL_VERSION}" \
             --notes "$NOTES" 2>/dev/null || \
-          gh release upload "$TAG" "$APK" --clobber
+          gh release upload "$TAG" "$REL_APK" --clobber
 
       - name: Cleanup sensitive build files
         if: always()

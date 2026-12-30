@@ -11,7 +11,8 @@ description: yhlee.cloud 공개 GitHub 저장소 보안·개인정보 보호 및
 - **시크릿·자격증명**: 모든 `.env` (`**/.env`, `**/.env.*`, 단 `.env.example` 제외), API 키(`GEMINI_API_KEY`, `VWORLD_API_KEY` 등), `SSO_INTERNAL_SECRET`, `SECRET_KEY`, `APK_DEPLOY_TOKEN`, `RSPAMD_CONTROLLER_PASSWORD`, 비밀번호 해시(`{SHA512-CRYPT}`, PBKDF2), `webmail/rspamd/local.d/worker-controller.inc`, `webmail/initial_users.txt`
 - **서명 키·인증서**: `*.keystore`, `*.jks`, `.keystore_pass`, `keystore.properties`, `local.properties`, `*.pem`, `*.key`, `*.crt`, `*.p12`, `*.pfx`
 - **운영 데이터·개인정보**: `**/data/`, `*.db*`, `*.sqlite*`, `**/dovecot-users`, `**/pending-users.json`, `**/user-profiles.json`, `**/push-tokens.json`, `**/read-receipts.json`, `**/backup/`, `*.log`, `*.plist`
-- **빌드 산출물·대용량/개인 파일**: `*.apk`, `delivery-rider-android/out/`, `delivery-ledger-android/out/`, `arcade-web/roms/`, `arcade-web/roms-external/`, `arcade-web/media/`, `docker_http/htdocs/files/*.pdf`, 루트 `/*.txt`, `discord-bot/`, `mac-migration/`
+- **빌드 산출물·대용량/개인 파일**: `*.apk`, `delivery-rider-android/out/`, `delivery-ledger-android/out/`, `tube-player-android/out/`, `arcade-web/roms/`, `arcade-web/roms-external/`, `arcade-web/media/`, `docker_http/htdocs/files/*.pdf`, 루트 `/*.txt`, `discord-bot/`, `mac-migration/`
+- **웹 컨테이너 마운트 주의**: `tube-player-android/out/`은 `tube-web` 컨테이너(`/app/apk:ro`)에 마운트되므로 `out/` 내부에 `release.keystore`나 `.keystore_pass`를 절대 남기지 않습니다.
 
 ## 2. 문서·HTML·설정에 남기지 말아야 할 정보 (마스킹 규칙)
 - **로컬 OS 계정명·절대경로 금지**: 코드·HTML·`README.md`·`docker-compose.yml`에 개인 홈 경로(`/Users/<계정명>/...`, `C:\Users\...`, `E:\...`)나 외장 드라이브 경로(`/Volumes/...`)를 직접 쓰지 말고 `<project-root>`, `<external-ssd>`, `<local-docs>` 또는 상대 경로를 사용합니다.

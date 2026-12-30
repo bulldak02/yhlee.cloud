@@ -36,12 +36,17 @@ RELEASE_TAG_PREFIX = "yhtube-v"
 RELEASE_CACHE_TTL_SECS = 300
 SESSION_TTL_SECS = 7 * 24 * 3600
 SSO_STATE_TTL_SECS = 300
-SESSION_COOKIE = "tube_session"
-SSO_STATE_COOKIE = "tube_sso_state"
+SESSION_COOKIE = "__Host-tube_session"
+SSO_STATE_COOKIE = "__Host-tube_sso_state"
+LEGACY_SESSION_COOKIE = "tube_session"
+ALLOWED_DOWNLOAD_PREFIX = "https://github.com/bulldak02/yhlee.cloud/releases/download/"
+MANUAL_REFRESH_COOLDOWN_SECS = 15
+SESSION_COOKIE_SECURE = os.environ.get("SESSION_COOKIE_SECURE", "1") == "1"
 
 _release_lock = threading.Lock()
 _release_cache = {"fetched_at": 0.0, "releases": []}
 _download_lock = threading.Lock()
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def sha256_hex(data: bytes) -> str:
@@ -106,25 +111,30 @@ def is_https_request() -> bool:
 
 
 def set_cookie_secure(resp: Response, name: str, value: str, max_age: int) -> None:
+    use_secure = SESSION_COOKIE_SECURE or is_https_request()
     resp.set_cookie(
         name,
         value,
         max_age=max_age,
         httponly=True,
-        secure=is_https_request(),
+        secure=use_secure,
         samesite="Lax",
         path="/",
     )
 
 
 def verify_same_origin() -> bool:
+    if request.headers.get("X-Requested-With", "").strip().lower() != "fetch":
+        return False
     sec_fetch = request.headers.get("Sec-Fetch-Site", "").lower()
-    if sec_fetch in ("cross-site",):
+    if sec_fetch and sec_fetch not in ("same-origin", "none"):
         return False
     origin = request.headers.get("Origin", "").rstrip("/")
-    if origin and origin != PUBLIC_ORIGIN:
-        return False
-    return True
+    if origin:
+        if origin != PUBLIC_ORIGIN:
+            return False
+        return True
+    return sec_fetch == "same-origin"
 
 
 def create_session(user: dict) -> str:
@@ -328,9 +338,12 @@ def ensure_cached_apk(rel: dict) -> Path:
     cached_path = APK_CACHE_DIR / f"{safe_tag}.apk"
 
     with _download_lock:
+        expected_sha = str(rel.get("sha256", "")).strip().lower()
+        if not _SHA256_RE.match(expected_sha):
+            raise ValueError("Missing or invalid expected SHA-256")
+
         if cached_path.is_file() and cached_path.stat().st_size > 100_000:
-            expected_sha = rel.get("sha256", "")
-            if not expected_sha or sha256_file(cached_path) == expected_sha:
+            if hmac.compare_digest(sha256_file(cached_path), expected_sha):
                 return cached_path
             cached_path.unlink(missing_ok=True)
 
@@ -340,29 +353,44 @@ def ensure_cached_apk(rel: dict) -> Path:
             old = existing.pop(0)
             old.unlink(missing_ok=True)
 
-        url = rel.get("_download_url", "")
-        if not url.startswith("https://github.com/"):
+        url = str(rel.get("_download_url", "")).strip()
+        if not url.startswith(ALLOWED_DOWNLOAD_PREFIX):
             raise ValueError("Untrusted download origin")
 
-        tmp_path = APK_CACHE_DIR / f"{safe_tag}.apk.part"
+        tmp_path = APK_CACHE_DIR / f"{safe_tag}.{os.getpid()}.{secrets.token_hex(4)}.part"
         req = urllib.request.Request(url, headers={"User-Agent": "YhTube-Portal/1.0"})
         h = hashlib.sha256()
-        with urllib.request.urlopen(req, timeout=60) as resp, tmp_path.open("wb") as out:
-            while True:
-                chunk = resp.read(65536)
-                if not chunk:
-                    break
-                out.write(chunk)
-                h.update(chunk)
+        first_bytes = bytearray()
+        has_sig_block = False
+        sig_tail = b""
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp, tmp_path.open("wb") as out:
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    if len(first_bytes) < 4:
+                        first_bytes.extend(chunk[: 4 - len(first_bytes)])
+                    if not has_sig_block:
+                        window = sig_tail + chunk
+                        if b"APK Sig Block 42" in window:
+                            has_sig_block = True
+                        sig_tail = window[-32:]
+                    out.write(chunk)
+                    h.update(chunk)
 
-        actual_sha = h.hexdigest()
-        expected_sha = rel.get("sha256", "")
-        if expected_sha and actual_sha != expected_sha:
+            if bytes(first_bytes) != b"PK\x03\x04" or not has_sig_block:
+                raise ValueError("Invalid signed APK payload")
+
+            actual_sha = h.hexdigest()
+            if not hmac.compare_digest(actual_sha, expected_sha):
+                raise ValueError("SHA-256 verification failed")
+
+            tmp_path.replace(cached_path)
+            return cached_path
+        except Exception:
             tmp_path.unlink(missing_ok=True)
-            raise ValueError("SHA-256 verification failed")
-
-        tmp_path.replace(cached_path)
-        return cached_path
+            raise
 
 
 # ---- Routes ----
@@ -420,7 +448,15 @@ def api_me():
 
 @app.route("/api/release")
 def api_release():
-    force = request.args.get("refresh") == "1"
+    want_refresh = request.args.get("refresh") == "1"
+    force = False
+    if want_refresh:
+        user = get_current_user()
+        if user and user.get("role") == "admin":
+            with _release_lock:
+                elapsed = time.time() - _release_cache["fetched_at"]
+            if elapsed >= MANUAL_REFRESH_COOLDOWN_SECS:
+                force = True
     releases = get_releases(force=force)
     latest = sanitize_release_public(releases[0]) if releases else None
     history = [sanitize_release_public(r) for r in releases[:10]]
@@ -504,6 +540,7 @@ def api_logout():
     delete_current_session()
     resp = make_response(jsonify({"logged_out": True}))
     set_cookie_secure(resp, SESSION_COOKIE, "", 0)
+    set_cookie_secure(resp, LEGACY_SESSION_COOKIE, "", 0)
     return resp
 
 

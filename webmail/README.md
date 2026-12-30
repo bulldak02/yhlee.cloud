@@ -181,6 +181,17 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2026-12-30 #139] `YhTube`(`tube-player-android`) 및 `tube-web`(`tube.yhlee.cloud`) 보안 점검·하드닝 패치
+- **변경 파일**: `tube-web/{.dockerignore,app/{app.py,static/{app.js,index.html}}}`, `tube-player-android/{Dockerfile,README.md,app/src/main/java/cloud/yhlee/tube/data/AppUpdater.kt}`, `.github/workflows/tube-player-android.yml`, `AGENTS.md`, `webmail/README.md`
+- **점검 결과**:
+  - `tube-player-android/`(커밋 `7c7ca3a`~`30a9925`) 및 `tube-web/`(커밋 `7ffffed`~`397570a`)·GitHub Releases·빌드 APK 내부 전수 점검 결과 **API 키·시크릿·서명 키·개인정보·로컬 경로/IP 유출 0건** 확인.
+- **조치 내용**:
+  - **서명 키 웹 컨테이너 마운트 제거**: `tube-player-android/out/release.keystore`(중복본) 삭제(`tube-player-android/release.keystore` 원본 `0600` 유지) 및 `tube-player-android/Dockerfile` 기본 `export` 스테이지에서 `release.keystore` 복사 제거(최초 키 생성 시에만 `--target export-keystore` 사용). `AGENTS.md` 및 `tube-player-android/README.md`에 `out/` 키스토어 미보관 규칙 반영.
+  - **`tube-web` 보안 하드닝**: 세션/상태 쿠키를 `__Host-tube_session`·`__Host-tube_sso_state`(`Secure; HttpOnly; SameSite=Lax`)로 격상, `POST /api/auth/logout`에 `X-Requested-With: fetch` + `Origin`/`Sec-Fetch-Site` 엄격 CSRF 검증 적용(`app.js?v=20261230c`), `GET /api/release?refresh=1` 캐시 강제 갱신을 관리자 세션+15초 쿨다운으로 제한(미인증 GitHub API 레이트리밋 고갈 방지), APK 캐싱 시 `https://github.com/bulldak02/yhlee.cloud/releases/download/` 출처 고정·Fail-Closed SHA-256·`PK\x03\x04`/`APK Sig Block 42` 검증 및 워커별 고유 임시 파일 적용, `tube-web/.dockerignore` 추가.
+  - **`AppUpdater.kt` 보안 강화**: 64자리 SHA-256 필수 검증(Fail-Closed), 다운로드 출처 고정(`https://github.com/bulldak02/yhlee.cloud/releases/download/`), `followSslRedirects(false)` + HTTPS 최종 URL 확인, 파일명 경로 탐색 차단(`canonicalFile` 검증), ZIP/`APK Sig Block 42` 서명 블록 검사 추가(기존 문구 수정분 보존).
+  - **CI 워크플로 정리**: `.github/workflows/tube-player-android.yml`의 GitHub Releases 게시 단계 출력 변수를 `env:`로 안전 전달하도록 개선.
+- **검증**: `py_compile`/`node --check`, `tube-web:arm64` 재빌드·기동, 컨테이너 `/app/apk` 내 `release.keystore` 부재 확인, 라이브 `https://tube.yhlee.cloud/` `200`, 미인증 `/api/download/latest` `401`, 로그아웃 무헤더/교차출처 `403`·동일출처 `200`, SSO 로그인 `__Host-tube_sso_state` 쿠키(`Secure; HttpOnly`) 발급 확인.
+
 ### [2026-12-30 #138] `tube.yhlee.cloud` Google Play 프로텍트 해제 & 갤럭시 설치 차단 상세 시각 가이드 추가 (`?v=20261230d`)
 - **변경 파일**: `tube-web/app/{app.py,static/{index.html,styles.css,img/play-protect-{quick,step1,step2,step3}.svg}}`, `webmail/README.md`
 - **내용**: APK 최초 설치 시 발생하는 Google Play 프로텍트 차단 해결 가이드 섹션(`#play-protect`)과 한국어 Android 화면 도식 SVG 4종(`방법 A: 세부정보 더보기 → 무시하고 설치`, `방법 B: Play 스토어 프로필 → Play 프로텍트 → 설정(⚙️) → 앱 검사 OFF → 사용 중지`) 및 삼성 갤럭시 One UI `보안 위험 자동 차단` 안내를 추가. `/img/<name>` 화이트리스트 엔드포인트 적용 및 모바일 `minmax(0, 1fr)` 무잘림 반응형 검증.

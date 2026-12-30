@@ -188,7 +188,11 @@
     if (logoutBtn) {
       logoutBtn.addEventListener("click", async () => {
         try {
-          await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
+          await fetch("/api/auth/logout", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "X-Requested-With": "fetch" },
+          });
         } finally {
           window.location.reload();
         }
