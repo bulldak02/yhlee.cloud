@@ -11,8 +11,8 @@ android {
         applicationId = "cloud.yhlee.rider"
         minSdk = 26
         targetSdk = 34
-        versionCode = 65
-        versionName = "1.7.46"
+        versionCode = 66
+        versionName = "1.7.47"
     }
 
     signingConfigs {

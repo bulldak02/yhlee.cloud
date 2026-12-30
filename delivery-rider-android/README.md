@@ -36,6 +36,10 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-30 #64] `v1.7.47` (`versionCode 66`) `📷 단속제보` 설정 오열림 수정 및 30초 GPS 진행방향 자동계산 등록
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RearCameraNavEngine.kt,RiderRideService.kt,RiderFloatingHudService.kt,MainActivity.kt}}`, `README.md`
+- **내용**: `delivery-ledger-android` `v2.1.46`과 동일 패리티로 홈 **`📷 단속제보`**(및 미니 HUD `📷`) 클릭 시 설정 창으로 빠지지 않고 항상 단속제보를 실행하도록 수정. 운행 중 직전 30초 GPS 궤적(정차 시 미초기화)으로 즉시 방향을 산출하거나, 비운행·정차 중 제보 시 현재 위치를 고정한 채 최대 30초간 GPS를 자동 수집해 진행 방향(후면카메라 단속 방향)을 계산한 뒤 로컬 DB 및 웹 서버(`/api/webhook/camera`)에 자동 등록.
+
 ### [2026-12-29 #63] `v1.7.46` (`versionCode 65`) 콜·픽업·완료·사이클 전용 분석 로그·웹 동기화 개편 (노이즈·`ok` 제거)
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{QueueDbHelper.kt,RiderAccessibilityService.kt,MainActivity.kt},src/main/res/layout/activity_main.xml}`, `README.md`
 - **내용**:

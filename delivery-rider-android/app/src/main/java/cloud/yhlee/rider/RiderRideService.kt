@@ -20,6 +20,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.speech.tts.TextToSpeech
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
@@ -59,6 +60,35 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
     private var ttsReady = false
     private var cachedCameras: List<RearCameraRecord> = emptyList()
     private var tickCount = 0
+
+    private data class PendingCameraReport(
+        var anchorLat: Double?,
+        var anchorLng: Double?,
+        val startedAtMs: Long,
+        val standalone: Boolean,
+        val samples: ArrayList<GpsTrailSample> = ArrayList()
+    )
+
+    private var pendingReport: PendingCameraReport? = null
+    private var standaloneGpsActive = false
+
+    private val reportTicker = object : Runnable {
+        override fun run() {
+            val pr = pendingReport ?: return
+            val elapsedMs = System.currentTimeMillis() - pr.startedAtMs
+            val remSec = ((REPORT_WINDOW_MS - elapsedMs + 999L) / 1000L).toInt().coerceAtLeast(0)
+            reportCountdownSec = remSec
+            if (pr.standalone && !RiderRideStateBus.isRunning) {
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.notify(NOTIF_ID, buildReportNotification("진행 방향 자동 계산 중 · ${remSec}초 남음 (이동해 주세요)"))
+            }
+            if (elapsedMs >= REPORT_WINDOW_MS) {
+                finalizePendingCameraReport(timedOut = true)
+            } else {
+                handler.postDelayed(this, 1_000L)
+            }
+        }
+    }
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -125,6 +155,10 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
                 reportCurrentCamera()
                 return START_STICKY
             }
+            ACTION_CANCEL_CAMERA_REPORT -> {
+                cancelPendingCameraReport(notifyUser = true)
+                return START_NOT_STICKY
+            }
             ACTION_UNDO_LAST_CAMERA -> {
                 undoLastCamera()
                 return START_STICKY
@@ -185,8 +219,15 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
     }
 
     override fun onLocationChanged(location: Location) {
-        if (!RiderRideStateBus.isRunning) return
         val acc = if (location.hasAccuracy()) location.accuracy else 15f
+        val nowMs = System.currentTimeMillis()
+
+        // 진행 중인 30초 단속제보 방향 측정이 있으면 운행 중 여부와 무관하게 GPS 샘플을 수집
+        if (pendingReport != null && acc <= 60f) {
+            handlePendingCameraLocation(location, acc, nowMs)
+        }
+
+        if (!RiderRideStateBus.isRunning) return
         if (acc > 75f) return
 
         var addedKm = 0.0
@@ -207,6 +248,15 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
             impliedKmh in 2.0..150.0 -> impliedKmh.toInt()
             else -> 0
         }
+        val gpsBrg = if (location.hasBearing()) location.bearing.toDouble() else null
+        val brgAcc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && location.hasBearingAccuracy()) {
+            location.bearingAccuracyDegrees
+        } else {
+            if (location.hasBearing()) 20f else 999f
+        }
+        // 카메라 DB가 비어 있더라도 최근 30초 주행 이력은 항상 누적해 제보 시 즉시 방향 계산 가능
+        navEngine.recordGpsSampleFor30s(nowMs, location.latitude, location.longitude, acc, speedKmh, gpsBrg, brgAcc)
+
         val recordTrack = acc <= 45f && (lastTrackPointLoc == null || lastTrackPointLoc!!.distanceTo(location) >= 35f)
         if (recordTrack) lastTrackPointLoc = location
 
@@ -301,45 +351,274 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
         }
     }
 
+    private fun showServiceToast(msg: String) {
+        handler.post {
+            runCatching { Toast.makeText(applicationContext, msg, Toast.LENGTH_LONG).show() }
+        }
+    }
+
     private fun reportCurrentCamera() {
-        val snap = RiderRideStateBus.snapshot()
-        val lat = snap.lastLat
-        val lng = snap.lastLng
-        if (lat == null || lng == null) {
-            speak("GPS 위치를 아직 수신하지 못했습니다.")
+        val nowMs = System.currentTimeMillis()
+        val standalone = !RiderRideStateBus.isRunning
+        if (standalone) {
+            startForeground(NOTIF_ID, buildReportNotification("GPS 위치 확인 및 30초 방향 측정 준비 중..."))
+        }
+
+        if (pendingReport != null) {
+            showServiceToast("📡 이미 단속 방향 측정 중입니다 (${reportCountdownSec}초 남음).")
             return
         }
-        val dirLabel = navEngine.getVerifiedHeadingDeg()?.let { "${RearCameraNavEngine.compassKorean(it)} (${it.toInt()}°)" }.orEmpty()
-        val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.KOREA).format(Date())
-        bgExecutor.execute {
-            val label = "라이더 제보 (${SimpleDateFormat("MM/dd HH:mm", Locale.KOREA).format(Date())})"
-            val id = db.insertRearCamera(lat, lng, label, dirLabel, 50, "user", "웹 연동 앱 원터치 제보")
-            if (id > 0L) {
-                RiderRideStateBus.addCameraMarker(lat, lng, label)
-                cachedCameras = db.listRearCameras()
+
+        val snap = RiderRideStateBus.snapshot()
+        val curLat = snap.lastLat
+        val curLng = snap.lastLng
+
+        // 1) 운행 중이며 직전 30초 주행 GPS 궤적(≥18m)이 이미 충분히 쌓여 있으면 즉시 방향 계산 후 등록
+        if (!standalone && curLat != null && curLng != null) {
+            val pastEst = navEngine.getLast30sTravelHeading(nowMs)
+            if (pastEst != null && pastEst.spanMeters >= 18.0) {
+                commitRearCameraReport(
+                    lat = curLat,
+                    lng = curLng,
+                    headingEstimate = pastEst,
+                    sourceNote = "직전 30초 GPS 자동계산 (${pastEst.spanMeters.toInt()}m)"
+                )
+                return
             }
-            if (store.isLoggedIn()) {
-                val payload = JSONObject().apply {
-                    put("lat", lat)
-                    put("lng", lng)
-                    put("road_name", label)
-                    put("direction", dirLabel)
-                    put("speed_limit", 50)
-                    put("memo", "웹 연동 앱 원터치 제보")
-                }.toString()
-                when (val res = ApiClient.sendWebhook(store.getServerUrl(), ENDPOINT_CAMERA, store.getWebhookToken(), payload)) {
-                    is WebhookSendResult.Sent -> {
-                        db.addLog("후면단속", res.status, "서버 제보 완료 (${String.format(Locale.US, "%.5f, %.5f", lat, lng)}) $dirLabel", ts)
-                    }
-                    is WebhookSendResult.RetryableFailure -> {
-                        db.enqueue(ENDPOINT_CAMERA, payload, ts, res.message)
-                        db.addLog("후면단속", "queued", "서버 미응답 → 재전송 대기열 저장", ts)
-                        RetryWorker.schedulePeriodic(applicationContext)
-                    }
-                    else -> Unit
+        }
+
+        // 2) 비운행 상태이거나 직전 30초 이동 이력이 부족(정차·신호대기·방금 시작)하면
+        //    현재 위치를 앵커로 고정하고 최대 30초간 GPS를 수집해 진행 방향(후면카메라 단속 방향)을 자동 계산
+        val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        val hasFine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!hasFine && !hasCoarse) {
+            showServiceToast("GPS 위치 권한이 없어 단속 제보를 진행할 수 없습니다.")
+            if (standalone) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+            return
+        }
+
+        var seedLat = curLat
+        var seedLng = curLng
+        val seedSamples = ArrayList<GpsTrailSample>()
+        if (seedLat == null || seedLng == null) {
+            val seed = runCatching {
+                lm?.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                    ?: lm?.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+            }.getOrNull()
+            if (seed != null) {
+                val ageMs = nowMs - seed.time
+                val acc = if (seed.hasAccuracy()) seed.accuracy else 25f
+                if (ageMs in 0L..20_000L && acc <= 45f) {
+                    seedLat = seed.latitude
+                    seedLng = seed.longitude
+                    seedSamples.add(
+                        GpsTrailSample(
+                            tsMs = nowMs,
+                            lat = seed.latitude,
+                            lng = seed.longitude,
+                            accuracyM = acc,
+                            speedKmh = if (seed.hasSpeed()) (seed.speed * 3.6f).toInt() else 0,
+                            gpsBearingDeg = if (seed.hasBearing()) seed.bearing.toDouble() else null,
+                            bearingAccDeg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && seed.hasBearingAccuracy()) seed.bearingAccuracyDegrees else 25f
+                        )
+                    )
                 }
             }
-            speak(if (id > 0L) "현재 위치에 후면 단속카메라가 등록되었습니다." else "이미 근처에 등록된 단속 지점입니다.")
+        } else {
+            seedSamples.add(GpsTrailSample(nowMs, seedLat, seedLng, 15f, 0, null, 999f))
+        }
+
+        pendingReport = PendingCameraReport(
+            anchorLat = seedLat,
+            anchorLng = seedLng,
+            startedAtMs = nowMs,
+            standalone = standalone,
+            samples = seedSamples
+        )
+        isReportingCamera30s = true
+        reportCountdownSec = (REPORT_WINDOW_MS / 1000L).toInt()
+
+        if (standalone) {
+            startStandaloneReportGps()
+        }
+        handler.removeCallbacks(reportTicker)
+        handler.postDelayed(reportTicker, 1_000L)
+
+        showServiceToast("📷 단속 위치 저장! 최대 30초간 이동 방향을 GPS로 측정해 후면카메라를 자동 등록합니다.")
+        speak("단속 위치를 잡았습니다. 앞으로 이동하시면 최대 30초 안에 방향을 자동 계산해 등록합니다.")
+    }
+
+    private fun startStandaloneReportGps() {
+        val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
+        locationManager = lm
+        val hasFine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        runCatching {
+            if (hasFine && lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1_000L, 2f, this, Looper.getMainLooper())
+                standaloneGpsActive = true
+            }
+            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2_000L, 5f, this, Looper.getMainLooper())
+                standaloneGpsActive = true
+            }
+        }
+    }
+
+    private fun handlePendingCameraLocation(location: Location, acc: Float, nowMs: Long) {
+        val pr = pendingReport ?: return
+        if (pr.anchorLat == null || pr.anchorLng == null) {
+            pr.anchorLat = location.latitude
+            pr.anchorLng = location.longitude
+        }
+        val speedKmh = if (location.hasSpeed() && location.speed >= 0f) (location.speed * 3.6f).toInt() else 0
+        val gpsBrg = if (location.hasBearing()) location.bearing.toDouble() else null
+        val brgAcc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && location.hasBearingAccuracy()) {
+            location.bearingAccuracyDegrees
+        } else {
+            if (location.hasBearing()) 20f else 999f
+        }
+        pr.samples.add(GpsTrailSample(nowMs, location.latitude, location.longitude, acc, speedKmh, gpsBrg, brgAcc))
+
+        val elapsed = nowMs - pr.startedAtMs
+        val est = RearCameraNavEngine.estimateTravelHeading(pr.samples, fromEnd = false)
+        // 최소 6초·35m 직진 확보 또는 18m 직진 후 코너 회전 감지 시 즉시 확정
+        if (est != null && ((elapsed >= 6_000L && est.spanMeters >= 35.0) || (est.turnDetectedAfterSpan && est.spanMeters >= 18.0))) {
+            finalizePendingCameraReport(timedOut = false, precomputed = est)
+        }
+    }
+
+    private fun finalizePendingCameraReport(timedOut: Boolean, precomputed: Heading30sEstimate? = null) {
+        val pr = pendingReport ?: return
+        pendingReport = null
+        handler.removeCallbacks(reportTicker)
+        isReportingCamera30s = false
+        reportCountdownSec = 0
+
+        val nowMs = System.currentTimeMillis()
+        val est = precomputed
+            ?: RearCameraNavEngine.estimateTravelHeading(pr.samples, fromEnd = false)
+            ?: if (RiderRideStateBus.isRunning) navEngine.getLast30sTravelHeading(nowMs) else null
+
+        val lat = pr.anchorLat
+        val lng = pr.anchorLng
+        val wasStandalone = pr.standalone
+
+        if (wasStandalone && !RiderRideStateBus.isRunning) {
+            if (standaloneGpsActive) {
+                runCatching { locationManager?.removeUpdates(this) }
+                standaloneGpsActive = false
+            }
+        }
+
+        if (lat == null || lng == null) {
+            showServiceToast("❌ 30초 내 GPS 위치를 수신하지 못해 단속 제보를 중단했습니다.")
+            speak("GPS 위치를 수신하지 못했습니다.")
+            if (wasStandalone && !RiderRideStateBus.isRunning) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+            return
+        }
+
+        val note = if (est != null) {
+            "30초 GPS 자동방향 (${est.spanMeters.toInt()}m · ${est.usedWindowSec}초)"
+        } else {
+            if (timedOut) "원터치 제보 (30초 내 이동 부족)" else "원터치 제보"
+        }
+        commitRearCameraReport(
+            lat = lat,
+            lng = lng,
+            headingEstimate = est,
+            sourceNote = note,
+            stopAfterSave = wasStandalone && !RiderRideStateBus.isRunning
+        )
+    }
+
+    private fun cancelPendingCameraReport(notifyUser: Boolean) {
+        val pr = pendingReport ?: return
+        pendingReport = null
+        handler.removeCallbacks(reportTicker)
+        isReportingCamera30s = false
+        reportCountdownSec = 0
+        if (pr.standalone && !RiderRideStateBus.isRunning) {
+            if (standaloneGpsActive) {
+                runCatching { locationManager?.removeUpdates(this) }
+                standaloneGpsActive = false
+            }
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+        if (notifyUser) {
+            showServiceToast("단속제보 30초 방향 측정을 취소했습니다.")
+        }
+    }
+
+    private fun commitRearCameraReport(
+        lat: Double,
+        lng: Double,
+        headingEstimate: Heading30sEstimate?,
+        sourceNote: String,
+        stopAfterSave: Boolean = false
+    ) {
+        val deg = headingEstimate?.bearingDeg ?: navEngine.getVerifiedHeadingDeg()
+        val dirLabel = deg?.let { "${RearCameraNavEngine.compassKorean(it)} (${it.toInt()}°)" }.orEmpty()
+        val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.KOREA).format(Date())
+        bgExecutor.execute {
+            try {
+                val label = "라이더 제보 (${SimpleDateFormat("MM/dd HH:mm", Locale.KOREA).format(Date())})"
+                val id = db.insertRearCamera(lat, lng, label, dirLabel, 50, "user", sourceNote)
+                if (id > 0L) {
+                    if (RiderRideStateBus.isRunning) RiderRideStateBus.addCameraMarker(lat, lng, label)
+                    cachedCameras = db.listRearCameras()
+                }
+                if (store.isLoggedIn()) {
+                    val payload = JSONObject().apply {
+                        put("lat", lat)
+                        put("lng", lng)
+                        put("road_name", label)
+                        put("direction", dirLabel)
+                        put("speed_limit", 50)
+                        put("memo", "웹 연동 앱 $sourceNote")
+                    }.toString()
+                    when (val res = ApiClient.sendWebhook(store.getServerUrl(), ENDPOINT_CAMERA, store.getWebhookToken(), payload)) {
+                        is WebhookSendResult.Sent -> {
+                            db.addLog("후면단속", res.status, "서버 제보 완료 (${String.format(Locale.US, "%.5f, %.5f", lat, lng)}) ${dirLabel.ifBlank { "방향미상" }} · $sourceNote", ts)
+                        }
+                        is WebhookSendResult.RetryableFailure -> {
+                            db.enqueue(ENDPOINT_CAMERA, payload, ts, res.message)
+                            db.addLog("후면단속", "queued", "서버 미응답 → 재전송 대기열 저장", ts)
+                            RetryWorker.schedulePeriodic(applicationContext)
+                        }
+                        else -> Unit
+                    }
+                }
+                if (id > 0L) {
+                    if (deg != null) {
+                        val comp = RearCameraNavEngine.compassKorean(deg)
+                        showServiceToast("✅ 후면단속 등록 완료! $comp (${deg.toInt()}°) · 자동방향")
+                        speak("후면 단속카메라 등록 완료. $comp ${deg.toInt()}도 방향입니다.")
+                    } else {
+                        showServiceToast("✅ 단속 위치 등록 완료 (이동이 적어 방향 미지정)")
+                        speak("이동이 적어 후면 단속카메라 위치만 등록했습니다.")
+                    }
+                } else {
+                    showServiceToast("이미 근처에 등록된 단속 지점입니다.")
+                    speak("이미 근처에 등록된 단속 지점입니다.")
+                }
+            } finally {
+                if (stopAfterSave && !RiderRideStateBus.isRunning && pendingReport == null) {
+                    handler.postDelayed({
+                        if (!RiderRideStateBus.isRunning && pendingReport == null) {
+                            stopForeground(STOP_FOREGROUND_REMOVE)
+                            stopSelf()
+                        }
+                    }, 2_200L)
+                }
+            }
         }
     }
 
@@ -468,6 +747,22 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
         }
     }
 
+    private fun buildReportNotification(content: String): Notification {
+        val openIntent = PendingIntent.getActivity(
+            this,
+            1,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_scooter)
+            .setContentTitle("📷 후면단속 자동 방향 제보 중")
+            .setContentText(content)
+            .setOngoing(true)
+            .setContentIntent(openIntent)
+            .build()
+    }
+
     private fun buildNotification(): Notification {
         val snap = RiderRideStateBus.snapshot()
         val openIntent = PendingIntent.getActivity(
@@ -501,6 +796,11 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
 
     override fun onDestroy() {
         handler.removeCallbacks(ticker)
+        handler.removeCallbacks(reportTicker)
+        pendingReport = null
+        isReportingCamera30s = false
+        reportCountdownSec = 0
+        standaloneGpsActive = false
         CameraAlertPopup.dismiss(applicationContext)
         DeliveryEventPopup.dismiss(applicationContext)
         runCatching { locationManager?.removeUpdates(this) }
@@ -523,9 +823,20 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
         const val ACTION_STOP = "cloud.yhlee.rider.RIDE_STOP"
         const val ACTION_SET_PHASE = "cloud.yhlee.rider.RIDE_SET_PHASE"
         const val ACTION_REPORT_CAMERA = "cloud.yhlee.rider.RIDE_REPORT_CAM"
+        const val ACTION_CANCEL_CAMERA_REPORT = "cloud.yhlee.rider.RIDE_CANCEL_CAM"
         const val ACTION_UNDO_LAST_CAMERA = "cloud.yhlee.rider.RIDE_UNDO_CAM"
         const val ACTION_RELOAD_CAMERAS = "cloud.yhlee.rider.RIDE_RELOAD_CAMS"
         const val EXTRA_PHASE = "phase"
+
+        private const val REPORT_WINDOW_MS = 30_000L
+
+        @Volatile
+        var isReportingCamera30s: Boolean = false
+            private set
+
+        @Volatile
+        var reportCountdownSec: Int = 0
+            private set
 
         private const val ENDPOINT_RIDE = "/api/webhook/ride"
         private const val ENDPOINT_CAMERA = "/api/webhook/camera"

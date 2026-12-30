@@ -34,6 +34,13 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-30 #60] `v2.1.46` (`versionCode 60`) `📷 단속제보` 설정 오열림 수정 및 30초 GPS 진행방향 자동계산 등록
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RearCameraNavEngine.kt,RideTrackerService.kt,FloatingHudService.kt,MainActivity.kt}}`, `README.md`
+- **내용**:
+  - 비운행·GPS 미수신 상태에서 홈 **`📷 단속제보`** 버튼을 누르면 설정 대화상자(`showCameraHubDialog`)가 열리던 문제를 수정해 **언제나 즉시 단속제보를 수행**하도록 분리(길게 누르기=최근 제보 취소/목록 보기, 후면단속 설정은 `⚙️ 설정` 탭 전담).
+  - `RearCameraNavEngine`에 정차 시에도 초기화되지 않는 **35초 GPS 원본 이력 버퍼(`history30s`)**와 정차 흔들림(`<5m`)·교차로 회전(`>35°`)을 분리해 단속 지점 도로의 실제 진행 방향(후면카메라 단속 방향)을 원형 벡터 평균으로 계산하는 `estimateTravelHeading()` 추가.
+  - `RideTrackerService`: 운행 중 직전 30초 궤적(`≥18m`)이 있으면 즉시 자동 방향으로 등록하고, 비운행·정차 중 제보 시에는 현재 좌표를 앵커로 고정한 뒤 **최대 30초간 GPS를 수집**(`📡 측정 30초` 카운트다운, 6초+35m 직진 또는 코너 직전 18m 확보 시 조기 확정)해 진행 방향을 자동 계산·등록 후 임시 GPS를 자동 종료(미니 HUD `📷` 버튼 포함).
+
 ### [2026-12-29 #59] `v2.1.45` (`versionCode 59`) 콜·픽업·완료·사이클 전용 분석 로그 개편 (노이즈·`ok` 제거, 가격·효율 집계)
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{LocalLedgerDb.kt,LocalAccessibilityService.kt,BackupManager.kt,MainActivity.kt}}`, `README.md`
 - **내용**:

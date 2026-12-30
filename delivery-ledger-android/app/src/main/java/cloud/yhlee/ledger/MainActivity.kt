@@ -189,14 +189,18 @@ class MainActivity : AppCompatActivity() {
             importCameraCsvFromUri(uri)
         }
 
+    private var pendingCameraReportAfterPerm = false
+
     private val requestLocationPermLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
             val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
                 result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+            val forCamera = pendingCameraReportAfterPerm
+            pendingCameraReportAfterPerm = false
             if (granted) {
-                startRideTrackerNow()
+                if (forCamera) startCameraReportWith30sGps() else startRideTrackerNow()
             } else {
-                toast("GPS 위치 권한을 허용하면 주행거리·후면단속 음성경고가 동작합니다.")
+                toast("GPS 위치 권한을 허용하면 주행거리·후면단속 제보/경고가 동작합니다.")
             }
         }
 
@@ -426,7 +430,7 @@ class MainActivity : AppCompatActivity() {
         btnHudToggle.setOnClickListener { toggleFloatingHud() }
         btnHudToggle.setOnLongClickListener { showHudOpacityDialog(); true }
         btnQuickCamera.setOnClickListener { handleQuickCameraClick() }
-        btnQuickCamera.setOnLongClickListener { showCameraHubDialog(); true }
+        btnQuickCamera.setOnLongClickListener { showCameraReportQuickMenu(); true }
         btnPhaseCall.setOnClickListener { sendRidePhaseIntent(RidePhase.WAIT_CALL) }
         btnPhaseCook.setOnClickListener { sendRidePhaseIntent(RidePhase.WAIT_COOK) }
         btnPhaseDeliver.setOnClickListener { sendRidePhaseIntent(RidePhase.DELIVERING) }
@@ -2404,14 +2408,61 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleQuickCameraClick() {
-        if (RideStateBus.isRunning && RideStateBus.snapshot().lastLat != null) {
+        if (RideTrackerService.isReportingCamera30s) {
             startService(Intent(this, RideTrackerService::class.java).apply {
-                action = RideTrackerService.ACTION_REPORT_CAMERA
+                action = RideTrackerService.ACTION_CANCEL_CAMERA_REPORT
             })
-            toast("현재 GPS 위치에 후면단속카메라를 등록합니다.")
-        } else {
-            showCameraHubDialog()
+            updateRideControlBanner()
+            return
         }
+        val hasFine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!hasFine && !hasCoarse) {
+            pendingCameraReportAfterPerm = true
+            val perms = mutableListOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                perms.add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            requestLocationPermLauncher.launch(perms.toTypedArray())
+            return
+        }
+        startCameraReportWith30sGps()
+    }
+
+    private fun startCameraReportWith30sGps() {
+        val i = Intent(this, RideTrackerService::class.java).apply {
+            action = RideTrackerService.ACTION_REPORT_CAMERA
+        }
+        if (!RideStateBus.isRunning && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(i)
+        } else {
+            startService(i)
+        }
+        updateRideControlBanner()
+    }
+
+    private fun showCameraReportQuickMenu() {
+        val latest = db.getLatestUserRearCamera()
+        val items = mutableListOf<String>()
+        if (latest != null) items.add("↩️ 방금 제보 취소 (${latest.roadName.take(18)})")
+        items.add("📋 등록된 후면단속 지점 보기 (${db.countRearCameras()}개)")
+        AlertDialog.Builder(this)
+            .setTitle("📷 단속제보 빠른 관리")
+            .setItems(items.toTypedArray()) { _, which ->
+                if (latest != null && which == 0) {
+                    deleteCameraBothLocalAndServer(latest) {
+                        toast("방금 제보한 단속 지점을 취소했습니다.")
+                        refreshDashboard()
+                    }
+                } else {
+                    showCameraListDialog()
+                }
+            }
+            .setNegativeButton("닫기", null)
+            .show()
     }
 
     private fun updateRideControlBanner() {
@@ -2420,6 +2471,15 @@ class MainActivity : AppCompatActivity() {
             Color.parseColor(if (FloatingHudService.isShowing) "#0D9488" else "#1E40AF")
         )
         btnHudToggle.text = if (FloatingHudService.isShowing) "🪟 HUD 켜짐" else "🪟 미니HUD"
+
+        if (RideTrackerService.isReportingCamera30s) {
+            val rem = RideTrackerService.reportCountdownSec.coerceIn(0, 30)
+            btnQuickCamera.text = "📡 측정 ${rem}초"
+            btnQuickCamera.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#D97706"))
+        } else {
+            btnQuickCamera.text = "📷 단속제보"
+            btnQuickCamera.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#BE123C"))
+        }
 
         if (!snap.isRunning) {
             btnRideToggle.text = "▶ 운행 시작"

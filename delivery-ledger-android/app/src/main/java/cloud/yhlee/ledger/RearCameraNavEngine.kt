@@ -31,6 +31,24 @@ data class NavCameraEvalResult(
     val closeSpeedAlert: NavCameraMatch? = null
 )
 
+data class GpsTrailSample(
+    val tsMs: Long,
+    val lat: Double,
+    val lng: Double,
+    val accuracyM: Float,
+    val speedKmh: Int,
+    val gpsBearingDeg: Double?,
+    val bearingAccDeg: Float
+)
+
+data class Heading30sEstimate(
+    val bearingDeg: Double,
+    val spanMeters: Double,
+    val sampleCount: Int,
+    val usedWindowSec: Int,
+    val turnDetectedAfterSpan: Boolean = false
+)
+
 /**
  * 내비게이션(TMap·카카오내비·네이버지도) 방식의 정밀 후면단속카메라 접근 감지 엔진.
  *
@@ -63,6 +81,7 @@ class RearCameraNavEngine {
     )
 
     private val trail = ArrayDeque<TrailFix>(12)
+    private val history30s = ArrayDeque<GpsTrailSample>(64)
     private var headingDeg: Double? = null
     private var headingLocked: Boolean = false
     private var trailDistM: Double = 0.0
@@ -76,6 +95,7 @@ class RearCameraNavEngine {
 
     fun reset() {
         trail.clear()
+        history30s.clear()
         headingDeg = null
         headingLocked = false
         trailDistM = 0.0
@@ -85,6 +105,49 @@ class RearCameraNavEngine {
         passedUntilMs.clear()
         lastPrimaryAlertMs.clear()
         lastCloseAlertMs.clear()
+    }
+
+    /**
+     * 정차·신호대기로 trail이 초기화되어도 최근 35초 GPS 원본 이력은 보존해
+     * 단속 제보 시 직전 30초 주행 궤적으로 진행 방향(후면카메라 단속 방향)을 자동 산출한다.
+     */
+    fun recordGpsSampleFor30s(
+        nowMs: Long,
+        lat: Double,
+        lng: Double,
+        accuracyM: Float,
+        speedKmh: Int,
+        gpsBearingDeg: Double?,
+        bearingAccuracyDeg: Float
+    ) {
+        if (accuracyM > 45f) return
+        val normBrg = gpsBearingDeg?.let { ((it % 360.0) + 360.0) % 360.0 }
+        history30s.addLast(
+            GpsTrailSample(
+                tsMs = nowMs,
+                lat = lat,
+                lng = lng,
+                accuracyM = accuracyM,
+                speedKmh = speedKmh,
+                gpsBearingDeg = normBrg,
+                bearingAccDeg = bearingAccuracyDeg
+            )
+        )
+        while (history30s.isNotEmpty() && nowMs - history30s.first().tsMs > 35_000L) {
+            history30s.removeFirst()
+        }
+        while (history30s.size > 90) {
+            history30s.removeFirst()
+        }
+    }
+
+    /**
+     * 직전 30초간의 GPS 궤적을 분석해 라이더의 진행 방향(후면카메라 단속 방향, 0..359°)을 계산한다.
+     */
+    fun getLast30sTravelHeading(nowMs: Long = System.currentTimeMillis()): Heading30sEstimate? {
+        val cutoff = nowMs - 32_000L
+        val recent = history30s.filter { it.tsMs >= cutoff }
+        return estimateTravelHeading(recent, fromEnd = true)
     }
 
     /**
@@ -105,6 +168,9 @@ class RearCameraNavEngine {
         alertRadiusM: Int,
         alertEnabled: Boolean
     ): NavCameraEvalResult {
+        // 30초 GPS 이력 버퍼에는 정차·저속 여부와 관계없이 정확도 45m 이내 샘플을 항상 누적
+        recordGpsSampleFor30s(nowMs, lat, lng, accuracyM, speedKmh, gpsBearingDeg, bearingAccuracyDeg)
+
         // 저정밀(실내·지하차도 직후) GPS는 방위·코리더 오염을 막기 위해 무시
         if (accuracyM > 38f) {
             return NavCameraEvalResult()
@@ -449,6 +515,135 @@ class RearCameraNavEngine {
             val dirs = arrayOf("북향", "북동향", "동향", "남동향", "남향", "남서향", "서향", "북서향")
             val idx = (((deg + 22.5) % 360.0) / 45.0).toInt().coerceIn(0, 7)
             return dirs[idx]
+        }
+
+        /**
+         * 30초 GPS 샘플 목록에서 정차 흔들림(<5m)과 교차로 회전(>35°)을 분리해
+         * 단속 지점 도로의 실제 진행 방향(후면카메라 단속 방향, 0..359°)을 원형 벡터 평균으로 계산한다.
+         * - fromEnd = true : 제보 직전 30초 궤적 (카메라 쪽으로 주행해 온 마지막 직진 구간 우선)
+         * - fromEnd = false: 제보 직후 30초 궤적 (카메라 위치에서 앞으로 출발·주행한 첫 직진 구간 우선)
+         */
+        fun estimateTravelHeading(samples: List<GpsTrailSample>, fromEnd: Boolean): Heading30sEstimate? {
+            val valid = samples.filter { it.accuracyM <= 42f }
+            if (valid.isEmpty()) return null
+
+            val pts = ArrayList<GpsTrailSample>()
+            if (fromEnd) {
+                pts.add(valid.last())
+                for (i in valid.lastIndex - 1 downTo 0) {
+                    val cand = valid[i]
+                    val ref = pts.last()
+                    if (haversineMeters(cand.lat, cand.lng, ref.lat, ref.lng) >= 5.0) {
+                        pts.add(cand)
+                    }
+                }
+                pts.reverse()
+            } else {
+                pts.add(valid.first())
+                for (i in 1 until valid.size) {
+                    val cand = valid[i]
+                    val ref = pts.last()
+                    if (haversineMeters(ref.lat, ref.lng, cand.lat, cand.lng) >= 5.0) {
+                        pts.add(cand)
+                    }
+                }
+            }
+
+            if (pts.size < 2) {
+                val brgs = valid.mapNotNull { s ->
+                    if (s.gpsBearingDeg != null && s.speedKmh >= 12 && s.bearingAccDeg <= 25f) s.gpsBearingDeg else null
+                }
+                if (brgs.size >= 2) {
+                    val firstB = brgs.first()
+                    if (brgs.all { angleDiffDeg(firstB, it) <= 25.0 }) {
+                        var sumSin = 0.0
+                        var sumCos = 0.0
+                        for (b in brgs) {
+                            val r = Math.toRadians(b)
+                            sumSin += sin(r)
+                            sumCos += cos(r)
+                        }
+                        val avg = ((Math.toDegrees(atan2(sumSin, sumCos)) % 360.0) + 360.0) % 360.0
+                        val winSec = ((valid.last().tsMs - valid.first().tsMs).coerceAtLeast(1000L) / 1000L).toInt()
+                        return Heading30sEstimate(avg, 0.0, brgs.size, winSec, false)
+                    }
+                }
+                return null
+            }
+
+            val segCount = pts.size - 1
+            val segBearings = DoubleArray(segCount)
+            val segLens = DoubleArray(segCount)
+            for (i in 0 until segCount) {
+                segBearings[i] = initialBearingDeg(pts[i].lat, pts[i].lng, pts[i + 1].lat, pts[i + 1].lng)
+                segLens[i] = haversineMeters(pts[i].lat, pts[i].lng, pts[i + 1].lat, pts[i + 1].lng)
+            }
+
+            var startIdx: Int
+            var endIdx: Int
+            var turnDetected = false
+            if (fromEnd) {
+                endIdx = pts.lastIndex
+                startIdx = endIdx - 1
+                var refB = segBearings[segCount - 1]
+                for (i in segCount - 2 downTo 0) {
+                    if (angleDiffDeg(segBearings[i], refB) <= 35.0) {
+                        startIdx = i
+                        refB = smoothAngleDeg(refB, segBearings[i], 0.30)
+                    } else {
+                        break
+                    }
+                }
+            } else {
+                startIdx = 0
+                endIdx = 1
+                var refB = segBearings[0]
+                for (i in 1 until segCount) {
+                    if (angleDiffDeg(segBearings[i], refB) <= 35.0) {
+                        endIdx = i + 1
+                        refB = smoothAngleDeg(refB, segBearings[i], 0.30)
+                    } else {
+                        turnDetected = true
+                        break
+                    }
+                }
+            }
+
+            val spanM = haversineMeters(pts[startIdx].lat, pts[startIdx].lng, pts[endIdx].lat, pts[endIdx].lng)
+            if (spanM < 12.0) return null
+
+            val chordB = initialBearingDeg(pts[startIdx].lat, pts[startIdx].lng, pts[endIdx].lat, pts[endIdx].lng)
+            var sumSin = sin(Math.toRadians(chordB)) * (spanM * 1.2)
+            var sumCos = cos(Math.toRadians(chordB)) * (spanM * 1.2)
+
+            for (i in startIdx until endIdx) {
+                val r = Math.toRadians(segBearings[i])
+                val w = segLens[i] * 0.6
+                sumSin += sin(r) * w
+                sumCos += cos(r) * w
+            }
+
+            val tMin = pts[startIdx].tsMs
+            val tMax = pts[endIdx].tsMs
+            for (s in valid) {
+                if (s.tsMs in tMin..tMax && s.gpsBearingDeg != null && s.speedKmh >= 12 && s.bearingAccDeg <= 25f) {
+                    if (angleDiffDeg(s.gpsBearingDeg, chordB) <= 35.0) {
+                        val r = Math.toRadians(s.gpsBearingDeg)
+                        sumSin += sin(r) * 12.0
+                        sumCos += cos(r) * 12.0
+                    }
+                }
+            }
+
+            val finalDeg = ((Math.toDegrees(atan2(sumSin, sumCos)) % 360.0) + 360.0) % 360.0
+            val winSec = ((tMax - tMin).coerceAtLeast(1000L) / 1000L).toInt()
+            return Heading30sEstimate(
+                bearingDeg = finalDeg,
+                spanMeters = spanM,
+                sampleCount = endIdx - startIdx + 1,
+                usedWindowSec = winSec,
+                turnDetectedAfterSpan = turnDetected
+            )
         }
 
         fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {

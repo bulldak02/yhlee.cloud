@@ -244,9 +244,18 @@ class RiderFloatingHudService : Service() {
         btnRow.addView(chipDeliver)
         btnRow.addView(chipPause)
         val camChip = makeChip("📷", "#BE123C") {
-            startService(Intent(this, RiderRideService::class.java).apply {
-                action = RiderRideService.ACTION_REPORT_CAMERA
-            })
+            val i = Intent(this, RiderRideService::class.java).apply {
+                action = if (RiderRideService.isReportingCamera30s) {
+                    RiderRideService.ACTION_CANCEL_CAMERA_REPORT
+                } else {
+                    RiderRideService.ACTION_REPORT_CAMERA
+                }
+            }
+            if (!RiderRideStateBus.isRunning && !RiderRideService.isReportingCamera30s && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(i)
+            } else {
+                startService(i)
+            }
         }
         camChip.setOnLongClickListener {
             startService(Intent(this, RiderRideService::class.java).apply {
