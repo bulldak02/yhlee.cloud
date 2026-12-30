@@ -25,8 +25,10 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -118,6 +120,7 @@ import cloud.yhlee.tube.ui.theme.DarkBg
 import cloud.yhlee.tube.ui.theme.DarkCard
 import cloud.yhlee.tube.ui.theme.EmeraldPrimary
 import cloud.yhlee.tube.ui.theme.LiveRed
+import cloud.yhlee.tube.ui.theme.TextPrimary
 import cloud.yhlee.tube.ui.theme.TextSecondary
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
@@ -171,10 +174,18 @@ fun ExpandedPlayerScreen(
         return
     }
 
+    Surface(
+        color = DarkBg,
+        contentColor = TextPrimary,
+        modifier = Modifier.fillMaxSize()
+    ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(DarkBg)
+            .then(
+                if (state.isFullscreen) Modifier
+                else Modifier.statusBarsPadding().navigationBarsPadding()
+            )
     ) {
         // Video Player Container (fullscreen or 16:9 portrait)
         val playerBoxModifier = if (state.isFullscreen) {
@@ -452,6 +463,7 @@ fun ExpandedPlayerScreen(
                 item { Spacer(Modifier.height(24.dp)) }
             }
         }
+    }
     }
 
     // Bottom sheets for Quality, Speed, Subtitles, Sleep Timer, Queue
@@ -876,16 +888,24 @@ private fun PlayerVideoContainer(
                         IconButton(
                             onClick = { PlaybackController.togglePlayPause() },
                             modifier = Modifier
-                                .size(56.dp)
+                                .size(60.dp)
                                 .clip(CircleShape)
-                                .background(Color(0x99000000))
+                                .background(Color(0xAA000000))
                         ) {
-                            Icon(
-                                imageVector = if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                contentDescription = "재생/일시정지",
-                                tint = EmeraldPrimary,
-                                modifier = Modifier.size(36.dp)
-                            )
+                            if (state.isLoading || state.isBuffering) {
+                                CircularProgressIndicator(
+                                    color = EmeraldPrimary,
+                                    strokeWidth = 3.dp,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                    contentDescription = "재생/일시정지",
+                                    tint = EmeraldPrimary,
+                                    modifier = Modifier.size(38.dp)
+                                )
+                            }
                         }
                         IconButton(onClick = {
                             PlaybackController.seekBy(10_000L)

@@ -181,6 +181,13 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2026-12-30 #133] `YhTube` 일시정지 후 재개 먹통 수정 및 다크 테마 텍스트·상태바 여백·HTML 설명 개선 (`v1.0.1`)
+- **변경 파일**: `tube-player-android/app/{build.gradle.kts,src/main/java/cloud/yhlee/tube/{player/PlaybackController.kt,data/YouTubeRepository.kt,ui/{MainActivity.kt,components/PlayerOverlay.kt,screens/MainApp.kt}}}`, `webmail/README.md`
+- **내용**:
+  - **일시정지 후 재개 무반응 수정**: 일시정지 상태로 앱을 백그라운드에 두면 Android가 유휴 `MediaSessionService`를 종료해 `_playerInstance`가 `null`이 된 뒤 `togglePlayPause()`가 무반응이 되던 버그를 해결. `detachService()`에서 만료된 `MediaController` 참조를 정리하고, `MainActivity.onResume()` 시 자동 재연결, `togglePlayPause()`/`play()`/`retryCurrent()` 호출 시 서비스 자동 재기동 + 저장 위치(`positionMs`) 자동 복구 및 20분 이상 경과/스트림 오류 시 YouTube 서명 URL 자동 재추출 후 이어재생을 구현.
+  - **실기기 UI 버그 3건 함께 수정**: `MainApp` 및 `ExpandedPlayerScreen`에 다크 `Surface(color, contentColor)`를 적용해 제목·채널명·추천 헤더가 검정색으로 안 보이던 문제 해결, `enableEdgeToEdge` + `statusBarsPadding()`/`navigationBarsPadding()` 적용으로 상단 상태바·하단 내비게이션 바 겹침 제거, `HtmlCompat.fromHtml`로 영상/채널 설명의 `<br>`/`<a>` 원시 HTML 태그 정리 및 ISO-8601 업로드 날짜 `YYYY.MM.DD` 포맷 적용.
+- **검증**: Docker BuildKit 서명 Release APK `v1.0.1` 빌드·서명 검증 및 OPSEC 점검 후 `main` 푸시·GitHub Actions 빌드 통과 확인.
+
 ### [2026-12-30 #132] 개인용 네이티브 YouTube 플레이어 앱 `YhTube` 신설 (`tube-player-android/` · `v1.0.0`)
 - **변경 파일**: `tube-player-android/**`, `.github/workflows/tube-player-android.yml`, `.gitignore`, `README.md`, `webmail/README.md`
 - **내용**: `NewPipeExtractor v0.27.2` + `AndroidX Media3(ExoPlayer 1.5.1)` + `Jetpack Compose(Material 3)` 기반 개인용 광고 없는 네이티브 Android 앱(`cloud.yhlee.tube`, `compileSdk 35`, Kotlin `2.5.0`, Gradle `8.14.9`, AGP `8.13.2`) 구축. `MediaSessionService` 백그라운드 재생·오디오 전용 모드·알림/헤드셋 컨트롤, Android PiP(자동 전환 + 리모트 액션) 및 `SYSTEM_ALERT_WINDOW` 드래그/크기 조절 플로팅 팝업 창, 화질(최대 4K)·배속·자막(CC)·화면 제스처(밝기/볼륨/±10초/잠금)·수면 타이머, SHA-256 프리픽스 프라이버시 SponsorBlock 자동 스킵(시크바 구간 표시 + 되돌리기), 로그인 없는 로컬 SQLite(WAL) 구독 피드·시청기록(이어보기)·즐겨찾기·재생목록·JSON 백업/복원, 외부 YouTube 링크 공유/열기 인텐트를 모두 구현. `.github/workflows/tube-player-android.yml`로 푸시 시 APK 자동 빌드·Actions Artifact 업로드(서명 시크릿 미등록 시 Debug 폴백, `TUBE_KEYSTORE_B64`/`TUBE_KEYSTORE_PASS` 등록 시 서명 Release 빌드 및 옵트인 GitHub Releases 게시)를 구성하고 루트 `.gitignore`에 `tube-player-android/out/` 및 Java 소스 패키지 예외를 반영.

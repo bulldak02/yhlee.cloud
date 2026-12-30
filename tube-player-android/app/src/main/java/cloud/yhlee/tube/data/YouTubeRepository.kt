@@ -1,5 +1,6 @@
 package cloud.yhlee.tube.data
 
+import androidx.core.text.HtmlCompat
 import cloud.yhlee.tube.model.AudioStreamOption
 import cloud.yhlee.tube.model.ChannelDetails
 import cloud.yhlee.tube.model.ChannelItem
@@ -223,7 +224,7 @@ class YouTubeRepository {
             videoId = info.id.orEmpty().ifBlank { extractVideoId(canonicalUrl).orEmpty() },
             url = info.url.orEmpty().ifBlank { canonicalUrl },
             title = info.name.orEmpty(),
-            description = info.description?.content.orEmpty(),
+            description = cleanDescription(info.description?.content.orEmpty()),
             uploaderName = info.uploaderName.orEmpty(),
             uploaderUrl = info.uploaderUrl.orEmpty(),
             uploaderAvatar = bestImageUrl(info.uploaderAvatars),
@@ -232,7 +233,7 @@ class YouTubeRepository {
             durationSec = info.duration,
             viewCount = info.viewCount,
             likeCount = info.likeCount,
-            uploadDateText = info.textualUploadDate.orEmpty(),
+            uploadDateText = formatUploadDateText(info.textualUploadDate.orEmpty()),
             isLive = isLive,
             hlsUrl = info.hlsUrl?.takeIf { it.isNotBlank() },
             videoStreams = dedupedVideos,
@@ -265,7 +266,7 @@ class YouTubeRepository {
                 avatarUrl = bestImageUrl(info.avatars),
                 bannerUrl = bestImageUrl(info.banners),
                 subscriberCount = info.subscriberCount,
-                description = info.description.orEmpty(),
+                description = cleanDescription(info.description.orEmpty()),
                 isVerified = info.isVerified,
                 videos = videos
             ),
@@ -353,7 +354,7 @@ class YouTubeRepository {
             thumbnailUrl = bestImageUrl(thumbnails),
             durationSec = duration,
             viewCount = viewCount,
-            uploadDateText = textualUploadDate.orEmpty(),
+            uploadDateText = formatUploadDateText(textualUploadDate.orEmpty()),
             uploadTimestampMs = uploadMs,
             isLive = streamType == StreamType.LIVE_STREAM || streamType == StreamType.AUDIO_LIVE_STREAM,
             isShort = isShortFormContent
@@ -371,6 +372,28 @@ class YouTubeRepository {
         if (resolution.isNullOrBlank()) return 0
         val match = Regex("(\\d{3,4})p").find(resolution)
         return match?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+    }
+
+    private fun cleanDescription(raw: String): String {
+        if (raw.isBlank()) return ""
+        return if (raw.contains('<') && raw.contains('>')) {
+            HtmlCompat.fromHtml(raw, HtmlCompat.FROM_HTML_MODE_COMPACT)
+                .toString()
+                .replace(Regex("\n{3,}"), "\n\n")
+                .trim()
+        } else {
+            raw.trim()
+        }
+    }
+
+    private fun formatUploadDateText(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val isoMatch = Regex("^(\\d{4})-(\\d{2})-(\\d{2})(?:T.*)?$").find(trimmed)
+        if (isoMatch != null) {
+            return "${isoMatch.groupValues[1]}.${isoMatch.groupValues[2]}.${isoMatch.groupValues[3]}"
+        }
+        return trimmed
     }
 
     companion object {

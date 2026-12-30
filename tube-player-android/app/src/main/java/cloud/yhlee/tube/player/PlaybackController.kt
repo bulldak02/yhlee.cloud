@@ -25,6 +25,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import cloud.yhlee.tube.TubeApplication
 import cloud.yhlee.tube.data.NewPipeDownloader
+import cloud.yhlee.tube.data.YouTubeRepository
 import cloud.yhlee.tube.model.AudioStreamOption
 import cloud.yhlee.tube.model.PlayerUiState
 import cloud.yhlee.tube.model.RepeatMode
@@ -51,6 +52,8 @@ import kotlinx.coroutines.launch
 @OptIn(UnstableApi::class)
 object PlaybackController {
 
+    private const val STREAM_URL_MAX_AGE_MS = 20 * 60 * 1000L // 20 min before refreshing signed URLs
+
     private lateinit var appContext: Context
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -75,7 +78,9 @@ object PlaybackController {
     private val skippedSegmentUuids = mutableSetOf<String>()
     private var lastSavedHistoryTick = 0L
     private var sleepTimerDeadlineMs = 0L
-    private var pendingLoadAction: (() -> Unit)? = null
+    private var pendingServiceAction: (() -> Unit)? = null
+    private var detailsLoadedAtMs = 0L
+    private var lastAutoReloadAtMs = 0L
 
     fun init(context: Context) {
         appContext = context.applicationContext
@@ -83,7 +88,20 @@ object PlaybackController {
     }
 
     fun ensureServiceConnected() {
-        if (controllerFuture != null) return
+        val existingController = mediaController
+        if (serviceRef != null && _playerInstance.value != null && existingController?.isConnected == true) {
+            return
+        }
+
+        // Release any stale/disconnected MediaController before reconnecting
+        controllerFuture?.let { future ->
+            if (future.isDone) {
+                runCatching { MediaController.releaseFuture(future) }
+            }
+        }
+        controllerFuture = null
+        mediaController = null
+
         val sessionToken = SessionToken(
             appContext,
             ComponentName(appContext, TubePlaybackService::class.java)
@@ -100,13 +118,25 @@ object PlaybackController {
         )
     }
 
+    private fun runWithServiceReady(action: () -> Unit) {
+        if (_playerInstance.value != null && serviceRef != null) {
+            action()
+            return
+        }
+        pendingServiceAction = action
+        ensureServiceConnected()
+        val intent = Intent(appContext, TubePlaybackService::class.java)
+        runCatching { appContext.startService(intent) }
+    }
+
     internal fun attachService(service: TubePlaybackService, player: ExoPlayer) {
         serviceRef = service
         _playerInstance.value = player
         player.addListener(exoListener)
         startTicker()
-        pendingLoadAction?.invoke()
-        pendingLoadAction = null
+        val pending = pendingServiceAction
+        pendingServiceAction = null
+        pending?.invoke()
     }
 
     internal fun detachService(service: TubePlaybackService) {
@@ -116,6 +146,12 @@ object PlaybackController {
             _playerInstance.value = null
             tickerJob?.cancel()
             tickerJob = null
+            controllerFuture?.let { future ->
+                runCatching { MediaController.releaseFuture(future) }
+            }
+            controllerFuture = null
+            mediaController = null
+            _uiState.update { it.copy(isPlaying = false, isBuffering = false) }
         }
     }
 
@@ -142,6 +178,17 @@ object PlaybackController {
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            val state = _uiState.value
+            val now = System.currentTimeMillis()
+            // Auto-refresh expired YouTube stream URLs once seamlessly at the current position
+            if (state.currentVideo != null && now - lastAutoReloadAtMs > 15_000L) {
+                lastAutoReloadAtMs = now
+                val resumePos = (_playerInstance.value?.currentPosition ?: state.positionMs).coerceAtLeast(0L)
+                _uiState.update { it.copy(isLoading = true, errorMessage = null, positionMs = resumePos) }
+                loadAndPrepare(state.currentVideo, explicitStartPositionMs = resumePos)
+                return
+            }
+
             _uiState.update {
                 it.copy(
                     isLoading = false,
@@ -186,20 +233,13 @@ object PlaybackController {
             )
         }
 
-        ensureServiceConnected()
-        val action = { loadAndPrepare(item) }
-        if (_playerInstance.value != null) {
-            action()
-        } else {
-            pendingLoadAction = action
-            // Ensure service starts promptly
-            val intent = Intent(appContext, TubePlaybackService::class.java)
-            runCatching { appContext.startService(intent) }
+        runWithServiceReady {
+            loadAndPrepare(item)
         }
     }
 
     fun playUrl(urlOrId: String, expandPlayer: Boolean = true) {
-        val vid = cloud.yhlee.tube.data.YouTubeRepository.extractVideoId(urlOrId) ?: urlOrId
+        val vid = YouTubeRepository.extractVideoId(urlOrId) ?: urlOrId
         val placeholder = VideoItem(
             videoId = vid,
             url = if (urlOrId.startsWith("http")) urlOrId else "https://www.youtube.com/watch?v=$vid",
@@ -228,7 +268,10 @@ object PlaybackController {
         }
     }
 
-    private fun loadAndPrepare(item: VideoItem) {
+    private fun loadAndPrepare(
+        item: VideoItem,
+        explicitStartPositionMs: Long? = null
+    ) {
         loadJob?.cancel()
         sponsorJob?.cancel()
         skippedSegmentUuids.clear()
@@ -247,14 +290,20 @@ object PlaybackController {
             }
 
             val details = result.getOrThrow()
+            detailsLoadedAtMs = System.currentTimeMillis()
             val updatedItem = details.toVideoItem()
             val settings = app.settingsStore.current
 
-            val selectedQuality = pickPreferredQuality(details.videoStreams, settings.defaultMaxHeight)
-            val resumeMs = if (settings.resumePlayback && !details.isLive) {
-                app.database.getSavedPositionMs(details.videoId)
-            } else {
-                0L
+            val prevQualityHeight = _uiState.value.selectedQuality?.height?.takeIf { it > 0 }
+            val selectedQuality = pickPreferredQuality(
+                details.videoStreams,
+                prevQualityHeight ?: settings.defaultMaxHeight
+            )
+            val resumeMs = when {
+                details.isLive -> 0L
+                explicitStartPositionMs != null -> explicitStartPositionMs.coerceAtLeast(0L)
+                settings.resumePlayback -> app.database.getSavedPositionMs(details.videoId)
+                else -> 0L
             }
 
             // Record in watch history
@@ -272,6 +321,7 @@ object PlaybackController {
                     errorMessage = null,
                     selectedQuality = selectedQuality,
                     selectedSubtitle = null,
+                    positionMs = resumeMs,
                     durationMs = (details.durationSec.coerceAtLeast(0L)) * 1000L,
                     queue = newQueue
                 )
@@ -307,7 +357,13 @@ object PlaybackController {
         startPositionMs: Long,
         playWhenReady: Boolean
     ) {
-        val player = _playerInstance.value ?: return
+        val player = _playerInstance.value
+        if (player == null) {
+            runWithServiceReady {
+                prepareExoPlayer(details, quality, subtitle, audioOnly, startPositionMs, playWhenReady)
+            }
+            return
+        }
 
         val metadata = MediaMetadata.Builder()
             .setTitle(details.title)
@@ -433,14 +489,78 @@ object PlaybackController {
     // ---- Playback Controls ----
 
     fun togglePlayPause() {
-        val player = _playerInstance.value ?: return
+        val player = _playerInstance.value
+        val state = _uiState.value
+
+        // If Android reclaimed the background service while paused, restart and resume seamlessly!
+        if (player == null) {
+            val current = state.currentVideo ?: return
+            val resumePos = state.positionMs.coerceAtLeast(0L)
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            runWithServiceReady {
+                resumeAfterServiceRestart(current, state, resumePos)
+            }
+            return
+        }
+
         if (player.isPlaying) {
             player.pause()
+            return
+        }
+
+        // Player exists but is IDLE, empty, or errored -> reload & resume at saved position
+        if (player.playbackState == Player.STATE_IDLE ||
+            player.mediaItemCount == 0 ||
+            player.playerError != null
+        ) {
+            val current = state.currentVideo ?: return
+            val resumePos = state.positionMs.coerceAtLeast(0L)
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            resumeAfterServiceRestart(current, state, resumePos)
+            return
+        }
+
+        // If paused for a long time (>20 min), refresh YouTube signed stream URL proactively
+        val current = state.currentVideo
+        if (current != null &&
+            detailsLoadedAtMs > 0L &&
+            System.currentTimeMillis() - detailsLoadedAtMs > STREAM_URL_MAX_AGE_MS
+        ) {
+            val resumePos = player.currentPosition.takeIf { it > 0L } ?: state.positionMs
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            loadAndPrepare(current, explicitStartPositionMs = resumePos)
+            return
+        }
+
+        if (player.playbackState == Player.STATE_ENDED) {
+            player.seekTo(0L)
+        }
+        player.playWhenReady = true
+        player.play()
+    }
+
+    private fun resumeAfterServiceRestart(
+        current: VideoItem,
+        state: PlayerUiState,
+        resumePos: Long
+    ) {
+        val cachedDetails = state.details
+        val isCacheFresh = cachedDetails != null &&
+            detailsLoadedAtMs > 0L &&
+            (System.currentTimeMillis() - detailsLoadedAtMs) < STREAM_URL_MAX_AGE_MS
+
+        if (isCacheFresh && cachedDetails != null) {
+            _uiState.update { it.copy(isLoading = false, errorMessage = null) }
+            prepareExoPlayer(
+                details = cachedDetails,
+                quality = state.selectedQuality,
+                subtitle = state.selectedSubtitle,
+                audioOnly = state.audioOnly,
+                startPositionMs = resumePos,
+                playWhenReady = true
+            )
         } else {
-            if (player.playbackState == Player.STATE_ENDED) {
-                player.seekTo(0L)
-            }
-            player.play()
+            loadAndPrepare(current, explicitStartPositionMs = resumePos)
         }
     }
 
@@ -449,19 +569,31 @@ object PlaybackController {
     }
 
     fun play() {
-        _playerInstance.value?.play()
+        val player = _playerInstance.value
+        if (player == null || player.playbackState == Player.STATE_IDLE || player.mediaItemCount == 0) {
+            togglePlayPause()
+        } else {
+            player.playWhenReady = true
+            player.play()
+        }
     }
 
     fun seekTo(positionMs: Long) {
-        val player = _playerInstance.value ?: return
-        val clamped = positionMs.coerceIn(0L, player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE)
-        player.seekTo(clamped)
+        val state = _uiState.value
+        val player = _playerInstance.value
+        val maxDur = player?.duration?.takeIf { it != C.TIME_UNSET && it > 0L }
+            ?: state.durationMs.takeIf { it > 0L }
+            ?: Long.MAX_VALUE
+        val clamped = positionMs.coerceIn(0L, maxDur)
         _uiState.update { it.copy(positionMs = clamped) }
+        if (player != null && player.mediaItemCount > 0) {
+            player.seekTo(clamped)
+        }
     }
 
     fun seekBy(deltaMs: Long) {
-        val player = _playerInstance.value ?: return
-        seekTo(player.currentPosition + deltaMs)
+        val base = _playerInstance.value?.currentPosition?.takeIf { it >= 0L } ?: _uiState.value.positionMs
+        seekTo(base + deltaMs)
     }
 
     fun selectQuality(option: VideoStreamOption) {
@@ -518,7 +650,11 @@ object PlaybackController {
 
     fun retryCurrent() {
         val cur = _uiState.value.currentVideo ?: return
-        loadAndPrepare(cur)
+        val pos = _uiState.value.positionMs.coerceAtLeast(0L)
+        _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+        runWithServiceReady {
+            loadAndPrepare(cur, explicitStartPositionMs = pos)
+        }
     }
 
     fun hasNext(): Boolean {
@@ -556,7 +692,8 @@ object PlaybackController {
 
     fun playPrevious(): Boolean {
         val player = _playerInstance.value
-        if (player != null && player.currentPosition > 4_000L) {
+        val curPos = player?.currentPosition ?: _uiState.value.positionMs
+        if (curPos > 4_000L) {
             seekTo(0L)
             return true
         }
@@ -645,6 +782,7 @@ object PlaybackController {
         _playerInstance.value?.stop()
         _playerInstance.value?.clearMediaItems()
         cancelSleepTimer()
+        detailsLoadedAtMs = 0L
         _uiState.value = PlayerUiState()
     }
 
@@ -753,7 +891,7 @@ object PlaybackController {
 
     fun persistCurrentPosition() {
         val vid = _uiState.value.currentVideo?.videoId ?: return
-        val pos = _playerInstance.value?.currentPosition ?: _uiState.value.positionMs
+        val pos = _playerInstance.value?.currentPosition?.takeIf { it > 0L } ?: _uiState.value.positionMs
         if (pos > 0L && _uiState.value.details?.isLive != true) {
             runCatching {
                 TubeApplication.instance.database.updateWatchPosition(vid, pos)
