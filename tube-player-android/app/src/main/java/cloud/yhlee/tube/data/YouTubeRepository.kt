@@ -1,0 +1,419 @@
+package cloud.yhlee.tube.data
+
+import cloud.yhlee.tube.model.AudioStreamOption
+import cloud.yhlee.tube.model.ChannelDetails
+import cloud.yhlee.tube.model.ChannelItem
+import cloud.yhlee.tube.model.PlaylistSummary
+import cloud.yhlee.tube.model.SearchResultItem
+import cloud.yhlee.tube.model.SubtitleOption
+import cloud.yhlee.tube.model.VideoDetails
+import cloud.yhlee.tube.model.VideoItem
+import cloud.yhlee.tube.model.VideoStreamOption
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import org.schabi.newpipe.extractor.Image
+import org.schabi.newpipe.extractor.InfoItem
+import org.schabi.newpipe.extractor.Page
+import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.channel.ChannelInfo
+import org.schabi.newpipe.extractor.channel.ChannelInfoItem
+import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
+import org.schabi.newpipe.extractor.channel.tabs.ChannelTabs
+import org.schabi.newpipe.extractor.kiosk.KioskInfo
+import org.schabi.newpipe.extractor.linkhandler.ListLinkHandler
+import org.schabi.newpipe.extractor.linkhandler.SearchQueryHandler
+import org.schabi.newpipe.extractor.playlist.PlaylistInfo
+import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
+import org.schabi.newpipe.extractor.search.SearchInfo
+import org.schabi.newpipe.extractor.stream.DeliveryMethod
+import org.schabi.newpipe.extractor.stream.StreamInfo
+import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import org.schabi.newpipe.extractor.stream.StreamType
+import java.util.regex.Pattern
+
+data class SearchPageResult(
+    val items: List<SearchResultItem>,
+    val queryHandler: SearchQueryHandler,
+    val nextPage: Page?
+)
+
+data class ChannelPageResult(
+    val details: ChannelDetails,
+    val videosTabHandler: ListLinkHandler?,
+    val nextPage: Page?
+)
+
+data class KioskCategory(
+    val id: String,
+    val label: String
+)
+
+sealed interface ParsedYouTubeLink {
+    data class Video(val url: String, val videoId: String) : ParsedYouTubeLink
+    data class Playlist(val url: String) : ParsedYouTubeLink
+    data class Channel(val url: String) : ParsedYouTubeLink
+}
+
+class YouTubeRepository {
+
+    val kioskCategories: List<KioskCategory> = listOf(
+        KioskCategory("trending_music", "인기 음악"),
+        KioskCategory("trending_gaming", "인기 게임"),
+        KioskCategory("live", "실시간"),
+        KioskCategory("trending_movies_and_shows", "영화/예고편"),
+        KioskCategory("trending_podcasts_episodes", "팟캐스트")
+    )
+
+    suspend fun getKioskFeed(kioskId: String): List<VideoItem> = withContext(Dispatchers.IO) {
+        val service = ServiceList.YouTube
+        val extractor = service.kioskList.getExtractorById(kioskId, null)
+        extractor.fetchPage()
+        val info = KioskInfo.getInfo(extractor)
+        info.relatedItems.mapNotNull { it.toVideoItem() }
+    }
+
+    suspend fun getSuggestions(query: String): List<String> = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.length < 2) return@withContext emptyList()
+        runCatching {
+            ServiceList.YouTube.suggestionExtractor.suggestionList(trimmed).take(8)
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun search(query: String): SearchPageResult = withContext(Dispatchers.IO) {
+        val service = ServiceList.YouTube
+        val handler = service.searchQHFactory.fromQuery(query.trim())
+        val info = SearchInfo.getInfo(service, handler)
+        SearchPageResult(
+            items = info.relatedItems.mapNotNull { it.toSearchResultItem() },
+            queryHandler = handler,
+            nextPage = info.nextPage
+        )
+    }
+
+    suspend fun searchMore(
+        queryHandler: SearchQueryHandler,
+        nextPage: Page
+    ): Pair<List<SearchResultItem>, Page?> = withContext(Dispatchers.IO) {
+        val page = SearchInfo.getMoreItems(ServiceList.YouTube, queryHandler, nextPage)
+        page.items.mapNotNull { it.toSearchResultItem() } to page.nextPage
+    }
+
+    suspend fun getVideoDetails(urlOrId: String): VideoDetails = withContext(Dispatchers.IO) {
+        val canonicalUrl = if (urlOrId.startsWith("http")) {
+            urlOrId
+        } else {
+            "https://www.youtube.com/watch?v=$urlOrId"
+        }
+        val info = StreamInfo.getInfo(ServiceList.YouTube, canonicalUrl)
+        val isLive = info.streamType == StreamType.LIVE_STREAM ||
+            info.streamType == StreamType.AUDIO_LIVE_STREAM
+
+        val videoOptions = mutableListOf<VideoStreamOption>()
+
+        // 1. Adaptive video-only streams (4K, 1440p, 1080p60, 1080p, 720p, 480p, 360p, ...)
+        info.videoOnlyStreams.orEmpty()
+            .filter { it.isUrl && !it.content.isNullOrBlank() && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
+            .forEach { vs ->
+                val height = vs.height.takeIf { it > 0 } ?: parseHeightFromResolution(vs.resolution)
+                val mime = vs.format?.mimeType ?: "video/mp4"
+                videoOptions += VideoStreamOption(
+                    id = "vo_${height}_${vs.fps}_${mime}",
+                    url = vs.content,
+                    resolution = vs.resolution.orEmpty().ifBlank { "${height}p" },
+                    height = height,
+                    fps = vs.fps.coerceAtLeast(30),
+                    mimeType = mime,
+                    isVideoOnly = true,
+                    bitrate = vs.bitrate
+                )
+            }
+
+        // 2. Muxed progressive streams (fallback, usually 360p/720p)
+        info.videoStreams.orEmpty()
+            .filter { it.isUrl && !it.content.isNullOrBlank() && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
+            .forEach { vs ->
+                val height = vs.height.takeIf { it > 0 } ?: parseHeightFromResolution(vs.resolution)
+                val mime = vs.format?.mimeType ?: "video/mp4"
+                videoOptions += VideoStreamOption(
+                    id = "vx_${height}_${vs.fps}_${mime}",
+                    url = vs.content,
+                    resolution = vs.resolution.orEmpty().ifBlank { "${height}p" },
+                    height = height,
+                    fps = vs.fps.coerceAtLeast(30),
+                    mimeType = mime,
+                    isVideoOnly = false,
+                    bitrate = vs.bitrate
+                )
+            }
+
+        // Deduplicate by (height, fps, isVideoOnly), preferring MP4/H.264/AV1 with best compatibility (MP4 first)
+        val dedupedVideos = videoOptions
+            .groupBy { Triple(it.height, it.fps, it.isVideoOnly) }
+            .values
+            .map { group ->
+                group.sortedWith(
+                    compareByDescending<VideoStreamOption> { it.mimeType == "video/mp4" }
+                        .thenByDescending { it.bitrate }
+                ).first()
+            }
+            .sortedWith(
+                compareByDescending<VideoStreamOption> { it.height }
+                    .thenByDescending { it.fps }
+                    .thenByDescending { it.isVideoOnly }
+            )
+
+        // Audio streams: prefer original / default language track and highest bitrate
+        val audioOptions = info.audioStreams.orEmpty()
+            .filter { it.isUrl && !it.content.isNullOrBlank() && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
+            .map { audio ->
+                AudioStreamOption(
+                    id = audio.id.orEmpty().ifBlank { "a_${audio.averageBitrate}_${audio.format?.suffix}" },
+                    url = audio.content,
+                    bitrate = audio.averageBitrate.takeIf { it > 0 } ?: audio.bitrate,
+                    mimeType = audio.format?.mimeType ?: "audio/mp4",
+                    locale = audio.audioLocale?.language.orEmpty(),
+                    trackName = audio.audioTrackName.orEmpty()
+                )
+            }
+            .sortedWith(
+                compareByDescending<AudioStreamOption> { it.mimeType == "audio/mp4" }
+                    .thenByDescending { it.bitrate }
+            )
+
+        // Subtitles: prefer Korean & English first, manual before auto-generated
+        val subtitles = info.subtitles.orEmpty()
+            .filter { it.isUrl && !it.content.isNullOrBlank() }
+            .mapNotNull { sub ->
+                val mime = sub.format?.mimeType ?: return@mapNotNull null
+                val langTag = sub.languageTag.orEmpty().ifBlank { "und" }
+                val displayName = sub.displayLanguageName.orEmpty()
+                    .ifBlank { sub.name.orEmpty() }
+                    .ifBlank { langTag }
+                SubtitleOption(
+                    languageTag = langTag,
+                    displayName = displayName,
+                    url = sub.content,
+                    mimeType = mime,
+                    isAutoGenerated = sub.isAutoGenerated
+                )
+            }
+            .distinctBy { "${it.languageTag}_${it.isAutoGenerated}" }
+            .sortedWith(
+                compareBy<SubtitleOption> {
+                    when {
+                        it.languageTag.startsWith("ko", ignoreCase = true) -> 0
+                        it.languageTag.startsWith("en", ignoreCase = true) -> 1
+                        else -> 2
+                    }
+                }.thenBy { it.isAutoGenerated }
+                    .thenBy { it.displayName }
+            )
+
+        val related = info.relatedItems.orEmpty()
+            .filterIsInstance<StreamInfoItem>()
+            .mapNotNull { it.toVideoItem() }
+
+        VideoDetails(
+            videoId = info.id.orEmpty().ifBlank { extractVideoId(canonicalUrl).orEmpty() },
+            url = info.url.orEmpty().ifBlank { canonicalUrl },
+            title = info.name.orEmpty(),
+            description = info.description?.content.orEmpty(),
+            uploaderName = info.uploaderName.orEmpty(),
+            uploaderUrl = info.uploaderUrl.orEmpty(),
+            uploaderAvatar = bestImageUrl(info.uploaderAvatars),
+            subscriberCount = info.uploaderSubscriberCount,
+            thumbnailUrl = bestImageUrl(info.thumbnails),
+            durationSec = info.duration,
+            viewCount = info.viewCount,
+            likeCount = info.likeCount,
+            uploadDateText = info.textualUploadDate.orEmpty(),
+            isLive = isLive,
+            hlsUrl = info.hlsUrl?.takeIf { it.isNotBlank() },
+            videoStreams = dedupedVideos,
+            audioStreams = audioOptions,
+            subtitles = subtitles,
+            relatedVideos = related
+        )
+    }
+
+    suspend fun getChannelDetails(channelUrl: String): ChannelPageResult = withContext(Dispatchers.IO) {
+        val service = ServiceList.YouTube
+        val info = ChannelInfo.getInfo(service, channelUrl)
+        val videosTab = info.tabs.firstOrNull { tab ->
+            tab.contentFilters.any { it.equals(ChannelTabs.VIDEOS, ignoreCase = true) }
+        } ?: info.tabs.firstOrNull()
+
+        var videos = emptyList<VideoItem>()
+        var nextPage: Page? = null
+
+        if (videosTab != null) {
+            val tabInfo = ChannelTabInfo.getInfo(service, videosTab)
+            videos = tabInfo.relatedItems.filterIsInstance<StreamInfoItem>().mapNotNull { it.toVideoItem() }
+            nextPage = tabInfo.nextPage
+        }
+
+        ChannelPageResult(
+            details = ChannelDetails(
+                name = info.name.orEmpty(),
+                url = info.url.orEmpty().ifBlank { channelUrl },
+                avatarUrl = bestImageUrl(info.avatars),
+                bannerUrl = bestImageUrl(info.banners),
+                subscriberCount = info.subscriberCount,
+                description = info.description.orEmpty(),
+                isVerified = info.isVerified,
+                videos = videos
+            ),
+            videosTabHandler = videosTab,
+            nextPage = nextPage
+        )
+    }
+
+    suspend fun getMoreChannelVideos(
+        tabHandler: ListLinkHandler,
+        nextPage: Page
+    ): Pair<List<VideoItem>, Page?> = withContext(Dispatchers.IO) {
+        val page = ChannelTabInfo.getMoreItems(ServiceList.YouTube, tabHandler, nextPage)
+        val videos = page.items.filterIsInstance<StreamInfoItem>().mapNotNull { it.toVideoItem() }
+        videos to page.nextPage
+    }
+
+    suspend fun getPlaylistVideos(playlistUrl: String): Pair<String, List<VideoItem>> =
+        withContext(Dispatchers.IO) {
+            val info = PlaylistInfo.getInfo(ServiceList.YouTube, playlistUrl)
+            val items = info.relatedItems.mapNotNull { it.toVideoItem() }
+            info.name.orEmpty() to items
+        }
+
+    /**
+     * Fetches recent videos from all locally subscribed channels in parallel (throttled to 4 concurrent calls).
+     */
+    suspend fun fetchSubscriptionFeed(channelUrls: List<String>): List<VideoItem> =
+        withContext(Dispatchers.IO) {
+            if (channelUrls.isEmpty()) return@withContext emptyList()
+            val semaphore = Semaphore(4)
+            coroutineScope {
+                channelUrls.map { url ->
+                    async {
+                        semaphore.withPermit {
+                            runCatching {
+                                getChannelDetails(url).details.videos.take(8)
+                            }.getOrDefault(emptyList())
+                        }
+                    }
+                }.awaitAll()
+            }.flatten()
+                .distinctBy { it.videoId }
+                .sortedByDescending { it.uploadTimestampMs }
+        }
+
+    private fun InfoItem.toSearchResultItem(): SearchResultItem? = when (this) {
+        is StreamInfoItem -> toVideoItem()?.let { SearchResultItem.Video(it) }
+        is ChannelInfoItem -> SearchResultItem.Channel(
+            ChannelItem(
+                name = name.orEmpty(),
+                url = url.orEmpty(),
+                avatarUrl = bestImageUrl(thumbnails),
+                subscriberCount = subscriberCount,
+                description = description.orEmpty(),
+                isVerified = isVerified
+            )
+        )
+        is PlaylistInfoItem -> SearchResultItem.Playlist(
+            PlaylistSummary(
+                name = name.orEmpty(),
+                url = url.orEmpty(),
+                uploaderName = uploaderName.orEmpty(),
+                thumbnailUrl = bestImageUrl(thumbnails),
+                streamCount = streamCount
+            )
+        )
+        else -> null
+    }
+
+    private fun StreamInfoItem.toVideoItem(): VideoItem? {
+        val itemUrl = url.orEmpty()
+        if (itemUrl.isBlank()) return null
+        val vid = extractVideoId(itemUrl).orEmpty()
+        val uploadMs = runCatching {
+            uploadDate?.offsetDateTime()?.toInstant()?.toEpochMilli() ?: 0L
+        }.getOrDefault(0L)
+        return VideoItem(
+            videoId = vid.ifBlank { itemUrl.hashCode().toString() },
+            url = itemUrl,
+            title = name.orEmpty(),
+            uploaderName = uploaderName.orEmpty(),
+            uploaderUrl = uploaderUrl.orEmpty(),
+            uploaderAvatar = bestImageUrl(uploaderAvatars),
+            thumbnailUrl = bestImageUrl(thumbnails),
+            durationSec = duration,
+            viewCount = viewCount,
+            uploadDateText = textualUploadDate.orEmpty(),
+            uploadTimestampMs = uploadMs,
+            isLive = streamType == StreamType.LIVE_STREAM || streamType == StreamType.AUDIO_LIVE_STREAM,
+            isShort = isShortFormContent
+        )
+    }
+
+    private fun bestImageUrl(images: List<Image>?): String {
+        if (images.isNullOrEmpty()) return ""
+        return images.maxByOrNull { (it.width.coerceAtLeast(0)) * (it.height.coerceAtLeast(0)) }
+            ?.url
+            ?: images.last().url
+    }
+
+    private fun parseHeightFromResolution(resolution: String?): Int {
+        if (resolution.isNullOrBlank()) return 0
+        val match = Regex("(\\d{3,4})p").find(resolution)
+        return match?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+    }
+
+    companion object {
+        private val URL_REGEX = Pattern.compile(
+            "(https?://(?:www\\.|m\\.|music\\.)?(?:youtube\\.com|youtu\\.be)/[^\\s\"'<>]+)",
+            Pattern.CASE_INSENSITIVE
+        )
+        private val VIDEO_ID_REGEX = Pattern.compile(
+            "(?:v=|youtu\\.be/|/shorts/|/live/|/embed/)([a-zA-Z0-9_-]{11})"
+        )
+
+        fun extractFirstYouTubeUrl(text: String?): String? {
+            if (text.isNullOrBlank()) return null
+            val matcher = URL_REGEX.matcher(text)
+            return if (matcher.find()) matcher.group(1) else null
+        }
+
+        fun extractVideoId(url: String?): String? {
+            if (url.isNullOrBlank()) return null
+            val matcher = VIDEO_ID_REGEX.matcher(url)
+            return if (matcher.find()) matcher.group(1) else null
+        }
+
+        fun parseLink(rawText: String?): ParsedYouTubeLink? {
+            val url = extractFirstYouTubeUrl(rawText) ?: return null
+            val vid = extractVideoId(url)
+            if (!vid.isNullOrBlank()) {
+                return ParsedYouTubeLink.Video(
+                    url = "https://www.youtube.com/watch?v=$vid",
+                    videoId = vid
+                )
+            }
+            if (url.contains("/playlist", ignoreCase = true) || url.contains("list=", ignoreCase = true)) {
+                return ParsedYouTubeLink.Playlist(url)
+            }
+            if (url.contains("/@", ignoreCase = true) ||
+                url.contains("/channel/", ignoreCase = true) ||
+                url.contains("/c/", ignoreCase = true) ||
+                url.contains("/user/", ignoreCase = true)
+            ) {
+                return ParsedYouTubeLink.Channel(url)
+            }
+            return null
+        }
+    }
+}

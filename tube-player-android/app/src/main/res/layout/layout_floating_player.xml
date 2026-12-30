@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/floating_root"
+    android:layout_width="280dp"
+    android:layout_height="158dp"
+    android:background="#FF000000"
+    android:elevation="12dp">
+
+    <androidx.media3.ui.PlayerView
+        android:id="@+id/floating_player_view"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        app:resize_mode="fit"
+        app:surface_type="texture_view"
+        app:use_controller="false" />
+
+    <!-- Controls overlay -->
+    <FrameLayout
+        android:id="@+id/floating_controls"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#88000000"
+        android:visibility="visible">
+
+        <!-- Top row: title + actions -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:layout_gravity="top"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="8dp"
+            android:paddingEnd="4dp">
+
+            <TextView
+                android:id="@+id/floating_title"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="#FFFFFFFF"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <ImageButton
+                android:id="@+id/btn_floating_resize"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="크기 변경"
+                android:padding="6dp"
+                android:scaleType="fitCenter"
+                android:src="@android:drawable/ic_menu_crop"
+                app:tint="#FFFFFFFF" />
+
+            <ImageButton
+                android:id="@+id/btn_floating_expand"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="앱으로 복귀"
+                android:padding="6dp"
+                android:scaleType="fitCenter"
+                android:src="@android:drawable/ic_menu_revert"
+                app:tint="#FFFFFFFF" />
+
+            <ImageButton
+                android:id="@+id/btn_floating_close"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="닫기"
+                android:padding="6dp"
+                android:scaleType="fitCenter"
+                android:src="@android:drawable/ic_menu_close_clear_cancel"
+                app:tint="#FFFFFFFF" />
+        </LinearLayout>
+
+        <!-- Center transport buttons -->
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <ImageButton
+                android:id="@+id/btn_floating_rew"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="10초 뒤로"
+                android:src="@android:drawable/ic_media_rew"
+                app:tint="#FFFFFFFF" />
+
+            <ImageButton
+                android:id="@+id/btn_floating_play_pause"
+                android:layout_width="46dp"
+                android:layout_height="46dp"
+                android:layout_marginStart="10dp"
+                android:layout_marginEnd="10dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="재생/일시정지"
+                android:src="@android:drawable/ic_media_pause"
+                app:tint="#FF22C55E" />
+
+            <ImageButton
+                android:id="@+id/btn_floating_ff"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="10초 앞으로"
+                android:src="@android:drawable/ic_media_ff"
+                app:tint="#FFFFFFFF" />
+
+            <ImageButton
+                android:id="@+id/btn_floating_next"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:layout_marginStart="4dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="다음 영상"
+                android:src="@android:drawable/ic_media_next"
+                app:tint="#FFFFFFFF" />
+        </LinearLayout>
+    </FrameLayout>
+
+    <!-- Bottom thin progress bar -->
+    <ProgressBar
+        android:id="@+id/floating_progress"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="3dp"
+        android:layout_gravity="bottom"
+        android:max="1000"
+        android:progress="0"
+        android:progressTint="#FF22C55E"
+        android:progressBackgroundTint="#44FFFFFF" />
+</FrameLayout>

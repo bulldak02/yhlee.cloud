@@ -1,0 +1,158 @@
+name: YhTube Android APK Build
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'tube-player-android/**'
+      - '!tube-player-android/README.md'
+      - '!tube-player-android/out/**'
+  workflow_dispatch:
+    inputs:
+      build_mode:
+        description: 'Build mode (auto = signed release if secrets set, else debug)'
+        required: true
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - release
+          - debug
+      publish_release:
+        description: 'Publish signed APK to GitHub Releases (opt-in)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tube-player-android-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-yhtube:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine build mode & signing availability
+        id: mode
+        env:
+          KEYSTORE_B64: ${{ secrets.TUBE_KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.TUBE_KEYSTORE_PASS }}
+          REQ_MODE: ${{ inputs.build_mode || 'auto' }}
+        run: |
+          if [ "$REQ_MODE" = "debug" ]; then
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "Using debug build (requested)."
+          elif [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "Signing secrets detected: building signed Release APK."
+          elif [ "$REQ_MODE" = "release" ]; then
+            echo "::error::TUBE_KEYSTORE_B64 and TUBE_KEYSTORE_PASS secrets are required for release mode."
+            exit 1
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::TUBE_KEYSTORE_B64 / TUBE_KEYSTORE_PASS 시크릿이 아직 등록되지 않아 Debug APK로 빌드합니다. 서명 릴리즈 빌드를 원하면 GitHub Repository Secrets에 등록하세요."
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.14.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.9'
+
+      - name: Decode signing keystore
+        if: steps.mode.outputs.signed == 'true'
+        env:
+          KEYSTORE_B64: ${{ secrets.TUBE_KEYSTORE_B64 }}
+        run: |
+          set -euo pipefail
+          echo "$KEYSTORE_B64" | base64 -d > tube-player-android/release.keystore
+          chmod 600 tube-player-android/release.keystore
+
+      - name: Build APK (Signed Release)
+        if: steps.mode.outputs.signed == 'true'
+        working-directory: tube-player-android
+        env:
+          KEYSTORE_PASS: ${{ secrets.TUBE_KEYSTORE_PASS }}
+        run: |
+          set -euo pipefail
+          gradle assembleRelease --no-daemon
+
+      - name: Build APK (Debug fallback)
+        if: steps.mode.outputs.signed != 'true'
+        working-directory: tube-player-android
+        run: |
+          set -euo pipefail
+          gradle assembleDebug --no-daemon
+
+      - name: Verify APK integrity & collect metadata
+        id: verify
+        run: |
+          set -euo pipefail
+          VERSION="$(grep -E 'versionName\s*=' tube-player-android/app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          VCODE="$(grep -E 'versionCode\s*=' tube-player-android/app/build.gradle.kts | head -n1 | sed -E 's/[^0-9]*([0-9]+).*/\1/')"
+          EXTRACTOR="$(grep -E 'val newPipeExtractorVersion\s*=' tube-player-android/app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
+
+          if [ "${{ steps.mode.outputs.signed }}" = "true" ]; then
+            SRC="tube-player-android/app/build/outputs/apk/release/app-release.apk"
+            OUT="yhtube-v${VERSION}.apk"
+            cp "$SRC" "$OUT"
+            unzip -tq "$OUT"
+            python3 - "$OUT" <<'PY'
+          import sys
+          data = open(sys.argv[1], "rb").read()
+          assert data[:4] == b"PK\x03\x04", "Invalid ZIP header"
+          assert b"APK Sig Block 42" in data, "Missing APK v2/v3 signature block"
+          print(f"Verified signed Release APK: {len(data)} bytes")
+          PY
+          else
+            SRC="tube-player-android/app/build/outputs/apk/debug/app-debug.apk"
+            OUT="yhtube-v${VERSION}-debug.apk"
+            cp "$SRC" "$OUT"
+            unzip -tq "$OUT"
+            echo "Verified Debug APK: $(wc -c < "$OUT") bytes"
+          fi
+
+          SHA256="$(sha256sum "$OUT" | awk '{print $1}')"
+          echo "apk_file=$OUT" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "vcode=$VCODE" >> "$GITHUB_OUTPUT"
+          echo "extractor=$EXTRACTOR" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK as GitHub Actions Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: yhtube-apk-v${{ steps.verify.outputs.version }}-c${{ steps.verify.outputs.vcode }}
+          path: ${{ steps.verify.outputs.apk_file }}
+          retention-days: 30
+
+      - name: Publish signed APK to GitHub Releases (opt-in)
+        if: steps.mode.outputs.signed == 'true' && (vars.PUBLISH_TUBE_GITHUB_RELEASE == 'true' || inputs.publish_release == true)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="yhtube-v${{ steps.verify.outputs.version }}"
+          APK="${{ steps.verify.outputs.apk_file }}"
+          NOTES="YhTube v${{ steps.verify.outputs.version }} (code ${{ steps.verify.outputs.vcode }}) · NewPipeExtractor \`${{ steps.verify.outputs.extractor }}\` · SHA-256: \`${{ steps.verify.outputs.sha256 }}\`"
+          gh release create "$TAG" "$APK" \
+            --title "YhTube v${{ steps.verify.outputs.version }}" \
+            --notes "$NOTES" 2>/dev/null || \
+          gh release upload "$TAG" "$APK" --clobber
+
+      - name: Cleanup sensitive build files
+        if: always()
+        run: |
+          rm -f tube-player-android/release.keystore yhtube-*.apk

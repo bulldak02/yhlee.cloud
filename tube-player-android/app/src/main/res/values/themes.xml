@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.YhTube" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:statusBarColor">#FF0D1114</item>
+        <item name="android:navigationBarColor">#FF0D1114</item>
+        <item name="android:windowBackground">#FF0D1114</item>
+    </style>
+</resources>

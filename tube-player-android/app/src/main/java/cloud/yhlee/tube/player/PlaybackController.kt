@@ -1,0 +1,763 @@
+package cloud.yhlee.tube.player
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.source.SingleSampleMediaSource
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import cloud.yhlee.tube.TubeApplication
+import cloud.yhlee.tube.data.NewPipeDownloader
+import cloud.yhlee.tube.model.AudioStreamOption
+import cloud.yhlee.tube.model.PlayerUiState
+import cloud.yhlee.tube.model.RepeatMode
+import cloud.yhlee.tube.model.SleepTimerMode
+import cloud.yhlee.tube.model.SponsorSkipEvent
+import cloud.yhlee.tube.model.SubtitleOption
+import cloud.yhlee.tube.model.VideoDetails
+import cloud.yhlee.tube.model.VideoItem
+import cloud.yhlee.tube.model.VideoStreamOption
+import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.MoreExecutors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+@OptIn(UnstableApi::class)
+object PlaybackController {
+
+    private lateinit var appContext: Context
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val _uiState = MutableStateFlow(PlayerUiState())
+    val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
+
+    private val _playerInstance = MutableStateFlow<ExoPlayer?>(null)
+    val playerInstance: StateFlow<ExoPlayer?> = _playerInstance.asStateFlow()
+
+    private val playbackDataSourceFactory by lazy {
+        OkHttpDataSource.Factory(NewPipeDownloader.createPlaybackHttpClient())
+    }
+
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var mediaController: MediaController? = null
+    private var serviceRef: TubePlaybackService? = null
+
+    private var loadJob: Job? = null
+    private var sponsorJob: Job? = null
+    private var tickerJob: Job? = null
+
+    private val skippedSegmentUuids = mutableSetOf<String>()
+    private var lastSavedHistoryTick = 0L
+    private var sleepTimerDeadlineMs = 0L
+    private var pendingLoadAction: (() -> Unit)? = null
+
+    fun init(context: Context) {
+        appContext = context.applicationContext
+        ensureServiceConnected()
+    }
+
+    fun ensureServiceConnected() {
+        if (controllerFuture != null) return
+        val sessionToken = SessionToken(
+            appContext,
+            ComponentName(appContext, TubePlaybackService::class.java)
+        )
+        val future = MediaController.Builder(appContext, sessionToken).buildAsync()
+        controllerFuture = future
+        future.addListener(
+            {
+                runCatching {
+                    mediaController = future.get()
+                }
+            },
+            MoreExecutors.directExecutor()
+        )
+    }
+
+    internal fun attachService(service: TubePlaybackService, player: ExoPlayer) {
+        serviceRef = service
+        _playerInstance.value = player
+        player.addListener(exoListener)
+        startTicker()
+        pendingLoadAction?.invoke()
+        pendingLoadAction = null
+    }
+
+    internal fun detachService(service: TubePlaybackService) {
+        if (serviceRef == service) {
+            _playerInstance.value?.removeListener(exoListener)
+            serviceRef = null
+            _playerInstance.value = null
+            tickerJob?.cancel()
+            tickerJob = null
+        }
+    }
+
+    private val exoListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            _uiState.update { it.copy(isPlaying = isPlaying) }
+            if (!isPlaying) {
+                persistCurrentPosition()
+            }
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            val player = _playerInstance.value
+            val dur = player?.duration?.takeIf { it != C.TIME_UNSET && it > 0L } ?: _uiState.value.durationMs
+            _uiState.update {
+                it.copy(
+                    isBuffering = playbackState == Player.STATE_BUFFERING,
+                    durationMs = dur
+                )
+            }
+            if (playbackState == Player.STATE_ENDED) {
+                handlePlaybackEnded()
+            }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    isBuffering = false,
+                    isPlaying = false,
+                    errorMessage = "재생 오류 (${error.errorCodeName}): 다시 시도하거나 화질을 변경해 보세요."
+                )
+            }
+        }
+    }
+
+    fun playVideo(
+        item: VideoItem,
+        queue: List<VideoItem>? = null,
+        expandPlayer: Boolean = true
+    ) {
+        val currentQueue = queue?.takeIf { it.isNotEmpty() } ?: buildList {
+            val existing = _uiState.value.queue
+            if (existing.any { it.videoId == item.videoId }) {
+                addAll(existing)
+            } else {
+                add(item)
+                addAll(existing.filterNot { it.videoId == item.videoId })
+            }
+        }
+        val index = currentQueue.indexOfFirst { it.videoId == item.videoId }.coerceAtLeast(0)
+        val defaultAudioOnly = TubeApplication.instance.settingsStore.current.defaultAudioOnly
+
+        _uiState.update {
+            it.copy(
+                currentVideo = item,
+                isLoading = true,
+                errorMessage = null,
+                isExpanded = if (expandPlayer) true else it.isExpanded,
+                audioOnly = if (it.currentVideo == null) defaultAudioOnly else it.audioOnly,
+                queue = currentQueue,
+                currentQueueIndex = index,
+                sponsorSegments = emptyList(),
+                lastSkipEvent = null,
+                positionMs = 0L,
+                durationMs = (item.durationSec.coerceAtLeast(0L)) * 1000L
+            )
+        }
+
+        ensureServiceConnected()
+        val action = { loadAndPrepare(item) }
+        if (_playerInstance.value != null) {
+            action()
+        } else {
+            pendingLoadAction = action
+            // Ensure service starts promptly
+            val intent = Intent(appContext, TubePlaybackService::class.java)
+            runCatching { appContext.startService(intent) }
+        }
+    }
+
+    fun playUrl(urlOrId: String, expandPlayer: Boolean = true) {
+        val vid = cloud.yhlee.tube.data.YouTubeRepository.extractVideoId(urlOrId) ?: urlOrId
+        val placeholder = VideoItem(
+            videoId = vid,
+            url = if (urlOrId.startsWith("http")) urlOrId else "https://www.youtube.com/watch?v=$vid",
+            title = "불러오는 중...",
+            uploaderName = ""
+        )
+        playVideo(placeholder, queue = listOf(placeholder), expandPlayer = expandPlayer)
+    }
+
+    fun addToQueue(item: VideoItem) {
+        _uiState.update { state ->
+            if (state.queue.any { it.videoId == item.videoId }) {
+                state
+            } else {
+                state.copy(queue = state.queue + item)
+            }
+        }
+    }
+
+    fun removeFromQueue(videoId: String) {
+        _uiState.update { state ->
+            val updated = state.queue.filterNot { it.videoId == videoId }
+            val currentId = state.currentVideo?.videoId
+            val newIdx = updated.indexOfFirst { it.videoId == currentId }
+            state.copy(queue = updated, currentQueueIndex = newIdx)
+        }
+    }
+
+    private fun loadAndPrepare(item: VideoItem) {
+        loadJob?.cancel()
+        sponsorJob?.cancel()
+        skippedSegmentUuids.clear()
+
+        loadJob = scope.launch {
+            val app = TubeApplication.instance
+            val result = runCatching { app.repository.getVideoDetails(item.url.ifBlank { item.videoId }) }
+            result.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = "영상을 불러오지 못했습니다: ${err.localizedMessage ?: err.javaClass.simpleName}"
+                    )
+                }
+                return@launch
+            }
+
+            val details = result.getOrThrow()
+            val updatedItem = details.toVideoItem()
+            val settings = app.settingsStore.current
+
+            val selectedQuality = pickPreferredQuality(details.videoStreams, settings.defaultMaxHeight)
+            val resumeMs = if (settings.resumePlayback && !details.isLive) {
+                app.database.getSavedPositionMs(details.videoId)
+            } else {
+                0L
+            }
+
+            // Record in watch history
+            app.database.recordWatch(updatedItem, resumeMs)
+
+            // Sync queue item metadata with resolved details
+            _uiState.update { state ->
+                val newQueue = state.queue.map { q ->
+                    if (q.videoId == updatedItem.videoId || q.url == item.url) updatedItem else q
+                }
+                state.copy(
+                    currentVideo = updatedItem,
+                    details = details,
+                    isLoading = false,
+                    errorMessage = null,
+                    selectedQuality = selectedQuality,
+                    selectedSubtitle = null,
+                    durationMs = (details.durationSec.coerceAtLeast(0L)) * 1000L,
+                    queue = newQueue
+                )
+            }
+
+            prepareExoPlayer(
+                details = details,
+                quality = selectedQuality,
+                subtitle = null,
+                audioOnly = _uiState.value.audioOnly,
+                startPositionMs = resumeMs,
+                playWhenReady = true
+            )
+
+            // Fetch SponsorBlock segments asynchronously
+            val categories = settings.enabledSponsorCategories()
+            if (categories.isNotEmpty() && !details.isLive) {
+                sponsorJob = scope.launch {
+                    val segments = app.sponsorBlockClient.fetchSegments(details.videoId, categories)
+                    if (_uiState.value.details?.videoId == details.videoId) {
+                        _uiState.update { it.copy(sponsorSegments = segments) }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun prepareExoPlayer(
+        details: VideoDetails,
+        quality: VideoStreamOption?,
+        subtitle: SubtitleOption?,
+        audioOnly: Boolean,
+        startPositionMs: Long,
+        playWhenReady: Boolean
+    ) {
+        val player = _playerInstance.value ?: return
+
+        val metadata = MediaMetadata.Builder()
+            .setTitle(details.title)
+            .setArtist(details.uploaderName)
+            .apply {
+                if (details.thumbnailUrl.isNotBlank()) {
+                    setArtworkUri(Uri.parse(details.thumbnailUrl))
+                }
+            }
+            .build()
+
+        val mediaSource = buildMediaSource(details, quality, subtitle, audioOnly, metadata)
+        if (mediaSource == null) {
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    errorMessage = "재생 가능한 스트림을 찾지 못했습니다."
+                )
+            }
+            return
+        }
+
+        player.stop()
+        player.setMediaSource(mediaSource)
+        player.playbackParameters = PlaybackParameters(_uiState.value.playbackSpeed)
+        if (startPositionMs > 0L && !details.isLive) {
+            player.seekTo(startPositionMs)
+        }
+        player.playWhenReady = playWhenReady
+        player.prepare()
+    }
+
+    private fun buildMediaSource(
+        details: VideoDetails,
+        quality: VideoStreamOption?,
+        subtitle: SubtitleOption?,
+        audioOnly: Boolean,
+        metadata: MediaMetadata
+    ): MediaSource? {
+        val bestAudio: AudioStreamOption? = details.audioStreams.firstOrNull()
+
+        // Live HLS stream
+        if (details.isLive && !details.hlsUrl.isNullOrBlank()) {
+            val hlsItem = MediaItem.Builder()
+                .setUri(details.hlsUrl)
+                .setMediaMetadata(metadata)
+                .build()
+            return HlsMediaSource.Factory(playbackDataSourceFactory)
+                .createMediaSource(hlsItem)
+        }
+
+        val sources = mutableListOf<MediaSource>()
+
+        if (audioOnly && bestAudio != null) {
+            val audioItem = MediaItem.Builder()
+                .setUri(bestAudio.url)
+                .setMediaMetadata(metadata)
+                .build()
+            sources += ProgressiveMediaSource.Factory(playbackDataSourceFactory)
+                .createMediaSource(audioItem)
+        } else {
+            val chosenVideo = quality ?: details.videoStreams.firstOrNull()
+            if (chosenVideo != null) {
+                val videoItem = MediaItem.Builder()
+                    .setUri(chosenVideo.url)
+                    .setMediaMetadata(metadata)
+                    .build()
+                sources += ProgressiveMediaSource.Factory(playbackDataSourceFactory)
+                    .createMediaSource(videoItem)
+
+                if (chosenVideo.isVideoOnly && bestAudio != null) {
+                    val audioItem = MediaItem.Builder()
+                        .setUri(bestAudio.url)
+                        .build()
+                    sources += ProgressiveMediaSource.Factory(playbackDataSourceFactory)
+                        .createMediaSource(audioItem)
+                }
+            } else if (bestAudio != null) {
+                val audioItem = MediaItem.Builder()
+                    .setUri(bestAudio.url)
+                    .setMediaMetadata(metadata)
+                    .build()
+                sources += ProgressiveMediaSource.Factory(playbackDataSourceFactory)
+                    .createMediaSource(audioItem)
+            } else if (!details.hlsUrl.isNullOrBlank()) {
+                val hlsItem = MediaItem.Builder()
+                    .setUri(details.hlsUrl)
+                    .setMediaMetadata(metadata)
+                    .build()
+                return HlsMediaSource.Factory(playbackDataSourceFactory)
+                    .createMediaSource(hlsItem)
+            }
+        }
+
+        if (sources.isEmpty()) return null
+
+        if (subtitle != null && !audioOnly) {
+            val subConfig = MediaItem.SubtitleConfiguration.Builder(Uri.parse(subtitle.url))
+                .setMimeType(subtitle.mimeType)
+                .setLanguage(subtitle.languageTag)
+                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                .build()
+            sources += SingleSampleMediaSource.Factory(playbackDataSourceFactory)
+                .createMediaSource(subConfig, C.TIME_UNSET)
+        }
+
+        return if (sources.size == 1) {
+            sources.first()
+        } else {
+            MergingMediaSource(*sources.toTypedArray())
+        }
+    }
+
+    private fun pickPreferredQuality(
+        streams: List<VideoStreamOption>,
+        maxHeight: Int
+    ): VideoStreamOption? {
+        if (streams.isEmpty()) return null
+        val fitting = streams.filter { it.height in 1..maxHeight }
+        return fitting.firstOrNull() ?: streams.lastOrNull()
+    }
+
+    // ---- Playback Controls ----
+
+    fun togglePlayPause() {
+        val player = _playerInstance.value ?: return
+        if (player.isPlaying) {
+            player.pause()
+        } else {
+            if (player.playbackState == Player.STATE_ENDED) {
+                player.seekTo(0L)
+            }
+            player.play()
+        }
+    }
+
+    fun pause() {
+        _playerInstance.value?.pause()
+    }
+
+    fun play() {
+        _playerInstance.value?.play()
+    }
+
+    fun seekTo(positionMs: Long) {
+        val player = _playerInstance.value ?: return
+        val clamped = positionMs.coerceIn(0L, player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE)
+        player.seekTo(clamped)
+        _uiState.update { it.copy(positionMs = clamped) }
+    }
+
+    fun seekBy(deltaMs: Long) {
+        val player = _playerInstance.value ?: return
+        seekTo(player.currentPosition + deltaMs)
+    }
+
+    fun selectQuality(option: VideoStreamOption) {
+        val details = _uiState.value.details ?: return
+        val pos = _playerInstance.value?.currentPosition ?: _uiState.value.positionMs
+        val wasPlaying = _playerInstance.value?.playWhenReady ?: true
+        _uiState.update { it.copy(selectedQuality = option, audioOnly = false, errorMessage = null) }
+        prepareExoPlayer(details, option, _uiState.value.selectedSubtitle, false, pos, wasPlaying)
+    }
+
+    fun selectSubtitle(option: SubtitleOption?) {
+        val details = _uiState.value.details ?: return
+        val pos = _playerInstance.value?.currentPosition ?: _uiState.value.positionMs
+        val wasPlaying = _playerInstance.value?.playWhenReady ?: true
+        _uiState.update { it.copy(selectedSubtitle = option) }
+        prepareExoPlayer(details, _uiState.value.selectedQuality, option, _uiState.value.audioOnly, pos, wasPlaying)
+    }
+
+    fun setAudioOnly(enabled: Boolean) {
+        val details = _uiState.value.details
+        _uiState.update { it.copy(audioOnly = enabled) }
+        if (details != null) {
+            val pos = _playerInstance.value?.currentPosition ?: _uiState.value.positionMs
+            val wasPlaying = _playerInstance.value?.playWhenReady ?: true
+            prepareExoPlayer(details, _uiState.value.selectedQuality, _uiState.value.selectedSubtitle, enabled, pos, wasPlaying)
+        }
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.25f, 3.0f)
+        _uiState.update { it.copy(playbackSpeed = clamped) }
+        _playerInstance.value?.playbackParameters = PlaybackParameters(clamped)
+    }
+
+    fun cycleRepeatMode() {
+        val next = when (_uiState.value.repeatMode) {
+            RepeatMode.OFF -> RepeatMode.ONE
+            RepeatMode.ONE -> RepeatMode.ALL
+            RepeatMode.ALL -> RepeatMode.OFF
+        }
+        _uiState.update { it.copy(repeatMode = next) }
+    }
+
+    fun undoLastSponsorSkip() {
+        val event = _uiState.value.lastSkipEvent ?: return
+        skippedSegmentUuids.add(event.segment.uuid)
+        seekTo(event.previousPositionMs)
+        _uiState.update { it.copy(lastSkipEvent = null) }
+    }
+
+    fun dismissSkipBanner() {
+        _uiState.update { it.copy(lastSkipEvent = null) }
+    }
+
+    fun retryCurrent() {
+        val cur = _uiState.value.currentVideo ?: return
+        loadAndPrepare(cur)
+    }
+
+    fun hasNext(): Boolean {
+        val state = _uiState.value
+        return (state.currentQueueIndex in 0 until state.queue.lastIndex) ||
+            (state.details?.relatedVideos?.isNotEmpty() == true) ||
+            (state.repeatMode == RepeatMode.ALL && state.queue.isNotEmpty())
+    }
+
+    fun hasPrevious(): Boolean {
+        val state = _uiState.value
+        return state.currentQueueIndex > 0 || state.positionMs > 4_000L
+    }
+
+    fun playNext(): Boolean {
+        val state = _uiState.value
+        val nextIdx = state.currentQueueIndex + 1
+        if (nextIdx in state.queue.indices) {
+            playVideo(state.queue[nextIdx], queue = state.queue, expandPlayer = state.isExpanded)
+            return true
+        }
+        if (state.repeatMode == RepeatMode.ALL && state.queue.isNotEmpty()) {
+            playVideo(state.queue.first(), queue = state.queue, expandPlayer = state.isExpanded)
+            return true
+        }
+        val related = state.details?.relatedVideos?.firstOrNull { rel ->
+            rel.videoId != state.currentVideo?.videoId
+        }
+        if (related != null) {
+            playVideo(related, queue = state.queue + related, expandPlayer = state.isExpanded)
+            return true
+        }
+        return false
+    }
+
+    fun playPrevious(): Boolean {
+        val player = _playerInstance.value
+        if (player != null && player.currentPosition > 4_000L) {
+            seekTo(0L)
+            return true
+        }
+        val state = _uiState.value
+        val prevIdx = state.currentQueueIndex - 1
+        if (prevIdx in state.queue.indices) {
+            playVideo(state.queue[prevIdx], queue = state.queue, expandPlayer = state.isExpanded)
+            return true
+        }
+        return false
+    }
+
+    private fun handlePlaybackEnded() {
+        val state = _uiState.value
+        persistCurrentPosition()
+
+        if (state.sleepTimerMode == SleepTimerMode.END_OF_VIDEO) {
+            cancelSleepTimer()
+            _playerInstance.value?.pause()
+            return
+        }
+
+        if (state.repeatMode == RepeatMode.ONE) {
+            seekTo(0L)
+            play()
+            return
+        }
+
+        if (TubeApplication.instance.settingsStore.current.autoPlayNext) {
+            playNext()
+        }
+    }
+
+    // ---- Sleep Timer ----
+
+    fun setSleepTimerMinutes(minutes: Int) {
+        if (minutes <= 0) {
+            cancelSleepTimer()
+            return
+        }
+        val durationMs = minutes * 60_000L
+        sleepTimerDeadlineMs = System.currentTimeMillis() + durationMs
+        _uiState.update {
+            it.copy(
+                sleepTimerMode = SleepTimerMode.DURATION,
+                sleepTimerRemainingMs = durationMs
+            )
+        }
+    }
+
+    fun setSleepTimerEndOfVideo() {
+        sleepTimerDeadlineMs = 0L
+        _uiState.update {
+            it.copy(
+                sleepTimerMode = SleepTimerMode.END_OF_VIDEO,
+                sleepTimerRemainingMs = 0L
+            )
+        }
+    }
+
+    fun cancelSleepTimer() {
+        sleepTimerDeadlineMs = 0L
+        _uiState.update {
+            it.copy(
+                sleepTimerMode = SleepTimerMode.OFF,
+                sleepTimerRemainingMs = 0L
+            )
+        }
+    }
+
+    // ---- UI State Helpers ----
+
+    fun setExpanded(expanded: Boolean) {
+        _uiState.update { it.copy(isExpanded = expanded) }
+    }
+
+    fun setFullscreen(fullscreen: Boolean) {
+        _uiState.update { it.copy(isFullscreen = fullscreen) }
+    }
+
+    fun stopAndClearPlayer() {
+        persistCurrentPosition()
+        stopFloatingPopup()
+        loadJob?.cancel()
+        sponsorJob?.cancel()
+        _playerInstance.value?.stop()
+        _playerInstance.value?.clearMediaItems()
+        cancelSleepTimer()
+        _uiState.value = PlayerUiState()
+    }
+
+    // ---- Floating Popup Overlay ----
+
+    fun canDrawOverlays(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(appContext)
+
+    fun startFloatingPopup(): Boolean {
+        if (!canDrawOverlays()) return false
+        if (_uiState.value.currentVideo == null) return false
+        _uiState.update { it.copy(isFloatingPopupActive = true, isExpanded = false, isFullscreen = false) }
+        val intent = Intent(appContext, FloatingOverlayService::class.java)
+        appContext.startService(intent)
+        return true
+    }
+
+    fun stopFloatingPopup(pausePlayback: Boolean = false) {
+        if (pausePlayback) {
+            pause()
+        }
+        _uiState.update { it.copy(isFloatingPopupActive = false) }
+        appContext.stopService(Intent(appContext, FloatingOverlayService::class.java))
+    }
+
+    internal fun onFloatingPopupStopped() {
+        _uiState.update { it.copy(isFloatingPopupActive = false) }
+    }
+
+    // ---- Periodic Ticker (Progress, History, SponsorBlock, Sleep Timer) ----
+
+    private fun startTicker() {
+        tickerJob?.cancel()
+        tickerJob = scope.launch {
+            while (isActive) {
+                val player = _playerInstance.value
+                if (player != null) {
+                    val pos = player.currentPosition.coerceAtLeast(0L)
+                    val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+                        ?: _uiState.value.durationMs
+                    val buffered = player.bufferedPosition.coerceAtLeast(0L)
+                    val now = System.currentTimeMillis()
+
+                    // Update sleep timer
+                    var sleepMode = _uiState.value.sleepTimerMode
+                    var sleepRem = _uiState.value.sleepTimerRemainingMs
+                    if (sleepMode == SleepTimerMode.DURATION && sleepTimerDeadlineMs > 0L) {
+                        sleepRem = (sleepTimerDeadlineMs - now).coerceAtLeast(0L)
+                        if (sleepRem == 0L) {
+                            player.pause()
+                            sleepMode = SleepTimerMode.OFF
+                            sleepTimerDeadlineMs = 0L
+                        }
+                    }
+
+                    // Auto-clear SponsorBlock skip toast after 6s
+                    val existingSkip = _uiState.value.lastSkipEvent?.takeIf {
+                        now - it.timestampMs < 6_000L
+                    }
+
+                    _uiState.update {
+                        it.copy(
+                            positionMs = pos,
+                            durationMs = dur,
+                            bufferedPositionMs = buffered,
+                            isPlaying = player.isPlaying,
+                            sleepTimerMode = sleepMode,
+                            sleepTimerRemainingMs = sleepRem,
+                            lastSkipEvent = existingSkip
+                        )
+                    }
+
+                    // SponsorBlock auto-skip check
+                    if (player.isPlaying) {
+                        val segments = _uiState.value.sponsorSegments
+                        val hit = segments.firstOrNull { seg ->
+                            seg.uuid !in skippedSegmentUuids &&
+                                pos >= seg.startMs &&
+                                pos < seg.endMs - 400L
+                        }
+                        if (hit != null) {
+                            skippedSegmentUuids.add(hit.uuid)
+                            player.seekTo(hit.endMs)
+                            _uiState.update {
+                                it.copy(
+                                    positionMs = hit.endMs,
+                                    lastSkipEvent = SponsorSkipEvent(
+                                        segment = hit,
+                                        previousPositionMs = pos
+                                    )
+                                )
+                            }
+                        }
+
+                        // Save watch position every 5s
+                        if (now - lastSavedHistoryTick >= 5_000L) {
+                            lastSavedHistoryTick = now
+                            persistCurrentPosition()
+                        }
+                    }
+                }
+                delay(400L)
+            }
+        }
+    }
+
+    fun persistCurrentPosition() {
+        val vid = _uiState.value.currentVideo?.videoId ?: return
+        val pos = _playerInstance.value?.currentPosition ?: _uiState.value.positionMs
+        if (pos > 0L && _uiState.value.details?.isLive != true) {
+            runCatching {
+                TubeApplication.instance.database.updateWatchPosition(vid, pos)
+            }
+        }
+    }
+}

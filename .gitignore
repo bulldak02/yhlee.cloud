@@ -27,6 +27,8 @@ webmail/rspamd/local.d/worker-controller.inc
 
 # 2. Runtime Databases, Caches & Logs
 **/data/
+!tube-player-android/app/src/main/java/cloud/yhlee/tube/data/
+!tube-player-android/app/src/main/java/cloud/yhlee/tube/data/**
 **/*.db
 **/*.db-wal
 **/*.db-shm
@@ -48,6 +50,7 @@ webmail/rspamd/local.d/worker-controller.inc
 **/*.ipa
 delivery-rider-android/out/
 delivery-ledger-android/out/
+tube-player-android/out/
 
 # 4. Large Media, Game ROMs, Raw DATs & Portfolio PDFs
 arcade-web/roms/
