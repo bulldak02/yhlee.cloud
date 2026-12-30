@@ -14,6 +14,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.dash.manifest.DashManifestParser
@@ -57,7 +58,15 @@ import kotlinx.coroutines.launch
 @OptIn(UnstableApi::class)
 object PlaybackController {
 
+    private enum class PlaybackTransport {
+        DASH,
+        HLS,
+        PROGRESSIVE_ALT
+    }
+
     private const val STREAM_URL_MAX_AGE_MS = 20 * 60 * 1000L // 20 min before refreshing signed URLs
+    private const val MAX_RECOVERY_ATTEMPTS = 4
+    private const val HEALTHY_PLAYBACK_RESET_MS = 10_000L
 
     private lateinit var appContext: Context
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -76,6 +85,14 @@ object PlaybackController {
         )
     }
 
+    private val ytProgressiveDataSourceFactory by lazy {
+        YoutubeChunkedDataSource.Factory(
+            client = NewPipeDownloader.getPlaybackHttpClient(),
+            rangeParameterEnabled = false,
+            rnParameterEnabled = true
+        )
+    }
+
     private val ytHlsDataSourceFactory by lazy {
         YoutubeChunkedDataSource.Factory(
             client = NewPipeDownloader.getPlaybackHttpClient(),
@@ -89,6 +106,7 @@ object PlaybackController {
     private var serviceRef: TubePlaybackService? = null
 
     private var loadJob: Job? = null
+    private var recoveryJob: Job? = null
     private var sponsorJob: Job? = null
     private var tickerJob: Job? = null
 
@@ -97,7 +115,9 @@ object PlaybackController {
     private var sleepTimerDeadlineMs = 0L
     private var pendingServiceAction: (() -> Unit)? = null
     private var detailsLoadedAtMs = 0L
-    private var lastAutoReloadAtMs = 0L
+    private var recoveryAttempt = 0
+    private var currentTransport = PlaybackTransport.DASH
+    private var healthyPlaybackSinceMs = 0L
 
     fun init(context: Context) {
         appContext = context.applicationContext
@@ -196,13 +216,129 @@ object PlaybackController {
 
         override fun onPlayerError(error: PlaybackException) {
             val state = _uiState.value
-            val now = System.currentTimeMillis()
-            // Auto-refresh expired YouTube stream URLs once seamlessly at the current position
-            if (state.currentVideo != null && now - lastAutoReloadAtMs > 15_000L) {
-                lastAutoReloadAtMs = now
+            val currentVideo = state.currentVideo
+            val httpCode = extractHttpStatusCode(error)
+            val isRecoverable = httpCode != null || error.errorCode in RECOVERABLE_ERROR_CODES
+
+            if (currentVideo != null && isRecoverable && recoveryAttempt < MAX_RECOVERY_ATTEMPTS) {
+                val attempt = ++recoveryAttempt
+                healthyPlaybackSinceMs = 0L
                 val resumePos = (_playerInstance.value?.currentPosition ?: state.positionMs).coerceAtLeast(0L)
-                _uiState.update { it.copy(isLoading = true, errorMessage = null, positionMs = resumePos) }
-                loadAndPrepare(state.currentVideo, explicitStartPositionMs = resumePos, forceRefresh = true)
+                val cachedDetails = state.details
+                val hasHls = !cachedDetails?.hlsUrl.isNullOrBlank()
+                val sessionAgeMs = if (detailsLoadedAtMs > 0L) {
+                    System.currentTimeMillis() - detailsLoadedAtMs
+                } else {
+                    Long.MAX_VALUE
+                }
+
+                _uiState.update {
+                    it.copy(
+                        isLoading = true,
+                        isBuffering = true,
+                        isPlaying = false,
+                        errorMessage = null,
+                        positionMs = resumePos
+                    )
+                }
+
+                recoveryJob?.cancel()
+                recoveryJob = scope.launch {
+                    NewPipeDownloader.evictIdleConnections()
+                    when (attempt) {
+                        1 -> {
+                            // If stream failed immediately right after loading and VisionOS HLS is
+                            // already available, switch straight to HLS (~0.2s). Otherwise refresh
+                            // the YouTube visitorData session cleanly at the exact playback position.
+                            if (currentTransport == PlaybackTransport.DASH &&
+                                cachedDetails != null &&
+                                hasHls &&
+                                sessionAgeMs < 25_000L
+                            ) {
+                                currentTransport = PlaybackTransport.HLS
+                                delay(150L)
+                                _uiState.update { it.copy(isLoading = false, errorMessage = null) }
+                                prepareExoPlayer(
+                                    details = cachedDetails,
+                                    quality = state.selectedQuality,
+                                    audio = state.selectedAudio,
+                                    subtitle = state.selectedSubtitle,
+                                    audioOnly = state.audioOnly,
+                                    startPositionMs = resumePos,
+                                    playWhenReady = true,
+                                    transport = PlaybackTransport.HLS
+                                )
+                            } else {
+                                delay(250L)
+                                loadAndPrepare(
+                                    item = currentVideo,
+                                    explicitStartPositionMs = resumePos,
+                                    forceRefresh = true,
+                                    transport = currentTransport
+                                )
+                            }
+                        }
+                        2 -> {
+                            if (currentTransport != PlaybackTransport.HLS &&
+                                cachedDetails != null &&
+                                hasHls &&
+                                sessionAgeMs < 25_000L
+                            ) {
+                                currentTransport = PlaybackTransport.HLS
+                                delay(200L)
+                                _uiState.update { it.copy(isLoading = false, errorMessage = null) }
+                                prepareExoPlayer(
+                                    details = cachedDetails,
+                                    quality = state.selectedQuality,
+                                    audio = state.selectedAudio,
+                                    subtitle = state.selectedSubtitle,
+                                    audioOnly = state.audioOnly,
+                                    startPositionMs = resumePos,
+                                    playWhenReady = true,
+                                    transport = PlaybackTransport.HLS
+                                )
+                            } else {
+                                delay(450L)
+                                val nextTransport = if (hasHls) {
+                                    PlaybackTransport.HLS
+                                } else {
+                                    PlaybackTransport.PROGRESSIVE_ALT
+                                }
+                                loadAndPrepare(
+                                    item = currentVideo,
+                                    explicitStartPositionMs = resumePos,
+                                    forceRefresh = true,
+                                    transport = nextTransport
+                                )
+                            }
+                        }
+                        3 -> {
+                            delay(800L)
+                            val nextTransport = if (currentTransport == PlaybackTransport.HLS) {
+                                PlaybackTransport.DASH
+                            } else if (hasHls) {
+                                PlaybackTransport.HLS
+                            } else {
+                                PlaybackTransport.DASH
+                            }
+                            loadAndPrepare(
+                                item = currentVideo,
+                                explicitStartPositionMs = resumePos,
+                                forceRefresh = true,
+                                transport = nextTransport
+                            )
+                        }
+                        else -> {
+                            delay(1_200L)
+                            loadAndPrepare(
+                                item = currentVideo,
+                                explicitStartPositionMs = resumePos,
+                                forceRefresh = true,
+                                transport = PlaybackTransport.PROGRESSIVE_ALT
+                            )
+                        }
+                    }
+                }
                 return
             }
 
@@ -211,7 +347,7 @@ object PlaybackController {
                     isLoading = false,
                     isBuffering = false,
                     isPlaying = false,
-                    errorMessage = "재생 오류 (${error.errorCodeName}): 다시 시도하거나 화질을 변경해 보세요."
+                    errorMessage = formatPlaybackErrorMessage(error, httpCode)
                 )
             }
         }
@@ -233,6 +369,11 @@ object PlaybackController {
         }
         val index = currentQueue.indexOfFirst { it.videoId == item.videoId }.coerceAtLeast(0)
         val defaultAudioOnly = TubeApplication.instance.settingsStore.current.defaultAudioOnly
+
+        recoveryJob?.cancel()
+        recoveryAttempt = 0
+        currentTransport = PlaybackTransport.DASH
+        healthyPlaybackSinceMs = 0L
 
         _uiState.update {
             it.copy(
@@ -288,11 +429,13 @@ object PlaybackController {
     private fun loadAndPrepare(
         item: VideoItem,
         explicitStartPositionMs: Long? = null,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        transport: PlaybackTransport = PlaybackTransport.DASH
     ) {
         loadJob?.cancel()
         sponsorJob?.cancel()
         skippedSegmentUuids.clear()
+        currentTransport = transport
 
         loadJob = scope.launch {
             val app = TubeApplication.instance
@@ -322,7 +465,13 @@ object PlaybackController {
                 details.videoStreams,
                 prevQualityHeight ?: settings.defaultMaxHeight
             )
-            val selectedAudio = pickPreferredAudio(details.audioStreams, settings.preferKoreanAudioDub)
+            val prevAudioTrackId = _uiState.value.selectedAudio
+                ?.takeIf { _uiState.value.details?.videoId == details.videoId }
+                ?.trackId
+                ?.takeIf { it.isNotBlank() }
+            val selectedAudio = prevAudioTrackId?.let { tid ->
+                details.audioStreams.firstOrNull { it.trackId == tid }
+            } ?: pickPreferredAudio(details.audioStreams, settings.preferKoreanAudioDub)
             val resumeMs = when {
                 details.isLive -> 0L
                 explicitStartPositionMs != null -> explicitStartPositionMs.coerceAtLeast(0L)
@@ -345,7 +494,7 @@ object PlaybackController {
                     errorMessage = null,
                     selectedQuality = selectedQuality,
                     selectedAudio = selectedAudio,
-                    selectedSubtitle = null,
+                    selectedSubtitle = if (state.details?.videoId == details.videoId) state.selectedSubtitle else null,
                     positionMs = resumeMs,
                     durationMs = (details.durationSec.coerceAtLeast(0L)) * 1000L,
                     queue = newQueue
@@ -356,10 +505,11 @@ object PlaybackController {
                 details = details,
                 quality = selectedQuality,
                 audio = selectedAudio,
-                subtitle = null,
+                subtitle = _uiState.value.selectedSubtitle,
                 audioOnly = _uiState.value.audioOnly,
                 startPositionMs = resumeMs,
-                playWhenReady = true
+                playWhenReady = true,
+                transport = transport
             )
 
             // Fetch SponsorBlock segments asynchronously
@@ -382,15 +532,23 @@ object PlaybackController {
         subtitle: SubtitleOption?,
         audioOnly: Boolean,
         startPositionMs: Long,
-        playWhenReady: Boolean
+        playWhenReady: Boolean,
+        transport: PlaybackTransport = currentTransport
     ) {
         val player = _playerInstance.value
         if (player == null) {
             runWithServiceReady {
-                prepareExoPlayer(details, quality, audio, subtitle, audioOnly, startPositionMs, playWhenReady)
+                prepareExoPlayer(details, quality, audio, subtitle, audioOnly, startPositionMs, playWhenReady, transport)
             }
             return
         }
+
+        val effectiveTransport = if (transport == PlaybackTransport.HLS && details.hlsUrl.isNullOrBlank()) {
+            PlaybackTransport.DASH
+        } else {
+            transport
+        }
+        currentTransport = effectiveTransport
 
         val metadata = MediaMetadata.Builder()
             .setTitle(details.title)
@@ -402,7 +560,15 @@ object PlaybackController {
             }
             .build()
 
-        val mediaSource = buildMediaSource(details, quality, audio, subtitle, audioOnly, metadata)
+        val mediaSource = buildMediaSource(
+            details = details,
+            quality = quality,
+            audio = audio,
+            subtitle = subtitle,
+            audioOnly = audioOnly,
+            metadata = metadata,
+            transport = effectiveTransport
+        )
         if (mediaSource == null) {
             _uiState.update {
                 it.copy(
@@ -412,6 +578,28 @@ object PlaybackController {
             }
             return
         }
+
+        val useHlsTrackRules = effectiveTransport == PlaybackTransport.HLS ||
+            (details.isLive && !details.hlsUrl.isNullOrBlank()) ||
+            (details.videoStreams.isEmpty() && details.audioStreams.isEmpty() && !details.hlsUrl.isNullOrBlank())
+        val trackParamsBuilder = player.trackSelectionParameters.buildUpon()
+        if (useHlsTrackRules) {
+            trackParamsBuilder.setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, audioOnly)
+            if (!audioOnly && quality != null && quality.height > 0) {
+                trackParamsBuilder.setMaxVideoSize(Int.MAX_VALUE, quality.height)
+            } else {
+                trackParamsBuilder.clearVideoSizeConstraints()
+            }
+            val preferredLang = audio?.locale?.takeIf { it.isNotBlank() }
+                ?: if (TubeApplication.instance.settingsStore.current.preferKoreanAudioDub) "ko" else null
+            trackParamsBuilder.setPreferredAudioLanguage(preferredLang)
+        } else {
+            trackParamsBuilder
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
+                .clearVideoSizeConstraints()
+                .setPreferredAudioLanguage(null)
+        }
+        player.trackSelectionParameters = trackParamsBuilder.build()
 
         player.stop()
         player.setMediaSource(mediaSource)
@@ -429,21 +617,40 @@ object PlaybackController {
         audio: AudioStreamOption?,
         subtitle: SubtitleOption?,
         audioOnly: Boolean,
-        metadata: MediaMetadata
+        metadata: MediaMetadata,
+        transport: PlaybackTransport = PlaybackTransport.DASH
     ): MediaSource? {
-        val bestAudio: AudioStreamOption? = audio ?: details.audioStreams.firstOrNull()
+        val primaryAudio: AudioStreamOption? = audio ?: details.audioStreams.firstOrNull()
+        val bestAudio: AudioStreamOption? = if (transport == PlaybackTransport.PROGRESSIVE_ALT) {
+            pickAlternateAudio(details, primaryAudio) ?: primaryAudio
+        } else {
+            primaryAudio
+        }
 
-        // Live HLS stream
-        if (details.isLive && !details.hlsUrl.isNullOrBlank()) {
+        // Live HLS stream or explicit VisionOS HLS fallback (immune to /videoplayback 403)
+        if ((details.isLive || transport == PlaybackTransport.HLS) && !details.hlsUrl.isNullOrBlank()) {
             val hlsItem = MediaItem.Builder()
                 .setUri(details.hlsUrl)
                 .setMediaMetadata(metadata)
                 .build()
-            return HlsMediaSource.Factory(ytHlsDataSourceFactory)
+            val hlsSource = HlsMediaSource.Factory(ytHlsDataSourceFactory)
                 .setAllowChunklessPreparation(true)
                 .createMediaSource(hlsItem)
+
+            if (subtitle != null && !audioOnly && !details.isLive) {
+                val subConfig = MediaItem.SubtitleConfiguration.Builder(Uri.parse(subtitle.url))
+                    .setMimeType(subtitle.mimeType)
+                    .setLanguage(subtitle.languageTag)
+                    .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                    .build()
+                val subSource = SingleSampleMediaSource.Factory(ytHlsDataSourceFactory)
+                    .createMediaSource(subConfig, C.TIME_UNSET)
+                return MergingMediaSource(hlsSource, subSource)
+            }
+            return hlsSource
         }
 
+        val allowDash = transport != PlaybackTransport.PROGRESSIVE_ALT
         val sources = mutableListOf<MediaSource>()
 
         if (audioOnly && bestAudio != null) {
@@ -452,7 +659,7 @@ object PlaybackController {
                 deliveryMethod = bestAudio.deliveryMethod,
                 itagItem = bestAudio.itagItem,
                 durationSec = details.durationSec,
-                useDashCreator = true,
+                useDashCreator = allowDash,
                 metadata = metadata
             )
         } else {
@@ -463,7 +670,7 @@ object PlaybackController {
                     deliveryMethod = chosenVideo.deliveryMethod,
                     itagItem = chosenVideo.itagItem,
                     durationSec = details.durationSec,
-                    useDashCreator = chosenVideo.isVideoOnly,
+                    useDashCreator = allowDash && chosenVideo.isVideoOnly,
                     metadata = metadata
                 )
 
@@ -473,7 +680,7 @@ object PlaybackController {
                         deliveryMethod = bestAudio.deliveryMethod,
                         itagItem = bestAudio.itagItem,
                         durationSec = details.durationSec,
-                        useDashCreator = true,
+                        useDashCreator = allowDash,
                         metadata = null
                     )
                 }
@@ -483,7 +690,7 @@ object PlaybackController {
                     deliveryMethod = bestAudio.deliveryMethod,
                     itagItem = bestAudio.itagItem,
                     durationSec = details.durationSec,
-                    useDashCreator = true,
+                    useDashCreator = allowDash,
                     metadata = metadata
                 )
             } else if (!details.hlsUrl.isNullOrBlank()) {
@@ -541,7 +748,7 @@ object PlaybackController {
                     .createMediaSource(mediaItem)
             }
             DeliveryMethod.DASH -> {
-                if (itagItem != null) {
+                if (useDashCreator && itagItem != null) {
                     val dashSource = runCatching {
                         val mpd = YoutubeOtfDashManifestCreator.fromOtfStreamingUrl(
                             url,
@@ -579,11 +786,58 @@ object PlaybackController {
             else -> Unit
         }
 
-        // Fallback to chunked ProgressiveMediaSource with YouTube POST &range= DataSource
-        return ProgressiveMediaSource.Factory(ytDashDataSourceFactory)
+        // Progressive fallback MUST use rangeParameterEnabled = false (Range: header) per NewPipe
+        return ProgressiveMediaSource.Factory(ytProgressiveDataSourceFactory)
             .setContinueLoadingCheckIntervalBytes(512 * 1024)
             .createMediaSource(mediaItem)
     }
+
+    private fun pickAlternateAudio(
+        details: VideoDetails,
+        primary: AudioStreamOption?
+    ): AudioStreamOption? {
+        if (primary == null || details.fallbackAudioStreams.isEmpty()) return primary
+        val sameTrackCandidates = details.fallbackAudioStreams.filter { opt ->
+            opt.url != primary.url && (
+                (primary.trackId.isNotBlank() && opt.trackId == primary.trackId) ||
+                    (primary.trackId.isBlank() && opt.locale.equals(primary.locale, ignoreCase = true) && opt.isOriginal == primary.isOriginal)
+                )
+        }
+        return sameTrackCandidates.firstOrNull { it.mimeType != primary.mimeType }
+            ?: sameTrackCandidates.firstOrNull()
+            ?: details.fallbackAudioStreams.firstOrNull { it.url != primary.url && it.mimeType != primary.mimeType }
+            ?: primary
+    }
+
+    private fun extractHttpStatusCode(error: Throwable?): Int? {
+        var cur: Throwable? = error
+        var depth = 0
+        while (cur != null && depth < 12) {
+            if (cur is HttpDataSource.InvalidResponseCodeException) {
+                return cur.responseCode
+            }
+            cur = cur.cause
+            depth++
+        }
+        return null
+    }
+
+    private fun formatPlaybackErrorMessage(error: PlaybackException, httpCode: Int?): String = when (httpCode) {
+        403 -> "재생 오류 (HTTP 403): YouTube 서버가 스트림 요청을 거부했습니다. VPN 사용 중이면 잠시 끄거나 '다시 시도'를 눌러 보세요."
+        429 -> "재생 오류 (HTTP 429): 요청이 많아 일시 제한되었습니다. 잠시 후 '다시 시도'를 눌러 보세요."
+        404, 410 -> "재생 오류 (HTTP $httpCode): 스트림 주소가 만료되었습니다. '다시 시도'를 눌러 새로 불러오세요."
+        in 400..599 -> "재생 오류 (HTTP $httpCode): 네트워크 상태를 확인하고 다시 시도해 보세요."
+        else -> "재생 오류 (${error.errorCodeName}): 다시 시도하거나 화질을 변경해 보세요."
+    }
+
+    private val RECOVERABLE_ERROR_CODES = setOf(
+        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+        PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+        PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+        PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE
+    )
 
     private fun pickPreferredQuality(
         streams: List<VideoStreamOption>,
@@ -634,10 +888,15 @@ object PlaybackController {
             return
         }
 
-        // Player exists but is IDLE, empty, or errored -> reload & resume at saved position
+        // If player is in error state, force a fresh stream reload rather than reusing broken URLs
+        if (player.playerError != null) {
+            retryCurrent()
+            return
+        }
+
+        // Player exists but is IDLE or empty -> reload & resume at saved position
         if (player.playbackState == Player.STATE_IDLE ||
-            player.mediaItemCount == 0 ||
-            player.playerError != null
+            player.mediaItemCount == 0
         ) {
             val current = state.currentVideo ?: return
             val resumePos = state.positionMs.coerceAtLeast(0L)
@@ -727,6 +986,8 @@ object PlaybackController {
         val details = _uiState.value.details ?: return
         val pos = _playerInstance.value?.currentPosition ?: _uiState.value.positionMs
         val wasPlaying = _playerInstance.value?.playWhenReady ?: true
+        recoveryJob?.cancel()
+        recoveryAttempt = 0
         _uiState.update { it.copy(selectedQuality = option, audioOnly = false, errorMessage = null) }
         prepareExoPlayer(details, option, _uiState.value.selectedAudio, _uiState.value.selectedSubtitle, false, pos, wasPlaying)
     }
@@ -735,6 +996,8 @@ object PlaybackController {
         val details = _uiState.value.details ?: return
         val pos = _playerInstance.value?.currentPosition ?: _uiState.value.positionMs
         val wasPlaying = _playerInstance.value?.playWhenReady ?: true
+        recoveryJob?.cancel()
+        recoveryAttempt = 0
         _uiState.update { it.copy(selectedAudio = option, errorMessage = null) }
         prepareExoPlayer(details, _uiState.value.selectedQuality, option, _uiState.value.selectedSubtitle, _uiState.value.audioOnly, pos, wasPlaying)
     }
@@ -749,7 +1012,9 @@ object PlaybackController {
 
     fun setAudioOnly(enabled: Boolean) {
         val details = _uiState.value.details
-        _uiState.update { it.copy(audioOnly = enabled) }
+        recoveryJob?.cancel()
+        recoveryAttempt = 0
+        _uiState.update { it.copy(audioOnly = enabled, errorMessage = null) }
         if (details != null) {
             val pos = _playerInstance.value?.currentPosition ?: _uiState.value.positionMs
             val wasPlaying = _playerInstance.value?.playWhenReady ?: true
@@ -786,9 +1051,14 @@ object PlaybackController {
     fun retryCurrent() {
         val cur = _uiState.value.currentVideo ?: return
         val pos = _uiState.value.positionMs.coerceAtLeast(0L)
+        recoveryJob?.cancel()
+        recoveryAttempt = 0
+        currentTransport = PlaybackTransport.DASH
+        healthyPlaybackSinceMs = 0L
+        NewPipeDownloader.evictIdleConnections()
         _uiState.update { it.copy(isLoading = true, errorMessage = null) }
         runWithServiceReady {
-            loadAndPrepare(cur, explicitStartPositionMs = pos, forceRefresh = true)
+            loadAndPrepare(cur, explicitStartPositionMs = pos, forceRefresh = true, transport = PlaybackTransport.DASH)
         }
     }
 
@@ -913,11 +1183,15 @@ object PlaybackController {
         persistCurrentPosition()
         stopFloatingPopup()
         loadJob?.cancel()
+        recoveryJob?.cancel()
         sponsorJob?.cancel()
         _playerInstance.value?.stop()
         _playerInstance.value?.clearMediaItems()
         cancelSleepTimer()
         detailsLoadedAtMs = 0L
+        recoveryAttempt = 0
+        currentTransport = PlaybackTransport.DASH
+        healthyPlaybackSinceMs = 0L
         _uiState.value = PlayerUiState()
     }
 
@@ -990,7 +1264,17 @@ object PlaybackController {
                         )
                     }
 
-                    // SponsorBlock auto-skip check
+                    // SponsorBlock auto-skip check & recovery budget reset on healthy playback
+                    if (player.isPlaying && player.playbackState == Player.STATE_READY) {
+                        if (healthyPlaybackSinceMs == 0L) {
+                            healthyPlaybackSinceMs = now
+                        } else if (recoveryAttempt > 0 && now - healthyPlaybackSinceMs >= HEALTHY_PLAYBACK_RESET_MS) {
+                            recoveryAttempt = 0
+                        }
+                    } else if (!player.isPlaying) {
+                        healthyPlaybackSinceMs = 0L
+                    }
+
                     if (player.isPlaying) {
                         val segments = _uiState.value.sponsorSegments
                         val hit = segments.firstOrNull { seg ->

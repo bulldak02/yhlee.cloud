@@ -14,6 +14,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import org.schabi.newpipe.extractor.localization.Localization
 import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
 import java.io.EOFException
 import java.io.IOException
@@ -24,7 +25,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * Media3 DataSource optimized for YouTube googlevideo.com streams.
  *
  * Uses YouTube's native POST + `&range=` + `&rn=` chunked protocol for `/videoplayback`
- * endpoints to avoid YouTube's open-ended GET throttling and avoid slow byte-skipping on seeks.
+ * DASH segments to avoid open-ended GET throttling, matches the extractor's VisionOS
+ * localization User-Agent, gracefully handles HTTP 416 at EOF, and automatically falls back
+ * from POST to standard GET + `Range:` header if googlevideo rejects a POST request.
  */
 @OptIn(UnstableApi::class)
 class YoutubeChunkedDataSource(
@@ -55,66 +58,26 @@ class YoutubeChunkedDataSource(
         bytesToRead = 0L
         transferInitializing(dataSpec)
 
-        var requestUrl = dataSpec.uri.toString()
         val isVideoPlayback = dataSpec.uri.path?.startsWith("/videoplayback") == true
+        var usedRangeParam = isVideoPlayback && rangeParameterEnabled
 
-        if (isVideoPlayback && rnParameterEnabled && !requestUrl.contains("&rn=")) {
-            val sep = if (requestUrl.contains("?")) "&" else "?"
-            requestUrl += "${sep}rn=${requestCounter.getAndIncrement()}"
-        }
+        var executedResponse = executeRequest(
+            dataSpec = dataSpec,
+            isVideoPlayback = isVideoPlayback,
+            usePostWithRangeParam = usedRangeParam,
+            appendRn = isVideoPlayback && rnParameterEnabled
+        )
 
-        val useRangeParam = isVideoPlayback && rangeParameterEnabled
-        if (useRangeParam) {
-            val rangeParam = buildRangeQueryParam(dataSpec.position, dataSpec.length)
-            if (rangeParam != null) {
-                val sep = if (requestUrl.contains("?")) "&" else "?"
-                requestUrl += "$sep$rangeParam"
-            }
-        }
-
-        val userAgent = if (YoutubeParsingHelper.isVisionOsStreamingUrl(requestUrl)) {
-            YoutubeParsingHelper.getVisionOsUserAgent(null)
-        } else {
-            NewPipeDownloader.USER_AGENT
-        }
-
-        val reqBuilder = Request.Builder()
-            .url(requestUrl)
-            .header("User-Agent", userAgent)
-            .header("Accept-Encoding", "identity")
-            .header("TE", "trailers")
-
-        if (YoutubeParsingHelper.isWebStreamingUrl(requestUrl)) {
-            reqBuilder
-                .header("Origin", YOUTUBE_BASE_URL)
-                .header("Referer", YOUTUBE_BASE_URL)
-                .header("Sec-Fetch-Dest", "empty")
-                .header("Sec-Fetch-Mode", "cors")
-                .header("Sec-Fetch-Site", "cross-site")
-        }
-
-        // Standard Range header only when NOT using YouTube's &range= query param
-        if (!useRangeParam) {
-            val rangeHeader = buildRangeHeader(dataSpec.position, dataSpec.length)
-            if (rangeHeader != null) {
-                reqBuilder.header("Range", rangeHeader)
-            }
-        }
-
-        // YouTube /videoplayback uses POST with tiny 2-byte body; HLS manifests/subtitles use GET
-        if (isVideoPlayback && rangeParameterEnabled) {
-            reqBuilder.post(POST_BODY.toRequestBody(null))
-        } else {
-            reqBuilder.get()
-        }
-
-        val executedResponse = try {
-            client.newCall(reqBuilder.build()).execute()
-        } catch (e: IOException) {
-            throw HttpDataSource.HttpDataSourceException.createForIOException(
-                e,
-                dataSpec,
-                HttpDataSource.HttpDataSourceException.TYPE_OPEN
+        // If YouTube rejects a chunked POST (e.g. HTTP 403/400/405), immediately retry once
+        // using standard GET + Range header before surfacing an error to ExoPlayer.
+        if (usedRangeParam && executedResponse.code in POST_FALLBACK_STATUS_CODES) {
+            runCatching { executedResponse.close() }
+            usedRangeParam = false
+            executedResponse = executeRequest(
+                dataSpec = dataSpec,
+                isVideoPlayback = isVideoPlayback,
+                usePostWithRangeParam = false,
+                appendRn = false
             )
         }
 
@@ -123,6 +86,19 @@ class YoutubeChunkedDataSource(
 
         if (!executedResponse.isSuccessful) {
             val headers = executedResponse.headers.toMultimap()
+
+            // Handle HTTP 416 gracefully when requesting exactly at EOF (matches NewPipe behavior)
+            if (code == 416) {
+                val documentSize = parseDocumentSize(executedResponse.header("Content-Range"))
+                if (documentSize != C.LENGTH_UNSET.toLong() && dataSpec.position == documentSize) {
+                    closeConnectionQuietly()
+                    opened = true
+                    bytesToRead = 0L
+                    transferStarted(dataSpec)
+                    return if (dataSpec.length != C.LENGTH_UNSET.toLong()) dataSpec.length else 0L
+                }
+            }
+
             val errorBody = runCatching { executedResponse.body?.bytes() }.getOrNull() ?: ByteArray(0)
             closeConnectionQuietly()
             throw HttpDataSource.InvalidResponseCodeException(
@@ -146,7 +122,7 @@ class YoutubeChunkedDataSource(
         }
 
         // With YouTube `&range=`, a 200 OK already starts at `dataSpec.position` (bytesToSkip = 0)
-        val bytesToSkip = if (!useRangeParam && code == 200 && dataSpec.position > 0L) {
+        val bytesToSkip = if (!usedRangeParam && code == 200 && dataSpec.position > 0L) {
             dataSpec.position
         } else {
             0L
@@ -183,6 +159,75 @@ class YoutubeChunkedDataSource(
         }
 
         return bytesToRead
+    }
+
+    private fun executeRequest(
+        dataSpec: DataSpec,
+        isVideoPlayback: Boolean,
+        usePostWithRangeParam: Boolean,
+        appendRn: Boolean
+    ): Response {
+        var requestUrl = dataSpec.uri.toString()
+
+        if (appendRn && !requestUrl.contains("&rn=")) {
+            val sep = if (requestUrl.contains("?")) "&" else "?"
+            requestUrl += "${sep}rn=${requestCounter.getAndIncrement()}"
+        }
+
+        if (usePostWithRangeParam && !requestUrl.contains("&range=")) {
+            // Never send a rangeless POST to /videoplayback — always supply explicit range=
+            val rangeParam = buildRangeQueryParam(dataSpec.position, dataSpec.length)
+            val sep = if (requestUrl.contains("?")) "&" else "?"
+            requestUrl += "$sep$rangeParam"
+        }
+
+        val isVisionOsUrl = YoutubeParsingHelper.isVisionOsStreamingUrl(requestUrl) ||
+            requestUrl.contains("/c/VISIONOS/", ignoreCase = true) ||
+            requestUrl.contains("googlevideo.com/api/manifest/hls_", ignoreCase = true)
+        val userAgent = if (isVisionOsUrl) {
+            YoutubeParsingHelper.getVisionOsUserAgent(VISIONOS_LOCALIZATION)
+        } else {
+            NewPipeDownloader.USER_AGENT
+        }
+
+        val reqBuilder = Request.Builder()
+            .url(requestUrl)
+            .header("User-Agent", userAgent)
+            .header("Accept-Encoding", "identity")
+            .header("TE", "trailers")
+
+        if (YoutubeParsingHelper.isWebStreamingUrl(requestUrl)) {
+            reqBuilder
+                .header("Origin", YOUTUBE_BASE_URL)
+                .header("Referer", YOUTUBE_BASE_URL)
+                .header("Sec-Fetch-Dest", "empty")
+                .header("Sec-Fetch-Mode", "cors")
+                .header("Sec-Fetch-Site", "cross-site")
+        }
+
+        // Standard HTTP Range header when NOT using YouTube's `&range=` query param
+        if (!usePostWithRangeParam) {
+            val rangeHeader = buildRangeHeader(dataSpec.position, dataSpec.length)
+            if (rangeHeader != null) {
+                reqBuilder.header("Range", rangeHeader)
+            }
+        }
+
+        if (usePostWithRangeParam) {
+            reqBuilder.post(POST_BODY.toRequestBody(null))
+        } else {
+            reqBuilder.get()
+        }
+
+        return try {
+            client.newCall(reqBuilder.build()).execute()
+        } catch (e: IOException) {
+            throw HttpDataSource.HttpDataSourceException.createForIOException(
+                e,
+                dataSpec,
+                HttpDataSource.HttpDataSourceException.TYPE_OPEN
+            )
+        }
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
@@ -257,27 +302,37 @@ class YoutubeChunkedDataSource(
         }
     }
 
-    private fun buildRangeQueryParam(position: Long, length: Long): String? {
-        if (position == 0L && length == C.LENGTH_UNSET.toLong()) return null
-        val sb = StringBuilder("range=").append(position).append("-")
-        if (length != C.LENGTH_UNSET.toLong()) {
-            sb.append(position + length - 1L)
+    private fun buildRangeQueryParam(position: Long, length: Long): String {
+        val safePos = position.coerceAtLeast(0L)
+        val sb = StringBuilder("range=").append(safePos).append("-")
+        if (length != C.LENGTH_UNSET.toLong() && length > 0L) {
+            sb.append(safePos + length - 1L)
         }
         return sb.toString()
     }
 
     private fun buildRangeHeader(position: Long, length: Long): String? {
-        if (position == 0L && length == C.LENGTH_UNSET.toLong()) return null
-        val sb = StringBuilder("bytes=").append(position).append("-")
-        if (length != C.LENGTH_UNSET.toLong()) {
-            sb.append(position + length - 1L)
+        if (position <= 0L && length == C.LENGTH_UNSET.toLong()) return null
+        val safePos = position.coerceAtLeast(0L)
+        val sb = StringBuilder("bytes=").append(safePos).append("-")
+        if (length != C.LENGTH_UNSET.toLong() && length > 0L) {
+            sb.append(safePos + length - 1L)
         }
         return sb.toString()
     }
 
+    private fun parseDocumentSize(contentRangeHeader: String?): Long {
+        if (contentRangeHeader.isNullOrBlank()) return C.LENGTH_UNSET.toLong()
+        val slashIdx = contentRangeHeader.lastIndexOf('/')
+        if (slashIdx < 0 || slashIdx == contentRangeHeader.lastIndex) return C.LENGTH_UNSET.toLong()
+        return contentRangeHeader.substring(slashIdx + 1).trim().toLongOrNull() ?: C.LENGTH_UNSET.toLong()
+    }
+
     companion object {
         private const val YOUTUBE_BASE_URL = "https://www.youtube.com"
+        private val VISIONOS_LOCALIZATION = Localization("ko", "KR")
         private val POST_BODY = byteArrayOf(0x78, 0x00)
+        private val POST_FALLBACK_STATUS_CODES = setOf(400, 403, 405)
         private val requestCounter = AtomicInteger(0)
     }
 }

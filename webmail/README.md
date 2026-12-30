@@ -181,6 +181,15 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2026-12-30 #142] `YhTube` `ERROR_CODE_IO_BAD_HTTP_STATUS`(YouTube VisionOS HTTP 403) 다단계 자동 복구 및 스트림 프로토콜 개선 (`v1.0.6`)
+- **변경 파일**: `tube-player-android/app/{build.gradle.kts,src/main/java/cloud/yhlee/tube/{model/Models.kt,data/{NewPipeDownloader.kt,YouTubeRepository.kt},player/{YoutubeChunkedDataSource.kt,PlaybackController.kt}}}`, `webmail/README.md`
+- **원인**: 2026년 12월 말 기준 YouTube가 `VISIONOS` 클라이언트의 `/videoplayback` 적응형 스트림에 간헐적 HTTP 403(`poToken` 검증 강화, 특히 재생 시작 직후·약 59초 경과 시·VPN/모바일 LTE 환경)을 반환하는 현상이 발생하며, 기존 `v1.0.5`는 15초 쿨다운 내 1회 동일 DASH 재시도만 수행해 즉시 오류 화면으로 중단됨. 또한 듀얼스택 LTE/VPN IP 패밀리 불일치(`ip=` 서명 불일치), `ProgressiveMediaSource`에 `rangeParameterEnabled=true` 오적용, VisionOS HLS 경로의 User-Agent 미일치·무범위 POST·HTTP 416 미처리가 겹쳐 실패율을 높였음.
+- **조치 내용**:
+  - `NewPipeDownloader.kt`: InnerTube API와 미디어 스트리밍 공용 `ConsistentIpFamilyDns`(IPv4 우선·IPv6 폴백) 적용으로 듀얼스택 LTE/VPN `ip=` 서명 불일치 차단, Firefox UA 최신화(`rv:153.0`), `evictIdleConnections()` 추가.
+  - `YoutubeChunkedDataSource.kt`: VisionOS UA에 `Localization("ko", "KR")` 일치 적용 및 `/c/VISIONOS/`·`hls_` 매니페스트 URL 포함, 무범위 `POST` 차단(`range=0-` 명시), `POST` HTTP 403/400/405 수신 시 즉시 표준 `GET + Range:` 헤더 자동 폴백, HTTP 416 EOF 정상 처리.
+  - `PlaybackController.kt`·`YouTubeRepository.kt`·`Models.kt`: `ProgressiveMediaSource` 전용 `ytProgressiveDataSourceFactory(rangeParameterEnabled=false)` 분리, 비라이브 영상에서도 `details.hlsUrl`(`HlsMediaSource`) 자동 폴백(오디오 전용 시 비디오 트랙 비활성화·선호 오디오 언어 유지) 및 대체 오디오 코덱(`fallbackAudioStreams`) 폴백 구현. 오류 시 **최대 4단계 자동 복구**(세션 재발급 `forceRefresh` + 소켓 플러시 + VisionOS HLS 전환 + 대체 코덱 Progressive 전환)와 정상 재생 10초 유지 시 복구 카운터 자동 리셋으로 장시간 재생 중 반복되는 59초 403도 무중단 대응. 최종 실패 시 정확한 HTTP 상태 코드(예: `HTTP 403`) 및 원인 안내 표시.
+- **검증**: 로컬 Docker(`--platform linux/amd64`) 서명 Release APK(`v1.0.6`, code 7, 5.02 MB) 빌드·R8 패키징 성공 확인(`out/` 내 키스토어 미포함 확인), OPSEC 점검 후 `main` 푸시 및 GitHub Actions `yhtube-v1.0.6` 릴리즈·`tube.yhlee.cloud` 자동 반영 확인 예정.
+
 ### [2026-12-30 #139] `YhTube`(`tube-player-android`) 및 `tube-web`(`tube.yhlee.cloud`) 보안 점검·하드닝 패치
 - **변경 파일**: `tube-web/{.dockerignore,app/{app.py,static/{app.js,index.html}}}`, `tube-player-android/{Dockerfile,README.md,app/src/main/java/cloud/yhlee/tube/data/AppUpdater.kt}`, `.github/workflows/tube-player-android.yml`, `AGENTS.md`, `webmail/README.md`
 - **점검 결과**:

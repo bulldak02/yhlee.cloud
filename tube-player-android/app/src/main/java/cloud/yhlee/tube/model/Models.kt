@@ -136,6 +136,7 @@ data class VideoDetails(
     val hlsUrl: String?,
     val videoStreams: List<VideoStreamOption>,
     val audioStreams: List<AudioStreamOption>,
+    val fallbackAudioStreams: List<AudioStreamOption> = emptyList(),
     val subtitles: List<SubtitleOption>,
     val relatedVideos: List<VideoItem>
 ) {

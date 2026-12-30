@@ -123,7 +123,11 @@ class YouTubeRepository {
             "https://www.youtube.com/watch?v=$urlOrId"
         }
         val cacheKey = extractVideoId(canonicalUrl) ?: canonicalUrl
-        if (!forceRefresh) {
+        if (forceRefresh) {
+            synchronized(detailsCache) {
+                detailsCache.remove(cacheKey)
+            }
+        } else {
             synchronized(detailsCache) {
                 val cached = detailsCache[cacheKey]
                 if (cached != null &&
@@ -235,6 +239,13 @@ class YouTubeRepository {
                 )
             }
 
+        val allSortedAudioOptions = rawAudioOptions.sortedWith(
+            compareByDescending<AudioStreamOption> { audioTrackPriority(it) }
+                .thenByDescending { it.itagItem != null || it.deliveryMethod == DeliveryMethod.HLS }
+                .thenByDescending { it.mimeType == "audio/mp4" }
+                .thenByDescending { it.bitrate }
+        )
+
         val audioOptions = rawAudioOptions
             .groupBy { opt ->
                 opt.trackId.ifBlank { "${opt.locale.lowercase()}_${opt.trackType}_${opt.trackName}" }
@@ -305,6 +316,7 @@ class YouTubeRepository {
             hlsUrl = info.hlsUrl?.takeIf { it.isNotBlank() },
             videoStreams = dedupedVideos,
             audioStreams = audioOptions,
+            fallbackAudioStreams = allSortedAudioOptions,
             subtitles = subtitles,
             relatedVideos = related
         )
