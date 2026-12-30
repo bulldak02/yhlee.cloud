@@ -1,6 +1,6 @@
 # yhlee.cloud Homelab Stack (ARM64 Docker + Android Apps)
 
-Apple Silicon(macOS ARM64) 홈서버 위에서 **Docker Compose(12개 네이티브 ARM64 컨테이너)** + **호스트 네이티브 모니터링 데몬** + **3종의 실사용 Android Kotlin 앱**으로 직접 구축·운영 중인 통합 서비스 소스 저장소입니다.
+Apple Silicon(macOS ARM64) 홈서버 위에서 **Docker Compose(13개 네이티브 ARM64 컨테이너)** + **호스트 네이티브 모니터링 데몬** + **3종의 실사용 Android Kotlin 앱**으로 직접 구축·운영 중인 통합 서비스 소스 저장소입니다.
 
 > **보안 안내**: 이 저장소는 포트폴리오·코드 공개용으로 모든 실제 API 키, `.env`, 비밀번호 해시, Android 서명 키스토어(`release.keystore`), SQLite 운영 DB, 메일 스풀, ROM/PDF/APK 바이너리가 `.gitignore`로 완전히 제외되어 있습니다.
 
@@ -21,6 +21,7 @@ flowchart LR
     Caddy --> Omok["Rust Omok/Janggi/Chess (omok.yhlee.cloud)"]
     Caddy --> Tetris["Rust Anti-Cheat Tetris (tetris.yhlee.cloud)"]
     Caddy --> Arcade["Rust Retro Arcade (arcade.yhlee.cloud)"]
+    Caddy --> TubeWeb["Flask YhTube Portal (tube.yhlee.cloud)"]
     Caddy --> MacMon["Host mac-monitor (:8089, Admin SSO)"]
   end
 
@@ -28,6 +29,7 @@ flowchart LR
     AuthSSO --- Delivery
     AuthSSO --- Omok
     AuthSSO --- Arcade
+    AuthSSO --- TubeWeb
   end
 
   subgraph mailnet ["mailnet (Mail & Spam Stack)"]
@@ -53,6 +55,7 @@ flowchart LR
 | [`delivery-ledger-android/`](./delivery-ledger-android) | Kotlin (Android SDK 34) | 100% 폰 내부 SQLite 로컬 배달 장부, 읽기 전용 접근성 자동수집, 주유 알림 파밍, 실시간 GPS 운행/후면단속 TTS 경고, 플로팅 HUD, 하드웨어 H.264 1080p 동선 MP4 내보내기 |
 | [`delivery-rider-android/`](./delivery-rider-android) | Kotlin (Android SDK 34) | `delivery.yhlee.cloud` 실시간 동기화 컴패니언 앱, 오프라인 재전송 대기열, 실시간 SSE 새 메일 푸시 알림, GPS 운행·후면단속 공유 DB·동선 MP4 내보내기 |
 | [`tube-player-android/`](./tube-player-android) | Kotlin + Jetpack Compose + Media3 (Android SDK 35) | 개인용 광고 없는 네이티브 YouTube 클라이언트(`YhTube`), `NewPipeExtractor` 스트림 추출, 백그라운드 재생(`MediaSessionService`), Android PiP & 드래그 플로팅 팝업 창, SponsorBlock 자동 스킵, 로컬 SQLite 구독·재생목록·시청기록, 제스처·수면 타이머 |
+| [`tube-web/`](./tube-web) | Python (Flask + Gunicorn + SQLite) | SSO 통합 로그인(`auth.yhlee.cloud`) 전용 `YhTube` APK 배포·사용 가이드 포털(`tube.yhlee.cloud`), GitHub Releases 자동 동기화 + SHA-256 무결성 검증, 미인증 다운로드 원천 차단(`401`) |
 | [`webmail/`](./webmail) | Python (Flask + Gunicorn) + Sendmail + Dovecot + Rspamd + Caddy | 자체 메일 서버(DKIM/SPF/DMARC/GreetPause/Sieve), 관리자 승인제 웹메일, 안읽음/읽음 구분, 수신 확인, 모바일 실시간 SSE 푸시 API |
 | [`auth-sso/`](./auth-sso) | Rust (Axum + SQLite) | 메일 계정(`dovecot-users` 읽기 전용) 기반 자체 중앙 OAuth2 SSO IdP (내부 `ssonet` 백채널 코드 교환) |
 | [`omok-web/`](./omok-web) | Rust (Axum + WebSocket + SQLite) | SSO 연동 실시간 한글 오목(렌주 금수)·한글 장기(4대 포진)·FIDE 체스 3단계 Rust AI + 1:1 멀티 대전 + 로비 접속자/채팅 |
@@ -61,7 +64,7 @@ flowchart LR
 | [`mac-monitor/`](./mac-monitor) | Python 3 Stdlib (`launchd`) | Apple Silicon macOS CPU/RAM/APFS/외장 SSD/네트워크 + Docker 컨테이너 리소스·로그 실시간 관리자 대시보드 (Zero-Trust SSO Admin 전용) |
 | [`docker_http/`](./docker_http) | Apache `httpd:2.4` (Hardened) | Zero-JS / Zero inline style 정적 포트폴리오 웹 |
 | [`dns/`](./dns) | BIND 9 (Rocky Linux 9) | 내부 전용 권한 DNS (`127.0.0.1:15353`, Open Resolver 차단) |
-| [`docker-compose.yml`](./docker-compose.yml) | Docker Compose | 12개 ARM64 네이티브 서비스 통합 오케스트레이션 |
+| [`docker-compose.yml`](./docker-compose.yml) | Docker Compose | 13개 ARM64 네이티브 서비스 통합 오케스트레이션 |
 
 ---
 

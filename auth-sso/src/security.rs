@@ -35,6 +35,11 @@ pub const ALLOWED_CLIENTS: &[SsoClient] = &[
         label: "배달대행 수입분석 (delivery.yhlee.cloud)",
         redirect_uri: "https://delivery.yhlee.cloud/api/auth/sso/callback",
     },
+    SsoClient {
+        id: "tube",
+        label: "YhTube 앱 다운로드 (tube.yhlee.cloud)",
+        redirect_uri: "https://tube.yhlee.cloud/api/auth/sso/callback",
+    },
 ];
 
 pub fn lookup_client(client_id: &str, redirect_uri: &str) -> Option<&'static SsoClient> {
@@ -411,7 +416,9 @@ mod tests {
     #[test]
     fn test_whitelist_blocks_open_redirect() {
         assert!(lookup_client("omok", "https://omok.yhlee.cloud/api/auth/sso/callback").is_some());
+        assert!(lookup_client("tube", "https://tube.yhlee.cloud/api/auth/sso/callback").is_some());
         assert!(lookup_client("omok", "https://evil.example.com/callback").is_none());
+        assert!(lookup_client("tube", "https://evil.example.com/callback").is_none());
         assert!(lookup_client("unknown", "https://omok.yhlee.cloud/api/auth/sso/callback").is_none());
     }
 

@@ -61,6 +61,7 @@
 
         <a class="qb-item qb-text qb-active" href="https://yhlee.cloud" aria-current="page">홈</a>
         <a class="qb-item qb-text" href="https://auth.yhlee.cloud">로그인</a>
+        <a class="qb-item qb-text" href="https://tube.yhlee.cloud">YhTube</a>
         <a class="qb-item qb-text" href="https://omok.yhlee.cloud">오목</a>
         <a class="qb-item qb-text" href="https://omok.yhlee.cloud/janggi">장기</a>
         <a class="qb-item qb-text" href="https://omok.yhlee.cloud/chess">체스</a>
@@ -128,13 +129,13 @@
           <div class="stack-bar" role="list" aria-label="서버 구성 요약">
             <div class="stack-cell" role="listitem">
               <span class="stack-k">RUNTIME</span>
-              <strong>Docker Compose · 12 Containers</strong>
+              <strong>Docker Compose · 13 Containers</strong>
               <span class="stack-v">ARM64 네이티브 · 내부 네트워크 격리</span>
             </div>
             <div class="stack-cell" role="listitem">
               <span class="stack-k">EDGE &amp; DNS</span>
               <strong>Cloudflare DNS · Caddy 2</strong>
-              <span class="stack-v">7개 서브도메인 자동 TLS · 엄격한 CSP</span>
+              <span class="stack-v">8개 서브도메인 자동 TLS · 엄격한 CSP</span>
             </div>
             <div class="stack-cell" role="listitem">
               <span class="stack-k">MAIL &amp; AUTH</span>
@@ -145,7 +146,7 @@
 
           <div class="sec-head sec-head-sub">
             <span class="sec-num">01</span>
-            <h2 id="server-heading">운영 중인 서비스 <span class="sec-sub">6개 서브도메인 · 상시 가동</span></h2>
+            <h2 id="server-heading">운영 중인 서비스 <span class="sec-sub">7개 서브도메인 · 상시 가동</span></h2>
           </div>
 
           <div class="index-box">
@@ -181,6 +182,18 @@
               <div class="svc-body">
                 <strong>배달 수익 · 주유비 통합 대시보드</strong>
                 <p>Rust(Axum) + SQLite 백엔드, 명세서 PDF/영수증 OCR, 직접 빌드한 Android APK(자동 수집·웹메일 알림) 연동</p>
+              </div>
+              <span class="svc-arrow" aria-hidden="true">→</span>
+            </a>
+
+            <a class="svc-row" href="https://tube.yhlee.cloud" target="_blank" rel="noopener noreferrer">
+              <div class="svc-left">
+                <span class="svc-domain">tube.yhlee.cloud</span>
+                <span class="svc-tag">SSO + APK</span>
+              </div>
+              <div class="svc-body">
+                <strong>YhTube (광고 없는 Android YouTube 플레이어)</strong>
+                <p>SSO 통합 로그인 전용 배포 포털 · Media3 인메모리 DASH 4K 재생, 백그라운드, PiP·자유 플로팅 팝업, SponsorBlock, 인앱 자동 업데이트</p>
               </div>
               <span class="svc-arrow" aria-hidden="true">→</span>
             </a>

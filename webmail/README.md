@@ -181,6 +181,14 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2026-12-30 #136] `tube.yhlee.cloud` SSO 통합 로그인 전용 `YhTube` APK 배포·안내 포털 구축 (`tube-web/`)
+- **변경 파일**: `tube-web/{Dockerfile,requirements.txt,app/{app.py,static/{index.html,styles.css,app.js}}}`, `auth-sso/{src/security.rs,static/index.html}`, `docker-compose.yml`, `webmail/caddy/Caddyfile`, `docker_http/htdocs/index.html`, `README.md`, `webmail/README.md`
+- **내용**:
+  - **`tube-web` 서비스 신설(`127.0.0.1:8090`, ARM64 `python:3.12-slim` + Flask/Gunicorn, `read_only: true`, `cap_drop: ALL`)**: `YhTube` 주요 기능·설치 방법·제스처 조작표·자동 업데이트 안내·릴리즈 히스토리를 제공하는 전용 다운로드 포털 구축.
+  - **SSO 전용 다운로드 강제**: `auth-sso` 화이트리스트(`ALLOWED_CLIENTS`)에 `tube`(`https://tube.yhlee.cloud/api/auth/sso/callback`)를 등록하고 내부 `ssonet` 백채널 코드 교환 + SQLite WAL 256-bit 세션 쿠키(`HttpOnly`/`Secure`/`SameSite=Lax`) 검증을 적용해, 미인증 요청(`/api/download/*`)은 `401 Unauthorized`로 원천 차단. 로그인 완료 사용자에게만 GitHub Releases(`yhtube-v*`) 최신 서명 APK(SHA-256 검증 + 로컬 읽기 전용 마운트 폴백)를 스트리밍 제공.
+  - **Caddy·포털 연동**: `webmail/caddy/Caddyfile`에 `tube.yhlee.cloud` 리버스 프록시(자동 TLS·엄격한 CSP·`/api/download/*` 압축 제외) 추가, `yhlee.cloud` 메인 홈페이지 및 `auth.yhlee.cloud` 로그인 포털에 바로가기 추가. (외부 DNS 레코드는 사용자가 직접 등록 예정)
+- **검증**: `auth-sso` `cargo test --release`(Open Redirect 테스트 포함) + `tube-web` 컨테이너 기동, `caddy validate`·리로드, `/health`·`/api/release`(`yhtube-v1.0.3`)·미인증 `/api/download/latest`(`401`)·SSO 리다이렉트·화이트리스트(`303`/`400`)·정적 자산(`200`) 및 OPSEC 점검 후 `main` 푸시 완료.
+
 ### [2026-12-30 #135] `YhTube` GitHub Releases 기반 인앱 자동 업데이터 추가 (`v1.0.3`)
 - **변경 파일**: `tube-player-android/app/{build.gradle.kts,src/main/{AndroidManifest.xml,res/xml/file_paths.xml,java/cloud/yhlee/tube/{data/AppUpdater.kt,ui/{MainActivity.kt,screens/{MainApp.kt,SettingsScreen.kt}}}}}`, `webmail/README.md`
 - **내용**: `AppUpdater`를 구현해 앱 실행 시(30분 쿨다운) 및 설정 화면 수동 버튼으로 `bulldak02/yhlee.cloud` GitHub Releases의 `yhtube-v*` 최신 서명 릴리즈를 자동 확인. 새 버전 감지 시 상단 업데이트 배너·설정 화면에서 원탭 다운로드, 릴리즈 노트의 SHA-256 해시 무결성 검증, `REQUEST_INSTALL_PACKAGES` 권한 안내 및 `FileProvider`를 통한 즉시 인앱 업데이트 설치를 지원.

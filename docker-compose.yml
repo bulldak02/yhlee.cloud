@@ -215,6 +215,42 @@ services:
       - ssonet
     restart: unless-stopped
 
+  tube-web:
+    build: ./tube-web
+    image: tube-web:arm64
+    container_name: tube-web
+    ports:
+      - "127.0.0.1:8090:8090"
+    env_file:
+      - ./auth-sso/.env
+    environment:
+      - PORT=8090
+      - DATABASE_PATH=/app/data/tube_portal.db
+      - LOCAL_APK_DIR=/app/apk
+      - APK_CACHE_DIR=/tmp/apk-cache
+      - SSO_AUTHORIZE_URL=https://auth.yhlee.cloud/sso/authorize
+      - SSO_EXCHANGE_URL=http://auth-sso:8088/internal/sso/exchange
+      - SSO_REDIRECT_URI=https://tube.yhlee.cloud/api/auth/sso/callback
+      - SSO_CLIENT_ID=tube
+      - PUBLIC_ORIGIN=https://tube.yhlee.cloud
+      - TZ=Asia/Seoul
+    volumes:
+      - ./tube-web/data:/app/data
+      - ./tube-player-android/out:/app/apk:ro
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    mem_limit: 128m
+    pids_limit: 64
+    networks:
+      - webnet
+      - ssonet
+    restart: unless-stopped
+
   rspamd:
     build: ./webmail/rspamd
     image: rspamd:3.8-arm64
