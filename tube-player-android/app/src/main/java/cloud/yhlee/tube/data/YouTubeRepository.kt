@@ -298,10 +298,15 @@ class YouTubeRepository {
             .filterIsInstance<StreamInfoItem>()
             .mapNotNull { it.toVideoItem() }
 
+        val resolvedVideoId = info.id.orEmpty().ifBlank { extractVideoId(canonicalUrl).orEmpty() }
+        val localizedTitle = NewPipeDownloader.getKoreanTitle(resolvedVideoId)
+            ?.takeIf { it.isNotBlank() }
+            ?: info.name.orEmpty()
+
         val details = VideoDetails(
-            videoId = info.id.orEmpty().ifBlank { extractVideoId(canonicalUrl).orEmpty() },
+            videoId = resolvedVideoId,
             url = info.url.orEmpty().ifBlank { canonicalUrl },
-            title = info.name.orEmpty(),
+            title = localizedTitle,
             description = cleanDescription(info.description?.content.orEmpty()),
             uploaderName = info.uploaderName.orEmpty(),
             uploaderUrl = info.uploaderUrl.orEmpty(),
@@ -427,13 +432,18 @@ class YouTubeRepository {
         val itemUrl = url.orEmpty()
         if (itemUrl.isBlank()) return null
         val vid = extractVideoId(itemUrl).orEmpty()
+        val localizedTitle = if (vid.isNotBlank()) {
+            NewPipeDownloader.getKoreanTitle(vid)?.takeIf { it.isNotBlank() } ?: name.orEmpty()
+        } else {
+            name.orEmpty()
+        }
         val uploadMs = runCatching {
             uploadDate?.offsetDateTime()?.toInstant()?.toEpochMilli() ?: 0L
         }.getOrDefault(0L)
         return VideoItem(
             videoId = vid.ifBlank { itemUrl.hashCode().toString() },
             url = itemUrl,
-            title = name.orEmpty(),
+            title = localizedTitle,
             uploaderName = uploaderName.orEmpty(),
             uploaderUrl = uploaderUrl.orEmpty(),
             uploaderAvatar = bestImageUrl(uploaderAvatars),
@@ -509,6 +519,29 @@ class YouTubeRepository {
         val isoMatch = Regex("^(\\d{4})-(\\d{2})-(\\d{2})(?:T.*)?$").find(trimmed)
         if (isoMatch != null) {
             return "${isoMatch.groupValues[1]}.${isoMatch.groupValues[2]}.${isoMatch.groupValues[3]}"
+        }
+        val relMatch = Regex(
+            "^(?:(Streamed|Premiered)\\s+)?(\\d+)\\s+(second|minute|hour|day|week|month|year)s?\\s+ago$",
+            RegexOption.IGNORE_CASE
+        ).find(trimmed)
+        if (relMatch != null) {
+            val prefix = when (relMatch.groupValues[1].lowercase()) {
+                "streamed" -> "스트리밍 "
+                "premiered" -> "최초 공개 "
+                else -> ""
+            }
+            val num = relMatch.groupValues[2]
+            val unit = when (relMatch.groupValues[3].lowercase()) {
+                "second" -> "초"
+                "minute" -> "분"
+                "hour" -> "시간"
+                "day" -> "일"
+                "week" -> "주"
+                "month" -> "개월"
+                "year" -> "년"
+                else -> relMatch.groupValues[3]
+            }
+            return "$prefix${num}${unit} 전"
         }
         return trimmed
     }

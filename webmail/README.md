@@ -181,6 +181,14 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2026-12-31 #144] `YhTube` 한국 유튜버 영상 제목 영어 자동번역·영문 업로드 날짜 표기 수정 (`v1.0.7`)
+- **변경 파일**: `tube-player-android/app/{build.gradle.kts,src/main/java/cloud/yhlee/tube/data/{NewPipeDownloader.kt,YouTubeRepository.kt}}}`, `webmail/README.md`
+- **원인**: `NewPipeExtractor v0.27.2`의 `YoutubeService.SUPPORTED_LANGUAGES`가 영문 파서 호환을 위해 `en-GB` 단일 언어만 허용하도록 고정되어 있어, 앱에서 `Localization("ko", "KR")`을 설정해도 모든 YouTube `search`/`next`/`browse` 요청이 `"hl":"en-GB"`로 전송됨. 그 결과 YouTube가 한국 유튜버 영상 제목을 영어 자동번역으로 반환하고 날짜도 `5 days ago` 영문으로 표시됨.
+- **조치 내용**:
+  - `NewPipeDownloader.kt`: `youtubei/v1/{search,next,browse}` 요청 시 기존 `en-GB` 응답은 그대로 `NewPipeExtractor`에 전달해 조회수·구독자·채널 탭(`Videos`)·`TimeAgoParser` 파싱 안정성을 100% 유지하면서, 동일 HTTP/2 풀에서 병렬 `"hl":"ko"` + `Accept-Language: ko-KR,ko;q=0.9` 트윈 요청으로 `videoId → 원본 한국어 제목`을 수집·캐싱(`koreanTitleCache`, 최대 1,200건, 1.2초 타임아웃 안전 폴백).
+  - `YouTubeRepository.kt`: `toVideoItem()` 및 `getVideoDetails()`에서 `NewPipeDownloader.getKoreanTitle()` 우선 적용, `formatUploadDateText()`에서 영문 상대 시각(`5 days ago`, `Streamed 3 hours ago` 등)을 한국어(`5일 전`, `스트리밍 3시간 전`)로 자동 변환.
+- **검증**: OPSEC 점검 후 `main` 푸시, GitHub Actions `yhtube-v1.0.7.apk` (code 8) 서명 빌드·릴리즈 게시 및 `tube.yhlee.cloud` 자동 반영 확인.
+
 ### [2026-12-30 #143] `delivery-rider-android` (`v1.7.48`) · `delivery-ledger-android` (`v2.1.47`) 2건 묶음배달 1건 사이클 조기종료·금액차이 오경보 수정
 - **변경 파일**: `delivery-rider-android/{README.md,app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,RiderAccessibilityService.kt}}}`, `delivery-ledger-android/{README.md,app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,LocalAccessibilityService.kt}}}`, `webmail/README.md`
 - **원인**: 2건 묶음 콜(`제시 8,142원`, `2건`) 수락 시 `offerOrders` 건수가 사이클 상태(`cycleExpectedOrders`)에 저장되지 않아, `픽업1→배달1→픽업2→배달2` 교차 동선이나 같은 매장 2차 픽업 누락(`DELIVERING` 상태 유지 중 2번째 픽업 미처리)·쿠팡 `배달 완료` 버튼 클릭의 `WAIT_CALL` 강제 전환 시 1건 완료 직후 잔여 건수가 0으로 판정되어 1건 사이클로 조기 종료되고 제시 2건 합계와 비교해 오경보가 발생함.
