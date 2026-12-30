@@ -165,6 +165,7 @@ code {
 
 /* Main Container */
 .container {
+  width: 100%;
   max-width: 1080px;
   margin: 0 auto;
   padding: 28px 18px 64px;
@@ -173,10 +174,17 @@ code {
 /* Hero Section */
 .hero {
   display: grid;
-  grid-template-columns: 1.2fr 0.95fr;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.95fr);
   gap: 24px;
   align-items: start;
   margin-bottom: 34px;
+}
+
+.hero-copy,
+.download-card,
+.auth-box {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .badge-row {
@@ -379,12 +387,14 @@ code {
   justify-content: center;
   gap: 8px;
   min-height: 48px;
+  max-width: 100%;
   font-size: 15px;
   font-weight: 700;
   border-radius: 12px;
-  padding: 12px 18px;
+  padding: 12px 16px;
   border: none;
   cursor: pointer;
+  text-align: center;
   transition: transform 0.12s, filter 0.15s;
 }
 
@@ -411,6 +421,10 @@ code {
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
   background: rgba(11, 16, 20, 0.72);
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -425,7 +439,8 @@ code {
 }
 
 .sha-val {
-  flex: 1;
+  flex: 1 1 0;
+  width: 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -567,6 +582,7 @@ code {
   margin: 0;
   padding: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 
@@ -643,6 +659,7 @@ code {
 /* Release History */
 .release-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 
@@ -720,7 +737,7 @@ code {
 /* Tablet breakpoint */
 @media (max-width: 900px) {
   .hero {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 18px;
   }
   .feature-grid {
@@ -818,7 +835,7 @@ code {
 
   /* Compact icon-left horizontal cards on phone for effortless scanning */
   .feature-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px;
   }
 
