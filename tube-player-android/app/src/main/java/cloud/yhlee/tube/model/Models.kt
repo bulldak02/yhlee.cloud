@@ -1,5 +1,8 @@
 package cloud.yhlee.tube.model
 
+import org.schabi.newpipe.extractor.services.youtube.ItagItem
+import org.schabi.newpipe.extractor.stream.DeliveryMethod
+
 data class VideoItem(
     val videoId: String,
     val url: String,
@@ -46,8 +49,11 @@ data class VideoStreamOption(
     val height: Int,
     val fps: Int,
     val mimeType: String,
+    val codec: String = "",
     val isVideoOnly: Boolean,
-    val bitrate: Int
+    val bitrate: Int,
+    val deliveryMethod: DeliveryMethod = DeliveryMethod.PROGRESSIVE_HTTP,
+    val itagItem: ItagItem? = null
 ) {
     val label: String
         get() = buildString {
@@ -55,7 +61,11 @@ data class VideoStreamOption(
             if (fps > 30 && !resolution.contains("${fps}")) {
                 append("${fps}")
             }
-            if (!isVideoOnly) append(" (통합)")
+            if (deliveryMethod == DeliveryMethod.HLS) {
+                append(" (HLS)")
+            } else if (!isVideoOnly) {
+                append(" (통합)")
+            }
         }
 }
 
@@ -65,7 +75,9 @@ data class AudioStreamOption(
     val bitrate: Int,
     val mimeType: String,
     val locale: String = "",
-    val trackName: String = ""
+    val trackName: String = "",
+    val deliveryMethod: DeliveryMethod = DeliveryMethod.PROGRESSIVE_HTTP,
+    val itagItem: ItagItem? = null
 )
 
 data class SubtitleOption(

@@ -1,21 +1,21 @@
 package cloud.yhlee.tube.data
 
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
-import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
 import java.io.IOException
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 
 class NewPipeDownloader private constructor() : Downloader() {
 
     private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
@@ -61,12 +61,12 @@ class NewPipeDownloader private constructor() : Downloader() {
     companion object {
         const val USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
-        private const val YOUTUBE_BASE_URL = "https://www.youtube.com"
-        private val POST_BODY = byteArrayOf(0x78, 0x00)
-        private val requestCounter = AtomicInteger(0)
 
         @Volatile
         private var instance: NewPipeDownloader? = null
+
+        @Volatile
+        private var sharedPlaybackClient: OkHttpClient? = null
 
         fun getInstance(): NewPipeDownloader =
             instance ?: synchronized(this) {
@@ -74,59 +74,19 @@ class NewPipeDownloader private constructor() : Downloader() {
             }
 
         /**
-         * Creates an OkHttpClient tuned for Media3 OkHttpDataSource streaming of YouTube
-         * videoplayback & HLS URLs without HTTP 403 errors.
+         * Shared OkHttpClient with warm HTTP/2 connection pooling for fast YouTube DASH/HLS streaming.
          */
-        fun createPlaybackHttpClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .addInterceptor { chain ->
-                val original = chain.request()
-                val rawUrl = original.url.toString()
-                val isVideoPlayback = original.url.encodedPath.startsWith("/videoplayback")
-
-                val targetUrl = if (isVideoPlayback && !rawUrl.contains("&rn=")) {
-                    original.url.newBuilder()
-                        .addQueryParameter("rn", requestCounter.getAndIncrement().toString())
-                        .build()
-                } else {
-                    original.url
-                }
-
-                val ua = if (YoutubeParsingHelper.isVisionOsStreamingUrl(rawUrl)) {
-                    YoutubeParsingHelper.getVisionOsUserAgent(null)
-                } else {
-                    USER_AGENT
-                }
-
-                val builder = original.newBuilder()
-                    .url(targetUrl)
-                    .header("User-Agent", ua)
-                    .header("TE", "trailers")
-
-                if (YoutubeParsingHelper.isWebStreamingUrl(rawUrl)) {
-                    builder
-                        .header("Origin", YOUTUBE_BASE_URL)
-                        .header("Referer", YOUTUBE_BASE_URL)
-                        .header("Sec-Fetch-Dest", "empty")
-                        .header("Sec-Fetch-Mode", "cors")
-                        .header("Sec-Fetch-Site", "cross-site")
-                }
-
-                val req = builder.build()
-                val resp = chain.proceed(req)
-                if (resp.code == 403 && isVideoPlayback && req.method.equals("GET", ignoreCase = true)) {
-                    resp.close()
-                    val postReq = req.newBuilder()
-                        .post(POST_BODY.toRequestBody(null))
-                        .build()
-                    chain.proceed(postReq)
-                } else {
-                    resp
-                }
+        fun getPlaybackHttpClient(): OkHttpClient =
+            sharedPlaybackClient ?: synchronized(this) {
+                sharedPlaybackClient ?: OkHttpClient.Builder()
+                    .connectTimeout(10, TimeUnit.SECONDS)
+                    .readTimeout(20, TimeUnit.SECONDS)
+                    .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
+                    .followRedirects(true)
+                    .followSslRedirects(true)
+                    .retryOnConnectionFailure(true)
+                    .build()
+                    .also { sharedPlaybackClient = it }
             }
-            .build()
     }
 }

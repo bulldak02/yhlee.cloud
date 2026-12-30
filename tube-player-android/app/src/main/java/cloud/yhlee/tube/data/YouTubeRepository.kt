@@ -62,6 +62,13 @@ sealed interface ParsedYouTubeLink {
 
 class YouTubeRepository {
 
+    private data class CachedDetails(val details: VideoDetails, val cachedAtMs: Long)
+
+    private val detailsCache = object : LinkedHashMap<String, CachedDetails>(24, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedDetails>?): Boolean =
+            size > 20
+    }
+
     val kioskCategories: List<KioskCategory> = listOf(
         KioskCategory("trending_music", "인기 음악"),
         KioskCategory("trending_gaming", "인기 게임"),
@@ -105,61 +112,93 @@ class YouTubeRepository {
         page.items.mapNotNull { it.toSearchResultItem() } to page.nextPage
     }
 
-    suspend fun getVideoDetails(urlOrId: String): VideoDetails = withContext(Dispatchers.IO) {
+    suspend fun getVideoDetails(
+        urlOrId: String,
+        forceRefresh: Boolean = false
+    ): VideoDetails = withContext(Dispatchers.IO) {
         val canonicalUrl = if (urlOrId.startsWith("http")) {
             urlOrId
         } else {
             "https://www.youtube.com/watch?v=$urlOrId"
         }
+        val cacheKey = extractVideoId(canonicalUrl) ?: canonicalUrl
+        if (!forceRefresh) {
+            synchronized(detailsCache) {
+                val cached = detailsCache[cacheKey]
+                if (cached != null &&
+                    !cached.details.isLive &&
+                    System.currentTimeMillis() - cached.cachedAtMs < DETAILS_CACHE_TTL_MS
+                ) {
+                    return@withContext cached.details
+                }
+            }
+        }
+
         val info = StreamInfo.getInfo(ServiceList.YouTube, canonicalUrl)
         val isLive = info.streamType == StreamType.LIVE_STREAM ||
             info.streamType == StreamType.AUDIO_LIVE_STREAM
+
+        val supportedMethods = setOf(
+            DeliveryMethod.PROGRESSIVE_HTTP,
+            DeliveryMethod.DASH,
+            DeliveryMethod.HLS
+        )
 
         val videoOptions = mutableListOf<VideoStreamOption>()
 
         // 1. Adaptive video-only streams (4K, 1440p, 1080p60, 1080p, 720p, 480p, 360p, ...)
         info.videoOnlyStreams.orEmpty()
-            .filter { it.isUrl && !it.content.isNullOrBlank() && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
+            .filter { it.isUrl && !it.content.isNullOrBlank() && it.deliveryMethod in supportedMethods }
             .forEach { vs ->
                 val height = vs.height.takeIf { it > 0 } ?: parseHeightFromResolution(vs.resolution)
                 val mime = vs.format?.mimeType ?: "video/mp4"
+                val codec = vs.codec.orEmpty()
                 videoOptions += VideoStreamOption(
-                    id = "vo_${height}_${vs.fps}_${mime}",
+                    id = "vo_${height}_${vs.fps}_${vs.deliveryMethod.name}_${codec.ifBlank { mime }}",
                     url = vs.content,
                     resolution = vs.resolution.orEmpty().ifBlank { "${height}p" },
                     height = height,
                     fps = vs.fps.coerceAtLeast(30),
                     mimeType = mime,
+                    codec = codec,
                     isVideoOnly = true,
-                    bitrate = vs.bitrate
+                    bitrate = vs.bitrate,
+                    deliveryMethod = vs.deliveryMethod,
+                    itagItem = vs.itagItem
                 )
             }
 
-        // 2. Muxed progressive streams (fallback, usually 360p/720p)
+        // 2. Muxed progressive / HLS streams
         info.videoStreams.orEmpty()
-            .filter { it.isUrl && !it.content.isNullOrBlank() && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
+            .filter { it.isUrl && !it.content.isNullOrBlank() && it.deliveryMethod in supportedMethods }
             .forEach { vs ->
                 val height = vs.height.takeIf { it > 0 } ?: parseHeightFromResolution(vs.resolution)
                 val mime = vs.format?.mimeType ?: "video/mp4"
+                val codec = vs.codec.orEmpty()
                 videoOptions += VideoStreamOption(
-                    id = "vx_${height}_${vs.fps}_${mime}",
+                    id = "vx_${height}_${vs.fps}_${vs.deliveryMethod.name}_${codec.ifBlank { mime }}",
                     url = vs.content,
                     resolution = vs.resolution.orEmpty().ifBlank { "${height}p" },
                     height = height,
                     fps = vs.fps.coerceAtLeast(30),
                     mimeType = mime,
+                    codec = codec,
                     isVideoOnly = false,
-                    bitrate = vs.bitrate
+                    bitrate = vs.bitrate,
+                    deliveryMethod = vs.deliveryMethod,
+                    itagItem = vs.itagItem
                 )
             }
 
-        // Deduplicate by (height, fps, isVideoOnly), preferring MP4/H.264/AV1 with best compatibility (MP4 first)
+        // Deduplicate by (height, fps, isVideoOnly): prefer DASH-capable hardware-decoded codecs
+        // (H.264 avc1 > VP9 > AV1) so first-frame decode and seeking are instant on all Android devices.
         val dedupedVideos = videoOptions
             .groupBy { Triple(it.height, it.fps, it.isVideoOnly) }
             .values
             .map { group ->
                 group.sortedWith(
-                    compareByDescending<VideoStreamOption> { it.mimeType == "video/mp4" }
+                    compareByDescending<VideoStreamOption> { codecPriority(it.codec, it.mimeType) }
+                        .thenByDescending { it.itagItem != null || it.deliveryMethod == DeliveryMethod.HLS }
                         .thenByDescending { it.bitrate }
                 ).first()
             }
@@ -169,9 +208,9 @@ class YouTubeRepository {
                     .thenByDescending { it.isVideoOnly }
             )
 
-        // Audio streams: prefer original / default language track and highest bitrate
+        // Audio streams: prefer DASH-capable M4A (AAC) / Opus highest bitrate
         val audioOptions = info.audioStreams.orEmpty()
-            .filter { it.isUrl && !it.content.isNullOrBlank() && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
+            .filter { it.isUrl && !it.content.isNullOrBlank() && it.deliveryMethod in supportedMethods }
             .map { audio ->
                 AudioStreamOption(
                     id = audio.id.orEmpty().ifBlank { "a_${audio.averageBitrate}_${audio.format?.suffix}" },
@@ -179,11 +218,14 @@ class YouTubeRepository {
                     bitrate = audio.averageBitrate.takeIf { it > 0 } ?: audio.bitrate,
                     mimeType = audio.format?.mimeType ?: "audio/mp4",
                     locale = audio.audioLocale?.language.orEmpty(),
-                    trackName = audio.audioTrackName.orEmpty()
+                    trackName = audio.audioTrackName.orEmpty(),
+                    deliveryMethod = audio.deliveryMethod,
+                    itagItem = audio.itagItem
                 )
             }
             .sortedWith(
-                compareByDescending<AudioStreamOption> { it.mimeType == "audio/mp4" }
+                compareByDescending<AudioStreamOption> { it.itagItem != null || it.deliveryMethod == DeliveryMethod.HLS }
+                    .thenByDescending { it.mimeType == "audio/mp4" }
                     .thenByDescending { it.bitrate }
             )
 
@@ -220,7 +262,7 @@ class YouTubeRepository {
             .filterIsInstance<StreamInfoItem>()
             .mapNotNull { it.toVideoItem() }
 
-        VideoDetails(
+        val details = VideoDetails(
             videoId = info.id.orEmpty().ifBlank { extractVideoId(canonicalUrl).orEmpty() },
             url = info.url.orEmpty().ifBlank { canonicalUrl },
             title = info.name.orEmpty(),
@@ -241,6 +283,13 @@ class YouTubeRepository {
             subtitles = subtitles,
             relatedVideos = related
         )
+        if (!isLive && (dedupedVideos.isNotEmpty() || audioOptions.isNotEmpty())) {
+            synchronized(detailsCache) {
+                detailsCache[details.videoId.ifBlank { cacheKey }] =
+                    CachedDetails(details, System.currentTimeMillis())
+            }
+        }
+        details
     }
 
     suspend fun getChannelDetails(channelUrl: String): ChannelPageResult = withContext(Dispatchers.IO) {
@@ -368,6 +417,17 @@ class YouTubeRepository {
             ?: images.last().url
     }
 
+    private fun codecPriority(codec: String, mimeType: String): Int {
+        val c = codec.lowercase()
+        return when {
+            c.startsWith("avc") -> 4       // H.264: fastest universal HW decoder
+            c.startsWith("vp9") || c.startsWith("vp09") -> 3 // VP9: widely HW accelerated
+            c.startsWith("av01") -> 1      // AV1: often SW decoded on older devices
+            mimeType == "video/mp4" -> 3
+            else -> 2
+        }
+    }
+
     private fun parseHeightFromResolution(resolution: String?): Int {
         if (resolution.isNullOrBlank()) return 0
         val match = Regex("(\\d{3,4})p").find(resolution)
@@ -397,6 +457,7 @@ class YouTubeRepository {
     }
 
     companion object {
+        private const val DETAILS_CACHE_TTL_MS = 15 * 60 * 1000L
         private val URL_REGEX = Pattern.compile(
             "(https?://(?:www\\.|m\\.|music\\.)?(?:youtube\\.com|youtu\\.be)/[^\\s\"'<>]+)",
             Pattern.CASE_INSENSITIVE

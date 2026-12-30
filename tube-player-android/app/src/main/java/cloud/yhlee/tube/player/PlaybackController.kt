@@ -14,8 +14,9 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.dash.DashMediaSource
+import androidx.media3.exoplayer.dash.manifest.DashManifestParser
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
@@ -23,6 +24,10 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.source.SingleSampleMediaSource
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import org.schabi.newpipe.extractor.services.youtube.ItagItem
+import org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.YoutubeOtfDashManifestCreator
+import org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.YoutubeProgressiveDashManifestCreator
+import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import cloud.yhlee.tube.TubeApplication
 import cloud.yhlee.tube.data.NewPipeDownloader
 import cloud.yhlee.tube.data.YouTubeRepository
@@ -63,8 +68,20 @@ object PlaybackController {
     private val _playerInstance = MutableStateFlow<ExoPlayer?>(null)
     val playerInstance: StateFlow<ExoPlayer?> = _playerInstance.asStateFlow()
 
-    private val playbackDataSourceFactory by lazy {
-        OkHttpDataSource.Factory(NewPipeDownloader.createPlaybackHttpClient())
+    private val ytDashDataSourceFactory by lazy {
+        YoutubeChunkedDataSource.Factory(
+            client = NewPipeDownloader.getPlaybackHttpClient(),
+            rangeParameterEnabled = true,
+            rnParameterEnabled = true
+        )
+    }
+
+    private val ytHlsDataSourceFactory by lazy {
+        YoutubeChunkedDataSource.Factory(
+            client = NewPipeDownloader.getPlaybackHttpClient(),
+            rangeParameterEnabled = false,
+            rnParameterEnabled = false
+        )
     }
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
@@ -185,7 +202,7 @@ object PlaybackController {
                 lastAutoReloadAtMs = now
                 val resumePos = (_playerInstance.value?.currentPosition ?: state.positionMs).coerceAtLeast(0L)
                 _uiState.update { it.copy(isLoading = true, errorMessage = null, positionMs = resumePos) }
-                loadAndPrepare(state.currentVideo, explicitStartPositionMs = resumePos)
+                loadAndPrepare(state.currentVideo, explicitStartPositionMs = resumePos, forceRefresh = true)
                 return
             }
 
@@ -270,7 +287,8 @@ object PlaybackController {
 
     private fun loadAndPrepare(
         item: VideoItem,
-        explicitStartPositionMs: Long? = null
+        explicitStartPositionMs: Long? = null,
+        forceRefresh: Boolean = false
     ) {
         loadJob?.cancel()
         sponsorJob?.cancel()
@@ -278,7 +296,12 @@ object PlaybackController {
 
         loadJob = scope.launch {
             val app = TubeApplication.instance
-            val result = runCatching { app.repository.getVideoDetails(item.url.ifBlank { item.videoId }) }
+            val result = runCatching {
+                app.repository.getVideoDetails(
+                    urlOrId = item.url.ifBlank { item.videoId },
+                    forceRefresh = forceRefresh
+                )
+            }
             result.onFailure { err ->
                 _uiState.update {
                     it.copy(
@@ -411,49 +434,60 @@ object PlaybackController {
                 .setUri(details.hlsUrl)
                 .setMediaMetadata(metadata)
                 .build()
-            return HlsMediaSource.Factory(playbackDataSourceFactory)
+            return HlsMediaSource.Factory(ytHlsDataSourceFactory)
+                .setAllowChunklessPreparation(true)
                 .createMediaSource(hlsItem)
         }
 
         val sources = mutableListOf<MediaSource>()
 
         if (audioOnly && bestAudio != null) {
-            val audioItem = MediaItem.Builder()
-                .setUri(bestAudio.url)
-                .setMediaMetadata(metadata)
-                .build()
-            sources += ProgressiveMediaSource.Factory(playbackDataSourceFactory)
-                .createMediaSource(audioItem)
+            sources += buildAdaptiveMediaSource(
+                url = bestAudio.url,
+                deliveryMethod = bestAudio.deliveryMethod,
+                itagItem = bestAudio.itagItem,
+                durationSec = details.durationSec,
+                useDashCreator = true,
+                metadata = metadata
+            )
         } else {
             val chosenVideo = quality ?: details.videoStreams.firstOrNull()
             if (chosenVideo != null) {
-                val videoItem = MediaItem.Builder()
-                    .setUri(chosenVideo.url)
-                    .setMediaMetadata(metadata)
-                    .build()
-                sources += ProgressiveMediaSource.Factory(playbackDataSourceFactory)
-                    .createMediaSource(videoItem)
+                sources += buildAdaptiveMediaSource(
+                    url = chosenVideo.url,
+                    deliveryMethod = chosenVideo.deliveryMethod,
+                    itagItem = chosenVideo.itagItem,
+                    durationSec = details.durationSec,
+                    useDashCreator = chosenVideo.isVideoOnly,
+                    metadata = metadata
+                )
 
                 if (chosenVideo.isVideoOnly && bestAudio != null) {
-                    val audioItem = MediaItem.Builder()
-                        .setUri(bestAudio.url)
-                        .build()
-                    sources += ProgressiveMediaSource.Factory(playbackDataSourceFactory)
-                        .createMediaSource(audioItem)
+                    sources += buildAdaptiveMediaSource(
+                        url = bestAudio.url,
+                        deliveryMethod = bestAudio.deliveryMethod,
+                        itagItem = bestAudio.itagItem,
+                        durationSec = details.durationSec,
+                        useDashCreator = true,
+                        metadata = null
+                    )
                 }
             } else if (bestAudio != null) {
-                val audioItem = MediaItem.Builder()
-                    .setUri(bestAudio.url)
-                    .setMediaMetadata(metadata)
-                    .build()
-                sources += ProgressiveMediaSource.Factory(playbackDataSourceFactory)
-                    .createMediaSource(audioItem)
+                sources += buildAdaptiveMediaSource(
+                    url = bestAudio.url,
+                    deliveryMethod = bestAudio.deliveryMethod,
+                    itagItem = bestAudio.itagItem,
+                    durationSec = details.durationSec,
+                    useDashCreator = true,
+                    metadata = metadata
+                )
             } else if (!details.hlsUrl.isNullOrBlank()) {
                 val hlsItem = MediaItem.Builder()
                     .setUri(details.hlsUrl)
                     .setMediaMetadata(metadata)
                     .build()
-                return HlsMediaSource.Factory(playbackDataSourceFactory)
+                return HlsMediaSource.Factory(ytHlsDataSourceFactory)
+                    .setAllowChunklessPreparation(true)
                     .createMediaSource(hlsItem)
             }
         }
@@ -466,7 +500,7 @@ object PlaybackController {
                 .setLanguage(subtitle.languageTag)
                 .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
                 .build()
-            sources += SingleSampleMediaSource.Factory(playbackDataSourceFactory)
+            sources += SingleSampleMediaSource.Factory(ytHlsDataSourceFactory)
                 .createMediaSource(subConfig, C.TIME_UNSET)
         }
 
@@ -475,6 +509,75 @@ object PlaybackController {
         } else {
             MergingMediaSource(*sources.toTypedArray())
         }
+    }
+
+    /**
+     * Converts YouTube adaptive streams into in-memory DASH MPDs using NewPipeExtractor's
+     * manifest creators so ExoPlayer fetches tiny chunked `&range=` segments instead of
+     * opening throttled full-file HTTP streams.
+     */
+    private fun buildAdaptiveMediaSource(
+        url: String,
+        deliveryMethod: DeliveryMethod,
+        itagItem: ItagItem?,
+        durationSec: Long,
+        useDashCreator: Boolean,
+        metadata: MediaMetadata?
+    ): MediaSource {
+        val mediaItem = MediaItem.Builder()
+            .setUri(url)
+            .apply { if (metadata != null) setMediaMetadata(metadata) }
+            .build()
+
+        when (deliveryMethod) {
+            DeliveryMethod.HLS -> {
+                return HlsMediaSource.Factory(ytHlsDataSourceFactory)
+                    .setAllowChunklessPreparation(true)
+                    .createMediaSource(mediaItem)
+            }
+            DeliveryMethod.DASH -> {
+                if (itagItem != null) {
+                    val dashSource = runCatching {
+                        val mpd = YoutubeOtfDashManifestCreator.fromOtfStreamingUrl(
+                            url,
+                            itagItem,
+                            durationSec.coerceAtLeast(0L)
+                        )
+                        val manifest = DashManifestParser().parse(
+                            Uri.parse(url),
+                            mpd.byteInputStream(Charsets.UTF_8)
+                        )
+                        DashMediaSource.Factory(ytDashDataSourceFactory)
+                            .createMediaSource(manifest, mediaItem)
+                    }.getOrNull()
+                    if (dashSource != null) return dashSource
+                }
+            }
+            DeliveryMethod.PROGRESSIVE_HTTP -> {
+                if (useDashCreator && itagItem != null) {
+                    val dashSource = runCatching {
+                        val mpd = YoutubeProgressiveDashManifestCreator.fromProgressiveStreamingUrl(
+                            url,
+                            itagItem,
+                            durationSec.coerceAtLeast(0L)
+                        )
+                        val manifest = DashManifestParser().parse(
+                            Uri.parse(url),
+                            mpd.byteInputStream(Charsets.UTF_8)
+                        )
+                        DashMediaSource.Factory(ytDashDataSourceFactory)
+                            .createMediaSource(manifest, mediaItem)
+                    }.getOrNull()
+                    if (dashSource != null) return dashSource
+                }
+            }
+            else -> Unit
+        }
+
+        // Fallback to chunked ProgressiveMediaSource with YouTube POST &range= DataSource
+        return ProgressiveMediaSource.Factory(ytDashDataSourceFactory)
+            .setContinueLoadingCheckIntervalBytes(512 * 1024)
+            .createMediaSource(mediaItem)
     }
 
     private fun pickPreferredQuality(
@@ -528,7 +631,7 @@ object PlaybackController {
         ) {
             val resumePos = player.currentPosition.takeIf { it > 0L } ?: state.positionMs
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            loadAndPrepare(current, explicitStartPositionMs = resumePos)
+            loadAndPrepare(current, explicitStartPositionMs = resumePos, forceRefresh = true)
             return
         }
 
@@ -653,7 +756,7 @@ object PlaybackController {
         val pos = _uiState.value.positionMs.coerceAtLeast(0L)
         _uiState.update { it.copy(isLoading = true, errorMessage = null) }
         runWithServiceReady {
-            loadAndPrepare(cur, explicitStartPositionMs = pos)
+            loadAndPrepare(cur, explicitStartPositionMs = pos, forceRefresh = true)
         }
     }
 

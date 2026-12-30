@@ -14,7 +14,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends unzip wget && r
 
 WORKDIR /project
 COPY . .
-RUN --mount=type=secret,id=keystore_pass,target=/run/secrets/keystore_pass \
+RUN --mount=type=cache,id=yhtube-gradle,target=/home/gradle/.gradle/caches,uid=1000,gid=1000 \
+    --mount=type=secret,id=keystore_pass,target=/run/secrets/keystore_pass \
     KEYSTORE_PASS="$(tr -d '\r\n' < /run/secrets/keystore_pass)" && \
     test -n "$KEYSTORE_PASS" && \
     if [ ! -f release.keystore ]; then \

@@ -181,6 +181,14 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2026-12-30 #134] `YhTube` 초반 재생·구간 탐색(Seek) 속도 대폭 개선 — YouTube 인메모리 DASH 매니페스트 & `&range=` 청크 스트리밍 적용 (`v1.0.2`)
+- **변경 파일**: `tube-player-android/{Dockerfile,app/{build.gradle.kts,src/main/java/cloud/yhlee/tube/{TubeApplication.kt,model/Models.kt,data/{NewPipeDownloader.kt,YouTubeRepository.kt},player/{YoutubeChunkedDataSource.kt,PlaybackController.kt,TubePlaybackService.kt}}}}`, `webmail/README.md`
+- **내용**:
+  - **초반 로딩(약 1분) 및 탐색 지연 근본 원인 해결**: 기존 `ProgressiveMediaSource` + 일반 `GET`(403 시 `Range` 헤더 유지 `POST` 재시도) 방식이 YouTube CDN의 전체 파일 스로틀링과 `POST /videoplayback`의 `Range` 헤더 무시(`200 OK` 0바이트부터 `skipFully`)를 유발하던 문제를 근본 제거.
+  - **인메모리 DASH + `&range=` 청크 전송 구현**: `YoutubeProgressiveDashManifestCreator` / `YoutubeOtfDashManifestCreator`로 적응형 영상·오디오 스트림을 인메모리 DASH MPD로 변환해 Media3 `DashMediaSource`로 재생하고, 전용 `YoutubeChunkedDataSource`로 YouTube 네이티브 `POST + &range=start-end + &rn=N` 청크 요청을 전송해 초기 로딩과 임의 구간 탐색을 즉시 응답 수준으로 단축.
+  - **추가 속도 최적화**: `DefaultLoadControl`(초기 재생 버퍼 `1.0s`, 재버퍼 `2.0s`), `SeekParameters.CLOSEST_SYNC`(가장 가까운 키프레임 즉시 스냅), H.264(`avc1`) > VP9 > AV1 하드웨어 디코더 우선 코덱 선택, HLS/DASH/Progressive 전 스트림 지원, OkHttp HTTP/2 커넥션 풀링 및 `VideoDetails` 15분 인메모리 LRU 캐시 적용.
+- **검증**: Docker BuildKit 서명 Release APK `v1.0.2` 빌드·서명 검증 및 OPSEC 점검 후 `main` 푸시·GitHub Actions 빌드 통과 확인.
+
 ### [2026-12-30 #133] `YhTube` 일시정지 후 재개 먹통 수정 및 다크 테마 텍스트·상태바 여백·HTML 설명 개선 (`v1.0.1`)
 - **변경 파일**: `tube-player-android/app/{build.gradle.kts,src/main/java/cloud/yhlee/tube/{player/PlaybackController.kt,data/YouTubeRepository.kt,ui/{MainActivity.kt,components/PlayerOverlay.kt,screens/MainApp.kt}}}`, `webmail/README.md`
 - **내용**:

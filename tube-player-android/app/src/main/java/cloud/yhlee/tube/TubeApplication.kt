@@ -10,6 +10,8 @@ import cloud.yhlee.tube.player.PlaybackController
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
+import org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.YoutubeOtfDashManifestCreator
+import org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.YoutubeProgressiveDashManifestCreator
 
 class TubeApplication : Application() {
 
@@ -35,6 +37,8 @@ class TubeApplication : Application() {
             Localization("ko", "KR"),
             ContentCountry("KR")
         )
+        YoutubeProgressiveDashManifestCreator.getCache().setMaximumSize(200)
+        YoutubeOtfDashManifestCreator.getCache().setMaximumSize(200)
 
         database = TubeDatabase(this)
         settingsStore = SettingsStore(this)
