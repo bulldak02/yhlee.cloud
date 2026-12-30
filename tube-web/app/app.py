@@ -422,10 +422,11 @@ def serve_js():
 
 
 ALLOWED_GUIDE_IMAGES = {
-    "play-protect-quick.svg",
-    "play-protect-step1.svg",
-    "play-protect-step2.svg",
-    "play-protect-step3.svg",
+    "play-protect-quick.png",
+    "play-protect-step1.png",
+    "play-protect-step2.png",
+    "play-protect-step3.png",
+    "play-protect-galaxy.png",
 }
 
 
@@ -433,7 +434,7 @@ ALLOWED_GUIDE_IMAGES = {
 def serve_guide_image(name: str):
     if name not in ALLOWED_GUIDE_IMAGES:
         return jsonify({"error": "Not found"}), 404
-    resp = make_response(send_file(Path(app.static_folder) / "img" / name, mimetype="image/svg+xml"))
+    resp = make_response(send_file(Path(app.static_folder) / "img" / name, mimetype="image/png"))
     resp.headers["Cache-Control"] = "public, max-age=3600"
     return resp
 

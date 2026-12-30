@@ -618,8 +618,8 @@ code {
 
 .pp-quick-layout {
   display: grid;
-  grid-template-columns: minmax(0, 320px) minmax(0, 1fr);
-  gap: 18px;
+  grid-template-columns: minmax(0, 260px) minmax(0, 1fr);
+  gap: 20px;
   align-items: center;
 }
 
@@ -634,10 +634,13 @@ code {
 .pp-step-card img {
   display: block;
   width: 100%;
+  max-width: 280px;
   height: auto;
-  border-radius: 12px;
-  border: 1px solid var(--border);
-  background: #10171e;
+  margin: 0 auto;
+  border-radius: 16px;
+  border: 1px solid #334155;
+  background: #0f1318;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
 }
 
 .pp-figure figcaption {

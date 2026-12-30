@@ -192,6 +192,11 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
   - **CI 워크플로 정리**: `.github/workflows/tube-player-android.yml`의 GitHub Releases 게시 단계 출력 변수를 `env:`로 안전 전달하도록 개선.
 - **검증**: `py_compile`/`node --check`, `tube-web:arm64` 재빌드·기동, 컨테이너 `/app/apk` 내 `release.keystore` 부재 확인, 라이브 `https://tube.yhlee.cloud/` `200`, 미인증 `/api/download/latest` `401`, 로그아웃 무헤더/교차출처 `403`·동일출처 `200`, SSO 로그인 `__Host-tube_sso_state` 쿠키(`Secure; HttpOnly`) 발급 확인.
 
+### [2026-12-30 #139] `tube.yhlee.cloud` 설치 차단 가이드를 고해상도 2x Retina Android UI PNG 스크린샷 5종으로 교체 (`?v=20261230e`)
+- **변경 파일**: `tube-web/app/{app.py,static/{index.html,styles.css,img/play-protect-{quick,step1,step2,step3,galaxy}.png}}`, `webmail/README.md`
+- **내용**: 기존 단순 SVG 도식 4종을 삭제하고 실제 Android 15 Material You Google Play 스토어·Play 프로텍트 및 삼성 갤럭시 One UI `보안 위험 자동 차단` 화면을 2x Retina(`824×1280`)로 정밀 렌더링한 PNG 스크린샷 5종(`방법 A` 1장, `방법 B` 3장, `방법 C 갤럭시 One UI` 1장)으로 교체. 모든 이미지는 실사용자 정보 없는 목업(`사용자 / user@example.com`)만 사용.
+- **검증**: 5종 PNG 시각 검수 완료, `docker compose up -d --build tube-web` 재배포 및 라이브 `https://tube.yhlee.cloud/img/play-protect-*.png` HTTP 200 확인, OPSEC 점검 후 `main` 푸시 완료.
+
 ### [2026-12-30 #138] `tube.yhlee.cloud` Google Play 프로텍트 해제 & 갤럭시 설치 차단 상세 시각 가이드 추가 (`?v=20261230d`)
 - **변경 파일**: `tube-web/app/{app.py,static/{index.html,styles.css,img/play-protect-{quick,step1,step2,step3}.svg}}`, `webmail/README.md`
 - **내용**: APK 최초 설치 시 발생하는 Google Play 프로텍트 차단 해결 가이드 섹션(`#play-protect`)과 한국어 Android 화면 도식 SVG 4종(`방법 A: 세부정보 더보기 → 무시하고 설치`, `방법 B: Play 스토어 프로필 → Play 프로텍트 → 설정(⚙️) → 앱 검사 OFF → 사용 중지`) 및 삼성 갤럭시 One UI `보안 위험 자동 차단` 안내를 추가. `/img/<name>` 화이트리스트 엔드포인트 적용 및 모바일 `minmax(0, 1fr)` 무잘림 반응형 검증.
