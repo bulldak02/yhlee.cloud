@@ -36,6 +36,14 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-30 #65] `v1.7.48` (`versionCode 67`) 2건 이상 묶음배달 1건 사이클 조기종료 및 제시금액 오경보 수정
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,RiderAccessibilityService.kt}}`, `README.md`
+- **내용**:
+  - 2건 묶음 콜(`제시 8,142원` 등)을 수락했을 때 `픽업1→배달1→픽업2→배달2` 교차 동선이거나 같은 매장 연속 픽업이 누락되면 1건 배달 완료 시점에 가방 잔여 건수가 0으로 떨어져 **1건 사이클로 조기 완료 + 제시 2건 합계 대비 차액 오경보**가 울리던 버그를 수정.
+  - `RiderRideStateBus`에 `cycleExpectedOrders` 및 `AcceptedOfferFee(platform, totalOrders)` 추적을 추가해, 수락·이관·중간 합류된 묶음 콜의 예정 건수(`unfulfilledBundleOrders`)가 남아 있고 배달 앱에 다음 배달이 존재(`hintPhase != WAIT_CALL`)할 때는 사이클을 진행중(`⏳ 1건 완료 (1건 남음)`)으로 유지하고 마지막 건 완료 시 합계 금액과 함께 정확히 종료하도록 개선(주문 취소·대기화면 복귀 시 즉시 해제).
+  - 이미 `DELIVERING` 상태(`pickedUpCurrentOrder=true`)에서 같은 매장·연속 2번째 주문을 픽업하거나 4초 쿨다운 내 픽업이 발생한 경우에도 `recordSilentPickupStateLocked`로 가방 건수·픽업 기준점·`batchLastMilestone=PICKUP`을 누락 없이 반영하도록 보강.
+  - 쿠팡 `배달 완료` 버튼 클릭 시 무조건 `WAIT_CALL`로 강제해 잔여 묶음 주문을 초기화하던 문제를 `hasRemainingSamePlatformOrder()` 확인으로 수정하고, `extractOfferFeeAndOrders`의 쿠팡·배민 다건 표기(`배달/총/묶음/멀티 N건`, `N건 묶음/동시/수락`, 단독 `2~6건`, `픽업지/배달지 2~6`) 인식을 확장.
+
 ### [2026-12-30 #64] `v1.7.47` (`versionCode 66`) `📷 단속제보` 설정 오열림 수정 및 30초 GPS 진행방향 자동계산 등록
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RearCameraNavEngine.kt,RiderRideService.kt,RiderFloatingHudService.kt,MainActivity.kt}}`, `README.md`
 - **내용**: `delivery-ledger-android` `v2.1.46`과 동일 패리티로 홈 **`📷 단속제보`**(및 미니 HUD `📷`) 클릭 시 설정 창으로 빠지지 않고 항상 단속제보를 실행하도록 수정. 운행 중 직전 30초 GPS 궤적(정차 시 미초기화)으로 즉시 방향을 산출하거나, 비운행·정차 중 제보 시 현재 위치를 고정한 채 최대 30초간 GPS를 자동 수집해 진행 방향(후면카메라 단속 방향)을 계산한 뒤 로컬 DB 및 웹 서버(`/api/webhook/camera`)에 자동 등록.

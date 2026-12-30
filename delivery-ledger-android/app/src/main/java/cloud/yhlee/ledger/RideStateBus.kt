@@ -169,7 +169,9 @@ object RideStateBus {
     private var cycleStartDurationSec: Long = 0L
     private var cycleStartClockText: String = ""
     private data class AcceptedOfferFee(
+        val platform: String,
         val feeWon: Int,
+        val totalOrders: Int,
         var remainingPickups: Int,
         val acceptedAtMs: Long
     )
@@ -179,6 +181,7 @@ object RideStateBus {
     private var cyclePendingNextStart: Boolean = false
     private var cycleFeeWon: Int = 0
     private var cycleExpectedFeeWon: Int = 0
+    private var cycleExpectedOrders: Int = 0
     private var cycleFeeKnownCount: Int = 0
     private var cycleExpectedInvalidated: Boolean = false
     private var lastCompletedCycleSeq: Int = 0
@@ -202,12 +205,22 @@ object RideStateBus {
     private fun absorbOneDeferredOfferIntoCycleLocked() {
         pruneStaleDeferredOffersLocked()
         val head = deferredOfferFees.firstOrNull() ?: return
-        if (head.feeWon > 0) {
-            cycleExpectedFeeWon += head.feeWon
+        if (head.totalOrders > 0) {
+            val baseCommitted = maxOf(cycleExpectedOrders, cycleDeliveredCount + cycleInBagCount)
+            cycleExpectedOrders = baseCommitted + head.totalOrders
+            if (head.feeWon > 0) {
+                if (cycleExpectedFeeWon > 0) {
+                    cycleExpectedFeeWon += head.feeWon
+                } else {
+                    cycleExpectedInvalidated = true
+                }
+            } else if (cycleExpectedFeeWon > 0) {
+                cycleExpectedInvalidated = true
+            }
         }
         if (head.remainingPickups > 1) {
             deferredOfferFees.removeFirst()
-            deferredOfferFees.addFirst(AcceptedOfferFee(0, head.remainingPickups - 1, head.acceptedAtMs))
+            deferredOfferFees.addFirst(AcceptedOfferFee(head.platform, 0, 0, head.remainingPickups - 1, head.acceptedAtMs))
         } else {
             deferredOfferFees.removeFirst()
         }
@@ -215,11 +228,23 @@ object RideStateBus {
 
     private fun drainDeferredOffersIntoNewCycleLocked() {
         pruneStaleDeferredOffersLocked()
-        var sum = 0
+        var sumFee = 0
+        var sumOrders = 0
+        var missingFee = false
         while (deferredOfferFees.isNotEmpty()) {
-            sum += deferredOfferFees.removeFirst().feeWon
+            val item = deferredOfferFees.removeFirst()
+            if (item.totalOrders > 0) {
+                sumOrders += item.totalOrders
+                if (item.feeWon > 0) {
+                    sumFee += item.feeWon
+                } else {
+                    missingFee = true
+                }
+            }
         }
-        cycleExpectedFeeWon = sum
+        cycleExpectedFeeWon = if (missingFee) 0 else sumFee
+        cycleExpectedOrders = sumOrders
+        cycleExpectedInvalidated = missingFee
     }
 
     private fun ensureCycleStartedLocked() {
@@ -233,6 +258,7 @@ object RideStateBus {
             cyclePendingNextStart = false
             cycleFeeWon = 0
             cycleExpectedFeeWon = 0
+            cycleExpectedOrders = 0
             cycleFeeKnownCount = 0
             cycleExpectedInvalidated = false
         }
@@ -247,6 +273,7 @@ object RideStateBus {
         cycleDeliveredCount = 0
         cyclePendingNextStart = true
         cycleFeeWon = 0
+        cycleExpectedOrders = 0
         cycleFeeKnownCount = 0
         cycleExpectedInvalidated = false
         drainDeferredOffersIntoNewCycleLocked()
@@ -262,6 +289,7 @@ object RideStateBus {
         cyclePendingNextStart = false
         cycleFeeWon = 0
         cycleExpectedFeeWon = 0
+        cycleExpectedOrders = 0
         cycleFeeKnownCount = 0
         cycleExpectedInvalidated = false
         deferredOfferFees.clear()
@@ -375,6 +403,7 @@ object RideStateBus {
         if (key.isNotEmpty()) trackedOrders.remove(key)
         cycleExpectedInvalidated = true
         cycleExpectedFeeWon = 0
+        cycleExpectedOrders = 0
     }
 
     private fun beginBatchLocked(fromCallAccept: Boolean) {
@@ -691,6 +720,21 @@ object RideStateBus {
 
     fun getActiveOrderPlatform(): String = synchronized(lock) { activeOrderPlatform }
 
+    fun hasRemainingSamePlatformOrder(platformLabel: String): Boolean = synchronized(lock) {
+        if (!isRunning) return@synchronized false
+        pruneStaleDeferredOffersLocked()
+        val plat = platformLabel.trim()
+        val pickedOnPlat = trackedOrders.values.count { it.platform == plat && it.pickedUp }
+        val pendingOnPlat = trackedOrders.values.count { it.platform == plat && !it.pickedUp }
+        val unfulfilledBundle = if (cycleActive && !cycleExpectedInvalidated && cycleExpectedOrders > 0) {
+            (cycleExpectedOrders - cycleDeliveredCount).coerceAtLeast(0)
+        } else {
+            0
+        }
+        val hasDeferredOnPlat = deferredOfferFees.any { it.platform.isEmpty() || it.platform == plat }
+        cycleInBagCount > 1 || pickedOnPlat > 1 || pendingOnPlat > 0 || unfulfilledBundle > 1 || hasDeferredOnPlat
+    }
+
     fun markHeadingToStore(platformLabel: String) = synchronized(lock) {
         if (!isRunning) return@synchronized
         if (phase == RidePhase.DELIVERING && pickedUpCurrentOrder) {
@@ -707,19 +751,87 @@ object RideStateBus {
         } else {
             ensureCycleStartedLocked()
         }
-        if (offerFeeWon in 1_000..150_000) {
-            val orders = offerOrders.coerceIn(1, 6)
+        val orders = offerOrders.coerceIn(1, 6)
+        val hasFee = offerFeeWon in 1_000..150_000
+        if (hasFee || orders > 1) {
             if (cycleInBagCount > 0 || cycleDeliveredCount > 0) {
                 // 이미 가방에 주문이 있거나 사이클 진행 중 수락한 콜:
-                // - 중간 픽업으로 합류하면 픽업 시점에 현재 사이클 예상 합계에 자동 합산
-                // - 앞 건 모두 완료 후 후속 콜이면 다음 사이클 예상 합계로 자동 이관
+                // - 중간 픽업으로 합류하면 픽업 시점에 현재 사이클 예상 합계·건수에 자동 합산
+                // - 앞 건 모두 완료 후 후속 콜이면 다음 사이클 예상 합계·건수로 자동 이관
                 pruneStaleDeferredOffersLocked()
                 if (deferredOfferFees.size >= 8) deferredOfferFees.removeFirst()
-                deferredOfferFees.addLast(AcceptedOfferFee(offerFeeWon, orders, System.currentTimeMillis()))
+                deferredOfferFees.addLast(
+                    AcceptedOfferFee(
+                        platform = platformLabel.trim(),
+                        feeWon = if (hasFee) offerFeeWon else 0,
+                        totalOrders = orders,
+                        remainingPickups = orders,
+                        acceptedAtMs = System.currentTimeMillis()
+                    )
+                )
             } else {
-                cycleExpectedFeeWon += offerFeeWon
+                if (hasFee) {
+                    cycleExpectedFeeWon += offerFeeWon
+                } else if (cycleExpectedFeeWon > 0) {
+                    cycleExpectedInvalidated = true
+                }
+                cycleExpectedOrders += orders
             }
         }
+    }
+
+    private fun recordSilentPickupStateLocked(
+        platformLabel: String,
+        orderCode: String,
+        storeName: String
+    ) {
+        val key = makeOrderKey(platformLabel, orderCode)
+        val disp = formatDisplayOrderCode(orderCode)
+        if (key.isEmpty() || disp.isEmpty()) return
+        val cleanStore = storeName.trim()
+        val existing = trackedOrders[key]
+        if (existing != null && existing.pickedUp) return
+        val entry = if (existing != null) {
+            if (cleanStore.isNotBlank() && existing.storeName.isBlank()) existing.storeName = cleanStore
+            existing
+        } else {
+            val initKm = if (batchPickupCount == 0) batchStartDistanceKm else batchLegStartDistanceKm
+            val initDur = if (batchPickupCount == 0) {
+                (durationSec - batchElapsedSec).coerceAtLeast(0L)
+            } else {
+                (durationSec - batchLegElapsedSec).coerceAtLeast(0L)
+            }
+            if (trackedOrders.size >= 30) {
+                val it = trackedOrders.entries.iterator()
+                if (it.hasNext()) { it.next(); it.remove() }
+            }
+            TrackedOrder(
+                orderKey = key,
+                platform = platformLabel.trim(),
+                displayCode = disp,
+                firstSeenKm = initKm,
+                firstSeenDurationSec = initDur,
+                storeName = cleanStore
+            ).also { trackedOrders[key] = it }
+        }
+        entry.pickedUp = true
+        entry.pickedUpKm = distanceKm
+        entry.pickedUpDurationSec = durationSec
+        if (!batchActive) {
+            beginBatchLocked(fromCallAccept = false)
+        }
+        ensureCycleStartedLocked()
+        if (cycleInBagCount > 0 || cycleDeliveredCount > 0) {
+            absorbOneDeferredOfferIntoCycleLocked()
+        }
+        cycleInBagCount = maxOf(cycleInBagCount + 1, trackedOrders.values.count { it.pickedUp })
+        cyclePendingNextStart = false
+        batchPickupCount += 1
+        batchLegStartDistanceKm = distanceKm
+        batchLegMoveSec = 0L
+        batchLegElapsedSec = 0L
+        batchLastMilestone = BatchMilestone.PICKUP
+        batchAcceptedAtMs = 0L
     }
 
     fun recordDirectPickupMilestone(
@@ -892,12 +1004,23 @@ object RideStateBus {
 
                 cycleDeliveredCount += 1
                 cycleInBagCount = (cycleInBagCount - 1).coerceAtLeast(0)
-                val effectiveRemaining = when {
+                val bagRemaining = when {
                     hintPhase == RidePhase.WAIT_CALL && !otherPlatformActive -> 0
                     hintPhase == RidePhase.WAIT_CALL -> otherPlatformPicked
                     else -> maxOf(cycleInBagCount, remainingTrackedPicked)
                 }
-                cycleInBagCount = effectiveRemaining
+                cycleInBagCount = bagRemaining
+                val unfulfilledBundleOrders = when {
+                    hintPhase == RidePhase.WAIT_CALL && !otherPlatformActive -> 0
+                    !cycleExpectedInvalidated && cycleExpectedOrders > 0 ->
+                        (cycleExpectedOrders - cycleDeliveredCount).coerceAtLeast(0)
+                    else -> 0
+                }
+                val effectiveRemaining = when {
+                    hintPhase == RidePhase.WAIT_CALL && !otherPlatformActive -> 0
+                    hintPhase == RidePhase.WAIT_CALL -> otherPlatformPicked
+                    else -> maxOf(bagRemaining, unfulfilledBundleOrders)
+                }
                 val curCycleDistKm = (distanceKm - cycleStartKm).coerceAtLeast(0.0)
                 val curCycleDurSec = (durationSec - cycleStartDurationSec).coerceAtLeast(0L)
                 cycleStartClockOut = cycleStartClockText
@@ -919,6 +1042,7 @@ object RideStateBus {
                     lastCompletedCycleInvalidated = cycleExpectedInvalidated
                     cycleFeeWon = 0
                     cycleExpectedFeeWon = 0
+                    cycleExpectedOrders = 0
                     cycleFeeKnownCount = 0
                     cycleExpectedInvalidated = false
                     if (hasFollowUpWaiting) {
@@ -1016,20 +1140,8 @@ object RideStateBus {
                     orderDurationSecOut = leg.orderDurationSec
                     lastPickupEventMs = now
                 } else if (!orderCompleted && !deliveredNow && orderCode.isNotBlank()) {
-                    // 같은 매장 4초 이내 연속 픽업 시 팝업 쿨다운에 걸려도 가방 카운트·픽업 기준점은 누락 없이 반영
-                    val key = makeOrderKey(platformLabel, orderCode)
-                    val entry = if (key.isNotEmpty()) trackedOrders[key] else null
-                    if (entry != null && !entry.pickedUp) {
-                        entry.pickedUp = true
-                        entry.pickedUpKm = distanceKm
-                        entry.pickedUpDurationSec = durationSec
-                        ensureCycleStartedLocked()
-                        if (cycleInBagCount > 0 || cycleDeliveredCount > 0) {
-                            absorbOneDeferredOfferIntoCycleLocked()
-                        }
-                        cycleInBagCount = maxOf(cycleInBagCount + 1, trackedOrders.values.count { it.pickedUp })
-                        cyclePendingNextStart = false
-                    }
+                    // 같은 매장 4초 이내 연속 픽업 시 팝업 쿨다운에 걸려도 가방 카운트·픽업 기준점·구간 마일스톤을 누락 없이 반영
+                    recordSilentPickupStateLocked(platformLabel, orderCode, storeName)
                 }
                 if (lastLat != null && lastLng != null && markers.size < MAX_MARKERS) {
                     pickupSeq += 1
@@ -1057,12 +1169,43 @@ object RideStateBus {
                 orderDistanceKmOut = leg.orderDistanceKm
                 orderDurationSecOut = leg.orderDurationSec
                 lastPickupEventMs = now
+            } else if (!orderCompleted && !deliveredNow && orderCode.isNotBlank()) {
+                recordSilentPickupStateLocked(platformLabel, orderCode, storeName)
             }
             if (lastLat != null && lastLng != null && markers.size < MAX_MARKERS) {
                 pickupSeq += 1
                 val idx = (trackPoints.size - 1).coerceAtLeast(0)
                 markers.add(RideMarker("pickup", lastLat!!, lastLng!!, "$platformLabel 픽업완료", now, platformLabel, pickupSeq, 0L, idx))
             }
+        } else if (effectiveHintPhase == RidePhase.DELIVERING && markPickedUp && pickedUpCurrentOrder && !orderCompleted && !deliveredNow && (fromButtonClick || allowPickupPopup) && orderCode.isNotBlank()) {
+            // 이미 배달중(가방에 1건 이상 보유) 상태에서 같은 매장·연속 2번째 주문을 픽업한 경우 누락 방지
+            val key = makeOrderKey(platformLabel, orderCode)
+            val alreadyPicked = key.isNotEmpty() && trackedOrders[key]?.pickedUp == true
+            if (key.isNotEmpty() && !alreadyPicked) {
+                if (now - lastOrderIncrementMs >= 15_000L && now - lastPickupEventMs >= 4_000L) {
+                    val leg = recordPickupMilestoneLocked(platformLabel, orderCode, storeName)
+                    pickedUpNow = true
+                    cookWaitSecOut = 0L
+                    legDistanceKmOut = leg.legKm
+                    legLabelOut = leg.legLabel
+                    batchDistanceKmOut = leg.totalKm
+                    legDurationSecOut = leg.legDurationSec
+                    batchDurationSecOut = leg.totalDurationSec
+                    orderCodeOut = leg.orderCode
+                    orderDistanceKmOut = leg.orderDistanceKm
+                    orderDurationSecOut = leg.orderDurationSec
+                    lastPickupEventMs = now
+                } else {
+                    recordSilentPickupStateLocked(platformLabel, orderCode, storeName)
+                }
+                if (lastLat != null && lastLng != null && markers.size < MAX_MARKERS) {
+                    pickupSeq += 1
+                    val idx = (trackPoints.size - 1).coerceAtLeast(0)
+                    markers.add(RideMarker("pickup", lastLat!!, lastLng!!, "$platformLabel 픽업완료", now, platformLabel, pickupSeq, 0L, idx))
+                }
+            }
+            if (activeOrderPlatform.isEmpty()) activeOrderPlatform = platformLabel
+            if (fromButtonClick) lastButtonClickMs = now
         } else if (effectiveHintPhase == RidePhase.WAIT_COOK || effectiveHintPhase == RidePhase.DELIVERING) {
             if (activeOrderPlatform.isEmpty()) activeOrderPlatform = platformLabel
             if (fromButtonClick) lastButtonClickMs = now

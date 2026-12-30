@@ -34,6 +34,10 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-30 #61] `v2.1.47` (`versionCode 61`) 2건 이상 묶음배달 1건 사이클 조기종료 및 제시금액 오경보 수정
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,LocalAccessibilityService.kt}}`, `README.md`
+- **내용**: `delivery-rider-android` `v1.7.48`과 동일 패리티로 `RideStateBus`에 `cycleExpectedOrders`·`AcceptedOfferFee(platform, totalOrders)`·`hasRemainingSamePlatformOrder()`·`recordSilentPickupStateLocked()`를 추가해 2건 이상 묶음 콜(`픽업1→배달1→픽업2→배달2` 교차 동선 및 같은 매장 연속 픽업 누락)의 1건 조기 완료·금액 차이 오경보를 해결하고, 쿠팡 `배달 완료` 클릭 시 잔여 묶음 주문 보호 및 다건 제안 건수 파싱을 확장.
+
 ### [2026-12-30 #60] `v2.1.46` (`versionCode 60`) `📷 단속제보` 설정 오열림 수정 및 30초 GPS 진행방향 자동계산 등록
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RearCameraNavEngine.kt,RideTrackerService.kt,FloatingHudService.kt,MainActivity.kt}}`, `README.md`
 - **내용**:

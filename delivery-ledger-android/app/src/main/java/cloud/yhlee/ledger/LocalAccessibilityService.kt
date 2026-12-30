@@ -734,18 +734,25 @@ class LocalAccessibilityService : AccessibilityService() {
                         "→ 전달확인(배너대기)"
                     }
                 } else {
+                    val hasRemainingOnPlatform = topLines.any {
+                        it.contains("다음 배달") || it.contains("남은 배달") || it.contains("배달 이어서")
+                    } || RideStateBus.hasRemainingSamePlatformOrder(label)
+                    val targetPhase = if (hasRemainingOnPlatform) RidePhase.DELIVERING else RidePhase.WAIT_CALL
                     val outcome = RideStateBus.onAccessibilityPhaseHintDetailed(
-                        hintPhase = RidePhase.WAIT_CALL,
+                        hintPhase = targetPhase,
                         orderCompleted = true,
                         platformLabel = label,
                         fromButtonClick = true,
+                        markPickedUp = hasRemainingOnPlatform,
                         completionKey = clickKey,
                         orderCode = lastSeenOrderCode,
                         storeName = lastSeenStoreName
                     )
                     handleEventPopupForOutcome(outcome, label, feeWon = 0, storeName = lastSeenStoreName, completionKey = clickKey)
-                    if (outcome.changed) logPhaseChange(label, "클릭감지[$raw] → 콜대기(완료+1)")
-                    "→ 콜대기(완료+1)"
+                    if (outcome.changed) {
+                        logPhaseChange(label, if (hasRemainingOnPlatform) "클릭감지[$raw] → 배달중 유지(완료+1)" else "클릭감지[$raw] → 콜대기(완료+1)")
+                    }
+                    if (hasRemainingOnPlatform) "→ 배달중(완료+1)" else "→ 콜대기(완료+1)"
                 }
             }
             isPhotoStep && (compact.contains("전달") || compact.contains("배달")) -> {
@@ -2114,7 +2121,8 @@ class LocalAccessibilityService : AccessibilityService() {
                 return -1 to 0
             }
             val orders = cleanLines.firstNotNullOfOrNull { line ->
-                Regex("""(\d+)\s*건\s*모두\s*수락""").find(line)?.groupValues?.get(1)?.toIntOrNull()
+                Regex("""(\d+)\s*건\s*(?:모두\s*)?수락""").find(line)?.groupValues?.get(1)?.toIntOrNull()
+                    ?: Regex("""(?:주문|배달|총)\s*(\d+)\s*건""").find(line)?.groupValues?.get(1)?.toIntOrNull()
             } ?: 1
             val totIdx = cleanLines.indexOfFirst { it == "총 합계" || it == "총합계" || it.startsWith("총 합계 ") }
             if (totIdx >= 0) {
@@ -2150,10 +2158,21 @@ class LocalAccessibilityService : AccessibilityService() {
         if (cleanLines.contains("주문 상세") && !cleanLines.any { it.contains("배달거리") || it == "즉시배정" }) {
             return 0 to 0
         }
-        val orders = cleanLines.firstNotNullOfOrNull { line ->
-            Regex("""주문\s*(\d+)\s*건""").find(line)?.groupValues?.get(1)?.toIntOrNull()
-        } ?: 1
-        val stopIdx = cleanLines.indexOfFirst { it.contains("배달거리") || Regex("""주문\s*\d+\s*건""").containsMatchIn(it) }
+        val explicitOrders = cleanLines.firstNotNullOfOrNull { line ->
+            val trimmed = line.trim()
+            if (trimmed.contains("미션") || trimmed.contains("완료") || trimmed.contains("오늘") || trimmed.contains("누적")) {
+                null
+            } else {
+                Regex("""(?:주문|배달|총|묶음|멀티)\s*(\d+)\s*건""").find(trimmed)?.groupValues?.get(1)?.toIntOrNull()
+                    ?: Regex("""(\d+)\s*건\s*(?:묶음|동시|모두\s*수락|수락|배달)""").find(trimmed)?.groupValues?.get(1)?.toIntOrNull()
+                    ?: Regex("""^([2-6])\s*건$""").find(trimmed)?.groupValues?.get(1)?.toIntOrNull()
+            }
+        }
+        val numberedStopMax = cleanLines.mapNotNull { line ->
+            Regex("""^(?:픽업지?|배달지?)\s*([2-6])$""").find(line.trim())?.groupValues?.get(1)?.toIntOrNull()
+        }.maxOrNull()
+        val orders = maxOf(explicitOrders ?: 1, numberedStopMax ?: 1).coerceIn(1, 6)
+        val stopIdx = cleanLines.indexOfFirst { it.contains("배달거리") || Regex("""(?:주문|배달|총|묶음|멀티)\s*\d+\s*건""").containsMatchIn(it) }
         val limitIdx = if (stopIdx > 0) stopIdx else cleanLines.size
         for (i in 0 until limitIdx) {
             val l = cleanLines[i].trim()

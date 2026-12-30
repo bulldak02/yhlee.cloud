@@ -11,8 +11,8 @@ android {
         applicationId = "cloud.yhlee.ledger"
         minSdk = 26
         targetSdk = 34
-        versionCode = 60
-        versionName = "2.1.46"
+        versionCode = 61
+        versionName = "2.1.47"
     }
 
     signingConfigs {

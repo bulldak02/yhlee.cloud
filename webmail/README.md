@@ -181,6 +181,12 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2026-12-30 #143] `delivery-rider-android` (`v1.7.48`) · `delivery-ledger-android` (`v2.1.47`) 2건 묶음배달 1건 사이클 조기종료·금액차이 오경보 수정
+- **변경 파일**: `delivery-rider-android/{README.md,app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,RiderAccessibilityService.kt}}}`, `delivery-ledger-android/{README.md,app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,LocalAccessibilityService.kt}}}`, `webmail/README.md`
+- **원인**: 2건 묶음 콜(`제시 8,142원`, `2건`) 수락 시 `offerOrders` 건수가 사이클 상태(`cycleExpectedOrders`)에 저장되지 않아, `픽업1→배달1→픽업2→배달2` 교차 동선이나 같은 매장 2차 픽업 누락(`DELIVERING` 상태 유지 중 2번째 픽업 미처리)·쿠팡 `배달 완료` 버튼 클릭의 `WAIT_CALL` 강제 전환 시 1건 완료 직후 잔여 건수가 0으로 판정되어 1건 사이클로 조기 종료되고 제시 2건 합계와 비교해 오경보가 발생함.
+- **조치 내용**: 두 앱 공통으로 ① `cycleExpectedOrders`·`AcceptedOfferFee(platform, totalOrders)` 기반 묶음 미완료 건수(`unfulfilledBundleOrders`) 반영(후속 콜 앵커링·중간 픽업 합류·취소 시 초기화 포함) ② `DELIVERING` 상태 연속/2차 픽업 및 4초 쿨다운 내 픽업의 `recordSilentPickupStateLocked` 누락 방지(`batchLastMilestone=PICKUP` 갱신 포함) ③ 쿠팡 `배달 완료` 버튼 클릭 시 `hasRemainingSamePlatformOrder()`로 잔여 묶음 주문 보호 ④ `extractOfferFeeAndOrders` 다건 표기 인식 확장 적용.
+- **검증**: OPSEC 점검 후 `main` 푸시, GitHub Actions(`android-release.yml`) 양쪽 서명 APK(`web v1.7.48` code 67 / `local v2.1.47` code 61) 빌드·`delivery.yhlee.cloud` 자동 게시 검증.
+
 ### [2026-12-30 #142] `YhTube` `ERROR_CODE_IO_BAD_HTTP_STATUS`(YouTube VisionOS HTTP 403) 다단계 자동 복구 및 스트림 프로토콜 개선 (`v1.0.6`)
 - **변경 파일**: `tube-player-android/app/{build.gradle.kts,src/main/java/cloud/yhlee/tube/{model/Models.kt,data/{NewPipeDownloader.kt,YouTubeRepository.kt},player/{YoutubeChunkedDataSource.kt,PlaybackController.kt}}}`, `webmail/README.md`
 - **원인**: 2026년 12월 말 기준 YouTube가 `VISIONOS` 클라이언트의 `/videoplayback` 적응형 스트림에 간헐적 HTTP 403(`poToken` 검증 강화, 특히 재생 시작 직후·약 59초 경과 시·VPN/모바일 LTE 환경)을 반환하는 현상이 발생하며, 기존 `v1.0.5`는 15초 쿨다운 내 1회 동일 DASH 재시도만 수행해 즉시 오류 화면으로 중단됨. 또한 듀얼스택 LTE/VPN IP 패밀리 불일치(`ip=` 서명 불일치), `ProgressiveMediaSource`에 `rangeParameterEnabled=true` 오적용, VisionOS HLS 경로의 User-Agent 미일치·무범위 POST·HTTP 416 미처리가 겹쳐 실패율을 높였음.
