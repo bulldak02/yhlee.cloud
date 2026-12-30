@@ -181,6 +181,11 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2026-12-30 #137] `tube.yhlee.cloud` 모바일 퍼스트 반응형 UX 개선 (`?v=20261230b`)
+- **변경 파일**: `tube-web/app/static/{index.html,styles.css,app.js}`, `webmail/README.md`
+- **내용**: 스마트폰 접속 중심으로 `tube.yhlee.cloud` 레이아웃을 모바일 반응형으로 고도화. 노치·제스처바 안전 여백(`viewport-fit=cover`, `env(safe-area-inset-*)`), 상단 퀵바 가로 스크롤 페이드 힌트, 모바일 섹션 빠른 이동 필(`주요 기능`·`설치/사용법`·`제스처`·`릴리즈`), 컴팩트 아이콘 좌측형 기능 카드, 1행 정렬 제스처 조작표, 48~50px 터치 타겟, 스크롤 시 하단에 자동 노출되는 고정 원탭 다운로드/로그인 바(`IntersectionObserver` 연동) 및 360px 초소형 화면 대응 추가.
+- **검증**: `docker compose up -d --build tube-web` 재배포 후 라이브 `https://tube.yhlee.cloud/` `?v=20261230b` 응답·정적 자산(`200`)·OPSEC 점검 및 `main` 푸시 완료.
+
 ### [2026-12-30 #136] `tube.yhlee.cloud` SSO 통합 로그인 전용 `YhTube` APK 배포·안내 포털 구축 (`tube-web/`)
 - **변경 파일**: `tube-web/{Dockerfile,requirements.txt,app/{app.py,static/{index.html,styles.css,app.js}}}`, `auth-sso/{src/security.rs,static/index.html}`, `docker-compose.yml`, `webmail/caddy/Caddyfile`, `docker_http/htdocs/index.html`, `README.md`, `webmail/README.md`
 - **내용**:

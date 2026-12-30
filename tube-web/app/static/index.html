@@ -2,10 +2,11 @@
 <html lang="ko">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0b1014">
   <meta name="robots" content="noindex, nofollow">
   <title>YhTube — 광고 없는 Android YouTube 플레이어 · yhlee.cloud</title>
-  <link rel="stylesheet" href="/styles.css?v=20261230a">
+  <link rel="stylesheet" href="/styles.css?v=20261230b">
 </head>
 <body>
   <!-- yhlee.cloud Unified Top Quick Bar -->
@@ -56,19 +57,19 @@
 
   <main class="container">
     <!-- Hero + Auth-Gated Download Card -->
-    <section class="hero">
+    <section id="download" class="hero">
       <div class="hero-copy">
         <div class="badge-row">
-          <span class="badge badge-emerald">Android 8.0+ 네이티브 APK</span>
+          <span class="badge badge-emerald">Android 8.0+ APK</span>
           <span class="badge badge-sso">🔐 SSO 통합 로그인 전용</span>
         </div>
         <h1>
           <span class="brand-mark" aria-hidden="true">▶</span>
-          YhTube
+          <span>YhTube</span>
         </h1>
         <p class="hero-lead">
           광고 없이 4K 화질로 감상하고, 화면을 꺼도 백그라운드에서 재생되며,
-          다른 앱 위에 팝업(PiP · 플로팅 창)으로 띄워 볼 수 있는 <strong>yhlee.cloud 개인용 네이티브 Android YouTube 플레이어</strong>입니다.
+          다른 앱 위에 팝업(PiP · 플로팅 창)으로 띄워 볼 수 있는 <strong>yhlee.cloud 개인용 Android YouTube 플레이어</strong>입니다.
         </p>
 
         <div class="meta-strip" id="release-meta">
@@ -91,12 +92,17 @@
         </div>
       </div>
 
-      <aside class="download-card" aria-label="APK 다운로드">
+      <aside id="download-card" class="download-card" aria-label="APK 다운로드">
         <div id="auth-locked-box" class="auth-box">
-          <div class="lock-icon" aria-hidden="true">🔒</div>
-          <h2>SSO 로그인 후 다운로드</h2>
+          <div class="lock-row">
+            <div class="lock-icon" aria-hidden="true">🔒</div>
+            <div>
+              <h2>SSO 로그인 후 다운로드</h2>
+              <p class="card-sub">승인된 <code>@yhlee.cloud</code> 계정 전용</p>
+            </div>
+          </div>
           <p class="card-desc">
-            보안 및 개인 배포 정책에 따라 <code>@yhlee.cloud</code> 통합 로그인을 완료한 승인 계정만 APK를 내려받을 수 있습니다.
+            보안 및 개인 배포 정책에 따라 <code>@yhlee.cloud</code> 통합 로그인을 완료한 사용자만 정식 서명 APK를 내려받을 수 있습니다.
           </p>
           <a class="btn btn-primary btn-block" href="/api/auth/sso/login">
             🔐 yhlee.cloud 통합 로그인하기
@@ -115,7 +121,7 @@
           </div>
           <h2 id="dl-title">YhTube 최신 서명 APK</h2>
           <p class="card-desc" id="dl-subtitle">
-            SHA-256 무결성 검증이 완료된 정식 서명 Release APK입니다. 기존 앱 위에 데이터 유지 업데이트가 가능합니다.
+            SHA-256 검증 완료된 정식 서명 Release APK입니다. 기존 앱 위에 데이터 유지 업데이트가 가능합니다.
           </p>
           <a id="btn-download-latest" class="btn btn-primary btn-block" href="/api/download/latest">
             ⬇️ 최신 APK 다운로드
@@ -130,8 +136,16 @@
       </aside>
     </section>
 
+    <!-- Mobile Quick Section Jump Pills -->
+    <nav class="section-pills" aria-label="페이지 내 빠른 이동">
+      <a class="sec-pill" href="#features">주요 기능</a>
+      <a class="sec-pill" href="#guide">설치 · 사용법</a>
+      <a class="sec-pill" href="#gestures">제스처 조작</a>
+      <a class="sec-pill" href="#releases">릴리즈 목록</a>
+    </nav>
+
     <!-- Core Features -->
-    <section class="section" aria-labelledby="feat-heading">
+    <section id="features" class="section" aria-labelledby="feat-heading">
       <div class="sec-head">
         <span class="sec-num">01</span>
         <h2 id="feat-heading">주요 기능</h2>
@@ -139,39 +153,51 @@
       <div class="feature-grid">
         <article class="feat-card">
           <div class="feat-ico" aria-hidden="true">⚡</div>
-          <h3>광고 없는 고속 DASH 4K 재생</h3>
-          <p>인메모리 DASH 매니페스트와 YouTube <code>&amp;range=</code> 청크 스트리밍으로 초반 로딩과 구간 탐색이 빠르며, 최대 4K/60fps 화질·배속(0.5x~2.5x)·자막(CC)을 지원합니다.</p>
+          <div class="feat-body">
+            <h3>광고 없는 고속 DASH 4K 재생</h3>
+            <p>인메모리 DASH 매니페스트와 YouTube <code>&amp;range=</code> 청크 스트리밍으로 초반 로딩과 구간 탐색이 빠르며, 최대 4K/60fps 화질·배속(0.5x~2.5x)·자막(CC)을 지원합니다.</p>
+          </div>
         </article>
         <article class="feat-card">
           <div class="feat-ico" aria-hidden="true">🎧</div>
-          <h3>백그라운드 &amp; 오디오 전용 모드</h3>
-          <p>화면을 끄거나 다른 앱을 사용해도 <code>MediaSessionService</code>로 끊김 없이 재생되며, 잠금화면·알림창·블루투스 이어폰 컨트롤과 데이터 절약용 오디오 전용 모드를 제공합니다.</p>
+          <div class="feat-body">
+            <h3>백그라운드 &amp; 오디오 전용 모드</h3>
+            <p>화면을 끄거나 다른 앱을 사용해도 <code>MediaSessionService</code>로 끊김 없이 재생되며, 잠금화면·알림창·블루투스 이어폰 컨트롤과 데이터 절약용 오디오 전용 모드를 제공합니다.</p>
+          </div>
         </article>
         <article class="feat-card">
           <div class="feat-ico" aria-hidden="true">🪟</div>
-          <h3>Android PiP + 자유 플로팅 팝업</h3>
-          <p>홈으로 나갈 때 자동 전환되는 공식 PiP 모드와, 다른 앱 위에서 자유롭게 드래그 이동·3단계 크기 조절이 가능한 커스텀 플로팅 팝업 창을 모두 지원합니다.</p>
+          <div class="feat-body">
+            <h3>Android PiP + 자유 플로팅 팝업</h3>
+            <p>홈으로 나갈 때 자동 전환되는 공식 PiP 모드와, 다른 앱 위에서 자유롭게 드래그 이동·3단계 크기 조절이 가능한 커스텀 플로팅 팝업 창을 모두 지원합니다.</p>
+          </div>
         </article>
         <article class="feat-card">
           <div class="feat-ico" aria-hidden="true">⏩</div>
-          <h3>SponsorBlock 자동 스킵</h3>
-          <p>SHA-256 해시 접두사 기반 프라이버시 조회로 영상 내 유료광고·자체홍보·구독유도·인트로·아웃트로를 자동 건너뛰며, 시크바 색상 표시 및 되돌리기 버튼을 제공합니다.</p>
+          <div class="feat-body">
+            <h3>SponsorBlock 자동 스킵</h3>
+            <p>SHA-256 해시 접두사 기반 프라이버시 조회로 영상 내 유료광고·자체홍보·구독유도·인트로·아웃트로를 자동 건너뛰며, 시크바 색상 표시 및 되돌리기 버튼을 제공합니다.</p>
+          </div>
         </article>
         <article class="feat-card">
           <div class="feat-ico" aria-hidden="true">👆</div>
-          <h3>화면 제스처 &amp; 수면 타이머</h3>
-          <p>좌측 상하 드래그로 밝기, 우측 상하 드래그로 볼륨, 좌/우 더블탭으로 ±10초 이동, 오터치 방지 화면 잠금과 15~90분 / 영상 종료 후 자동 정지 수면 타이머를 탑재했습니다.</p>
+          <div class="feat-body">
+            <h3>화면 제스처 &amp; 수면 타이머</h3>
+            <p>좌측 상하 드래그로 밝기, 우측 상하 드래그로 볼륨, 좌/우 더블탭으로 ±10초 이동, 오터치 방지 화면 잠금과 15~90분 / 영상 종료 후 자동 정지 수면 타이머를 탑재했습니다.</p>
+          </div>
         </article>
         <article class="feat-card">
           <div class="feat-ico" aria-hidden="true">📦</div>
-          <h3>로그인 없는 로컬 보관함 &amp; 자동 업데이트</h3>
-          <p>구글 로그인 없이 폰 내부 SQLite에 구독 채널 피드·시청기록(이어보기)·즐겨찾기·재생목록을 저장(JSON 백업/복원 지원)하며, 새 버전 출시 시 앱 안에서 원탭 업데이트가 가능합니다.</p>
+          <div class="feat-body">
+            <h3>로그인 없는 로컬 보관함 &amp; 자동 업데이트</h3>
+            <p>구글 로그인 없이 폰 내부 SQLite에 구독 채널 피드·시청기록(이어보기)·즐겨찾기·재생목록을 저장(JSON 백업/복원 지원)하며, 새 버전 출시 시 앱 안에서 원탭 업데이트가 가능합니다.</p>
+          </div>
         </article>
       </div>
     </section>
 
     <!-- Installation & Usage Guide -->
-    <section class="section" aria-labelledby="guide-heading">
+    <section id="guide" class="section" aria-labelledby="guide-heading">
       <div class="sec-head">
         <span class="sec-num">02</span>
         <h2 id="guide-heading">설치 및 사용 설명서</h2>
@@ -209,7 +235,7 @@
             </p>
           </div>
         </li>
-        <li class="guide-step">
+        <li id="gestures" class="guide-step">
           <span class="step-num">4</span>
           <div class="step-body">
             <h3>플레이어 조작 &amp; 제스처 요약</h3>
@@ -217,9 +243,9 @@
               <div class="g-row"><strong>좌측 상하 드래그</strong><span>화면 밝기 조절</span></div>
               <div class="g-row"><strong>우측 상하 드래그</strong><span>미디어 볼륨 조절</span></div>
               <div class="g-row"><strong>좌 / 우 더블탭</strong><span>10초 뒤로 / 10초 앞으로 이동</span></div>
-              <div class="g-row"><strong>🎧 헤드폰 아이콘</strong><span>오디오 전용 모드 전환 (모바일 데이터 절약)</span></div>
-              <div class="g-row"><strong>⧉ 레이어 / PiP 아이콘</strong><span>자유 플로팅 팝업 창 / Android PiP 전환</span></div>
-              <div class="g-row"><strong>🌙 달 아이콘</strong><span>수면 타이머 (15~90분 또는 현재 영상 종료 후 정지)</span></div>
+              <div class="g-row"><strong>🎧 헤드폰 아이콘</strong><span>오디오 전용 모드 전환 (데이터 절약)</span></div>
+              <div class="g-row"><strong>⧉ 레이어 / PiP</strong><span>자유 플로팅 팝업 창 / Android PiP</span></div>
+              <div class="g-row"><strong>🌙 달 아이콘</strong><span>수면 타이머 (15~90분 / 영상 종료 후)</span></div>
             </div>
           </div>
         </li>
@@ -229,8 +255,8 @@
             <h3>자동 업데이트 및 유지보수</h3>
             <p>
               <code>v1.0.3</code>부터 앱 내부에 <strong>인앱 자동 업데이터</strong>가 내장되어 있습니다.
-              유튜브 구조 변경 대응이나 신규 기능이 배포되면 앱 상단에 <strong>업데이트 배너</strong>가 뜨며,
-              <strong>[설정 → GitHub 최신 업데이트 확인]</strong>에서도 SHA-256 검증 후 기존 구독·재생목록 데이터를 유지한 채 바로 덮어쓰기 업데이트할 수 있습니다.
+              신규 버전이 배포되면 앱 상단에 <strong>업데이트 배너</strong>가 뜨며,
+              <strong>[설정 → GitHub 최신 업데이트 확인]</strong>에서도 SHA-256 검증 후 기존 데이터를 유지한 채 바로 덮어쓰기 업데이트할 수 있습니다.
             </p>
           </div>
         </li>
@@ -238,7 +264,7 @@
     </section>
 
     <!-- Release History -->
-    <section class="section" aria-labelledby="rel-heading">
+    <section id="releases" class="section" aria-labelledby="rel-heading">
       <div class="sec-head">
         <span class="sec-num">03</span>
         <h2 id="rel-heading">릴리즈 목록</h2>
@@ -257,6 +283,17 @@
     </footer>
   </main>
 
-  <script src="/app.js?v=20261230a"></script>
+  <!-- Mobile Sticky Bottom CTA Bar (appears when scrolling past hero on mobile) -->
+  <div id="mobile-sticky-cta" class="mobile-sticky-cta hidden" role="region" aria-label="빠른 다운로드 바">
+    <div class="sticky-info">
+      <strong id="sticky-title">YhTube</strong>
+      <span id="sticky-sub">Android 8.0+ · SSO 전용</span>
+    </div>
+    <a id="sticky-btn" class="btn btn-primary btn-sticky" href="/api/auth/sso/login">
+      🔐 로그인
+    </a>
+  </div>
+
+  <script src="/app.js?v=20261230b"></script>
 </body>
 </html>

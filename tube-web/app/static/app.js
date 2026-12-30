@@ -6,6 +6,7 @@
   let isAuthenticated = false;
   let latestRelease = null;
   let allReleases = [];
+  let downloadCardVisible = true;
 
   function formatBytes(bytes) {
     if (!bytes || bytes <= 0) return "-";
@@ -21,6 +22,49 @@
     const mm = String(d.getMonth() + 1).padStart(2, "0");
     const dd = String(d.getDate()).padStart(2, "0");
     return `${yyyy}.${mm}.${dd}`;
+  }
+
+  function updateMobileStickyBar() {
+    const bar = el("mobile-sticky-cta");
+    const title = el("sticky-title");
+    const sub = el("sticky-sub");
+    const btn = el("sticky-btn");
+    if (!bar || !title || !sub || !btn) return;
+
+    const ver = latestRelease && latestRelease.version && latestRelease.version !== "local"
+      ? `v${latestRelease.version}`
+      : "";
+    const size = latestRelease && latestRelease.size_bytes > 0
+      ? formatBytes(latestRelease.size_bytes)
+      : "";
+
+    title.textContent = ver ? `YhTube ${ver}` : "YhTube";
+
+    if (isAuthenticated) {
+      sub.textContent = size ? `서명 APK · ${size}` : "서명 Release APK 준비됨";
+      btn.href = "/api/download/latest";
+      btn.textContent = "⬇️ APK 받기";
+    } else {
+      sub.textContent = size ? `SSO 로그인 전용 · ${size}` : "SSO 로그인 후 다운로드";
+      btn.href = "/api/auth/sso/login";
+      btn.textContent = "🔐 로그인";
+    }
+
+    bar.classList.toggle("hidden", downloadCardVisible);
+  }
+
+  function initStickyObserver() {
+    const card = el("download-card");
+    if (!card || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        downloadCardVisible = Boolean(entry && entry.isIntersecting);
+        updateMobileStickyBar();
+      },
+      { threshold: 0.15 }
+    );
+    observer.observe(card);
   }
 
   function renderReleaseList() {
@@ -100,6 +144,7 @@
         ? "⬇️ 서명 APK 다운로드"
         : `⬇️ YhTube v${latestRelease.version} APK 다운로드`;
     }
+    updateMobileStickyBar();
   }
 
   async function loadAuthAndReleases() {
@@ -129,6 +174,7 @@
         applyLatestMetadata();
         renderReleaseList();
       }
+      updateMobileStickyBar();
     } catch (_err) {
       const container = el("release-list");
       if (container) {
@@ -168,5 +214,6 @@
   }
 
   bindEvents();
+  initStickyObserver();
   loadAuthAndReleases();
 })();
