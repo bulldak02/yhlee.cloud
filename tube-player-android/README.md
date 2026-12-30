@@ -60,6 +60,6 @@ DOCKER_BUILDKIT=1 docker build --platform linux/amd64 \
   --target export --output type=local,dest=./out .
 ```
 
-- 빌드 결과물: `tube-player-android/out/yhtube-release.apk` (Git 제외 대상)
-- 최초 생성된 `out/release.keystore`를 `tube-player-android/release.keystore`로 복사(`chmod 600`)해 보관하면 이후 빌드에서도 동일한 서명 키가 유지됩니다.
+- 빌드 결과물: `tube-player-android/out/yhtube-release.apk` (Git 제외 대상 · `tube-web` 컨테이너에 읽기 전용 마운트)
+- 최초 1회 새 키스토어를 생성할 때만 `--target export-keystore`로 빌드한 뒤 `out/release.keystore`를 `tube-player-android/release.keystore`로 이동(`mv` + `chmod 600`)해 보관합니다(`out/` 폴더 안에는 서명 키스토어를 남기지 않음).
 - USB 연결 설치: `adb install -r tube-player-android/out/yhtube-release.apk`

@@ -229,7 +229,7 @@ fun SettingsScreen(
 
         when (val u = updateState) {
             is UpdateUiState.Checking -> {
-                Text("GitHub Releases 최신 버전을 확인하는 중...", color = TextSecondary, fontSize = 12.sp)
+                Text("최신 버전을 확인하는 중...", color = TextSecondary, fontSize = 12.sp)
                 Spacer(Modifier.height(6.dp))
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = EmeraldPrimary)
             }
@@ -272,7 +272,7 @@ fun SettingsScreen(
             }
             UpdateUiState.Idle -> {
                 OutlinedButton(onClick = onCheckUpdate, modifier = Modifier.fillMaxWidth()) {
-                    Text("GitHub 최신 업데이트 확인")
+                    Text("최신 업데이트 확인")
                 }
             }
         }

@@ -51,16 +51,20 @@ object AppUpdater {
 
     private const val RELEASES_API_URL =
         "https://api.github.com/repos/bulldak02/yhlee.cloud/releases?per_page=25"
+    private const val ALLOWED_DOWNLOAD_PREFIX =
+        "https://github.com/bulldak02/yhlee.cloud/releases/download/"
     private const val TAG_PREFIX = "yhtube-v"
     private const val PREFS_NAME = "yhtube_updater_prefs"
     private const val KEY_LAST_CHECK_MS = "last_check_ms"
     private const val AUTO_CHECK_INTERVAL_MS = 30 * 60 * 1000L
+    private val SHA256_REGEX = Regex("^[0-9a-fA-F]{64}$")
+    private val SAFE_APK_NAME_REGEX = Regex("^[A-Za-z0-9._-]+\\.apk$")
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .followRedirects(true)
-        .followSslRedirects(true)
+        .followSslRedirects(false)
         .build()
 
     private val _state = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
@@ -133,17 +137,19 @@ object AppUpdater {
             return
         }
 
-        // Reuse already downloaded and verified APK if present
-        val cachedApk = getUpdateFile(appContext, latest)
-        if (cachedApk.exists() && cachedApk.length() > 100_000L) {
-            val verified = withContext(Dispatchers.IO) {
-                latest.expectedSha256.isBlank() || sha256OfFile(cachedApk).equals(latest.expectedSha256, ignoreCase = true)
-            }
-            if (verified) {
-                _state.value = UpdateUiState.ReadyToInstall(latest, cachedApk)
-                return
-            } else {
-                cachedApk.delete()
+        // Reuse already downloaded and verified APK if present (Fail-Closed: valid 64-hex SHA-256 required)
+        if (SHA256_REGEX.matches(latest.expectedSha256)) {
+            val cachedApk = getUpdateFile(appContext, latest)
+            if (cachedApk != null && cachedApk.exists() && cachedApk.length() > 100_000L) {
+                val verified = withContext(Dispatchers.IO) {
+                    sha256OfFile(cachedApk).equals(latest.expectedSha256, ignoreCase = true)
+                }
+                if (verified) {
+                    _state.value = UpdateUiState.ReadyToInstall(latest, cachedApk)
+                    return
+                } else {
+                    cachedApk.delete()
+                }
             }
         }
 
@@ -156,13 +162,28 @@ object AppUpdater {
 
         val result = withContext(Dispatchers.IO) {
             runCatching {
+                if (!SHA256_REGEX.matches(info.expectedSha256)) {
+                    error("APK 무결성 해시(SHA-256)를 확인할 수 없습니다.")
+                }
+                if (!info.downloadUrl.startsWith(ALLOWED_DOWNLOAD_PREFIX)) {
+                    error("허용되지 않은 업데이트 다운로드 출처입니다.")
+                }
+                val safeFileName = sanitizeApkFileName(info.apkFileName)
+                    ?: error("유효하지 않은 APK 파일명입니다.")
+
                 val updatesDir = File(appContext.cacheDir, "updates").apply { mkdirs() }
+                val canonicalDir = updatesDir.canonicalFile
                 // Clean old cached APKs
                 updatesDir.listFiles()?.forEach { old ->
-                    if (old.name != info.apkFileName) old.delete()
+                    if (old.name != safeFileName) old.delete()
                 }
-                val tempFile = File(updatesDir, "${info.apkFileName}.part")
-                val targetFile = File(updatesDir, info.apkFileName)
+                val tempFile = File(updatesDir, "$safeFileName.part")
+                val targetFile = File(updatesDir, safeFileName)
+                if (tempFile.canonicalFile.parentFile != canonicalDir ||
+                    targetFile.canonicalFile.parentFile != canonicalDir
+                ) {
+                    error("잘못된 업데이트 저장 경로입니다.")
+                }
 
                 val req = Request.Builder()
                     .url(info.downloadUrl)
@@ -174,10 +195,18 @@ object AppUpdater {
                     if (!resp.isSuccessful) {
                         error("다운로드 HTTP ${resp.code}")
                     }
+                    if (!resp.request.url.isHttps) {
+                        error("비암호화(HTTP) 업데이트 다운로드는 허용되지 않습니다.")
+                    }
                     val body = resp.body ?: error("응답 본문이 비어 있습니다.")
                     val total = body.contentLength()
                     val digest = MessageDigest.getInstance("SHA-256")
                     var downloaded = 0L
+                    val magic = ByteArray(4)
+                    var magicLen = 0
+                    var hasSigBlock = false
+                    var sigTail = ByteArray(0)
+                    val sigMarker = "APK Sig Block 42".toByteArray(Charsets.US_ASCII)
 
                     body.byteStream().use { input ->
                         FileOutputStream(tempFile).use { output ->
@@ -186,6 +215,21 @@ object AppUpdater {
                             while (true) {
                                 val read = input.read(buf)
                                 if (read == -1) break
+                                if (magicLen < 4) {
+                                    val take = minOf(4 - magicLen, read)
+                                    System.arraycopy(buf, 0, magic, magicLen, take)
+                                    magicLen += take
+                                }
+                                if (!hasSigBlock) {
+                                    val combined = ByteArray(sigTail.size + read)
+                                    System.arraycopy(sigTail, 0, combined, 0, sigTail.size)
+                                    System.arraycopy(buf, 0, combined, sigTail.size, read)
+                                    if (containsBytes(combined, sigMarker)) {
+                                        hasSigBlock = true
+                                    }
+                                    val keep = minOf(32, combined.size)
+                                    sigTail = combined.copyOfRange(combined.size - keep, combined.size)
+                                }
                                 output.write(buf, 0, read)
                                 digest.update(buf, 0, read)
                                 downloaded += read
@@ -201,10 +245,18 @@ object AppUpdater {
                         }
                     }
 
+                    val isZip = magicLen == 4 &&
+                        magic[0] == 0x50.toByte() &&
+                        magic[1] == 0x4B.toByte() &&
+                        magic[2] == 0x03.toByte() &&
+                        magic[3] == 0x04.toByte()
+                    if (!isZip || !hasSigBlock) {
+                        tempFile.delete()
+                        error("서명된 APK 형식 검증 실패")
+                    }
+
                     val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
-                    if (info.expectedSha256.isNotBlank() &&
-                        !actualSha.equals(info.expectedSha256, ignoreCase = true)
-                    ) {
+                    if (!actualSha.equals(info.expectedSha256, ignoreCase = true)) {
                         tempFile.delete()
                         error("APK SHA-256 무결성 검증 실패")
                     }
@@ -267,7 +319,7 @@ object AppUpdater {
             .build()
 
         client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) error("GitHub API HTTP ${resp.code}")
+            if (!resp.isSuccessful) error("업데이트 서버 응답 오류 (HTTP ${resp.code})")
             val body = resp.body?.string().orEmpty()
             val arr = JSONArray(body)
 
@@ -290,7 +342,7 @@ object AppUpdater {
                         break
                     }
                 }
-                if (apkUrl.isBlank()) continue
+                if (apkUrl.isBlank() || !apkUrl.startsWith(ALLOWED_DOWNLOAD_PREFIX)) continue
 
                 val ver = tag.removePrefix(TAG_PREFIX).trim()
                 val notes = rel.optString("body")
@@ -298,13 +350,17 @@ object AppUpdater {
                 val vcode = codeMatch?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
                 val shaMatch = Regex("SHA-256:\\s*`?([0-9a-fA-F]{64})`?").find(notes)
                 val sha = shaMatch?.groupValues?.getOrNull(1).orEmpty()
+                if (!SHA256_REGEX.matches(sha)) continue
+                val safeName = sanitizeApkFileName(apkName)
+                    ?: sanitizeApkFileName("yhtube-v$ver.apk")
+                    ?: continue
 
                 val candidate = ReleaseUpdateInfo(
                     versionName = ver,
                     versionCode = vcode,
                     tagName = tag,
                     downloadUrl = apkUrl,
-                    apkFileName = apkName.ifBlank { "yhtube-v$ver.apk" },
+                    apkFileName = safeName,
                     expectedSha256 = sha,
                     notes = notes,
                     htmlUrl = rel.optString("html_url")
@@ -336,8 +392,33 @@ object AppUpdater {
         return 0
     }
 
-    private fun getUpdateFile(context: Context, info: ReleaseUpdateInfo): File =
-        File(File(context.cacheDir, "updates"), info.apkFileName)
+    private fun sanitizeApkFileName(raw: String): String? {
+        val base = raw.substringAfterLast('/').substringAfterLast('\\').trim()
+        if (base.isEmpty() || base.contains("..") || !SAFE_APK_NAME_REGEX.matches(base)) {
+            return null
+        }
+        return base
+    }
+
+    private fun containsBytes(haystack: ByteArray, needle: ByteArray): Boolean {
+        if (needle.isEmpty() || haystack.size < needle.size) return false
+        outer@ for (i in 0..(haystack.size - needle.size)) {
+            for (j in needle.indices) {
+                if (haystack[i + j] != needle[j]) continue@outer
+            }
+            return true
+        }
+        return false
+    }
+
+    private fun getUpdateFile(context: Context, info: ReleaseUpdateInfo): File? {
+        val safeName = sanitizeApkFileName(info.apkFileName) ?: return null
+        val dir = File(context.cacheDir, "updates")
+        val target = File(dir, safeName)
+        return runCatching {
+            if (target.canonicalFile.parentFile == dir.canonicalFile) target else null
+        }.getOrNull()
+    }
 
     private fun sha256OfFile(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")

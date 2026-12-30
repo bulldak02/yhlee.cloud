@@ -28,4 +28,9 @@ RUN --mount=type=cache,id=yhtube-gradle,target=/home/gradle/.gradle/caches,uid=1
 
 FROM scratch AS export
 COPY --from=builder /project/app/build/outputs/apk/release/app-release.apk /yhtube-release.apk
+
+# Use `--target export-keystore` ONLY on the very first build when generating a brand-new release.keystore.
+# Never keep release.keystore inside out/ because out/ is mounted into tube-web.
+FROM scratch AS export-keystore
+COPY --from=builder /project/app/build/outputs/apk/release/app-release.apk /yhtube-release.apk
 COPY --from=builder /project/release.keystore /release.keystore

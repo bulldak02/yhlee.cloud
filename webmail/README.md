@@ -192,6 +192,11 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
   - **CI 워크플로 정리**: `.github/workflows/tube-player-android.yml`의 GitHub Releases 게시 단계 출력 변수를 `env:`로 안전 전달하도록 개선.
 - **검증**: `py_compile`/`node --check`, `tube-web:arm64` 재빌드·기동, 컨테이너 `/app/apk` 내 `release.keystore` 부재 확인, 라이브 `https://tube.yhlee.cloud/` `200`, 미인증 `/api/download/latest` `401`, 로그아웃 무헤더/교차출처 `403`·동일출처 `200`, SSO 로그인 `__Host-tube_sso_state` 쿠키(`Secure; HttpOnly`) 발급 확인.
 
+### [2026-12-30 #140] `YhTube` 업데이트 UI 문구 정리·업데이터 보안 강화 및 인앱 업데이트 검증 배포 (`v1.0.4`)
+- **변경 파일**: `tube-player-android/{Dockerfile,README.md,app/{build.gradle.kts,src/main/java/cloud/yhlee/tube/{data/AppUpdater.kt,ui/screens/SettingsScreen.kt}}}`, `webmail/README.md`
+- **내용**: 설정 화면(`최신 업데이트 확인` / `최신 버전을 확인하는 중...`)과 업데이터 오류 문구(`업데이트 서버 응답 오류`)에서 불필요한 `GitHub` 문구를 제거하고, `AppUpdater` Fail-Closed SHA-256·HTTPS·허용 출처·APK 서명 블록 검증 및 `Dockerfile` 기본 `export` 단계 키스토어 제외를 포함해 `v1.0.4` (`versionCode 5`)로 배포하여 인앱 자동 업데이터(`v1.0.3 → v1.0.4`)와 `tube.yhlee.cloud` 자동 동기화를 검증.
+- **검증**: OPSEC 점검 후 `main` 푸시, GitHub Actions 서명 Release APK(`yhtube-v1.0.4.apk`, code 5) 빌드·릴리즈 게시 및 `https://tube.yhlee.cloud/api/release` 자동 반영 확인.
+
 ### [2026-12-30 #139] `tube.yhlee.cloud` 설치 차단 가이드를 고해상도 2x Retina Android UI PNG 스크린샷 5종으로 교체 (`?v=20261230e`)
 - **변경 파일**: `tube-web/app/{app.py,static/{index.html,styles.css,img/play-protect-{quick,step1,step2,step3,galaxy}.png}}`, `webmail/README.md`
 - **내용**: 기존 단순 SVG 도식 4종을 삭제하고 실제 Android 15 Material You Google Play 스토어·Play 프로텍트 및 삼성 갤럭시 One UI `보안 위험 자동 차단` 화면을 2x Retina(`824×1280`)로 정밀 렌더링한 PNG 스크린샷 5종(`방법 A` 1장, `방법 B` 3장, `방법 C 갤럭시 One UI` 1장)으로 교체. 모든 이미지는 실사용자 정보 없는 목업(`사용자 / user@example.com`)만 사용.
