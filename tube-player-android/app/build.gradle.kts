@@ -15,8 +15,8 @@ android {
         applicationId = "cloud.yhlee.tube"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.0.2"
+        versionCode = 4
+        versionName = "1.0.3"
 
         buildConfigField("String", "EXTRACTOR_VERSION", "\"$newPipeExtractorVersion\"")
     }

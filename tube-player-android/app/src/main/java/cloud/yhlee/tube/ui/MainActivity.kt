@@ -32,13 +32,16 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import cloud.yhlee.tube.TubeApplication
+import cloud.yhlee.tube.data.AppUpdater
 import cloud.yhlee.tube.data.ParsedYouTubeLink
+import cloud.yhlee.tube.data.ReleaseUpdateInfo
 import cloud.yhlee.tube.data.YouTubeRepository
 import cloud.yhlee.tube.player.PlaybackController
 import cloud.yhlee.tube.ui.screens.MainApp
 import cloud.yhlee.tube.ui.theme.YhTubeTheme
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -48,10 +51,21 @@ class MainActivity : ComponentActivity() {
     private var isInPipModeState by mutableStateOf(false)
     private var pendingChannelUrl by mutableStateOf<String?>(null)
     private var pendingStartFloatingAfterPerm = false
+    private var pendingApkToInstall: File? = null
 
     private val notificationPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { /* optional permission for media notification on Android 13+ */ }
+
+    private val installPermLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        val apk = pendingApkToInstall
+        pendingApkToInstall = null
+        if (apk != null && AppUpdater.canRequestPackageInstalls(this)) {
+            AppUpdater.launchInstaller(this, apk)
+        }
+    }
 
     private val overlayPermLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -122,6 +136,11 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        // Background check for new GitHub Release updates (throttled to 30m)
+        lifecycleScope.launch {
+            AppUpdater.checkForUpdate(this@MainActivity, force = false)
+        }
+
         handleIncomingIntent(intent)
 
         setContent {
@@ -141,6 +160,17 @@ class MainActivity : ComponentActivity() {
                     },
                     onImportBackup = {
                         importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                    },
+                    onCheckUpdate = {
+                        lifecycleScope.launch {
+                            AppUpdater.checkForUpdate(this@MainActivity, force = true)
+                        }
+                    },
+                    onDownloadAndInstallUpdate = { info ->
+                        downloadAndInstallUpdate(info)
+                    },
+                    onInstallReadyApk = { file ->
+                        installApkOrAskPermission(file)
                     }
                 )
             }
@@ -362,6 +392,32 @@ class MainActivity : ComponentActivity() {
             Uri.parse("package:$packageName")
         )
         overlayPermLauncher.launch(intent)
+    }
+
+    private fun downloadAndInstallUpdate(info: ReleaseUpdateInfo) {
+        lifecycleScope.launch {
+            val file = AppUpdater.downloadUpdate(this@MainActivity, info)
+            if (file != null) {
+                installApkOrAskPermission(file)
+            }
+        }
+    }
+
+    private fun installApkOrAskPermission(apkFile: File) {
+        if (AppUpdater.canRequestPackageInstalls(this)) {
+            val ok = AppUpdater.launchInstaller(this, apkFile)
+            if (!ok) {
+                Toast.makeText(this, "설치 화면을 열지 못했습니다.", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            pendingApkToInstall = apkFile
+            Toast.makeText(
+                this,
+                "'이 출처 허용'을 켜시면 바로 새 버전을 설치할 수 있습니다.",
+                Toast.LENGTH_LONG
+            ).show()
+            installPermLauncher.launch(AppUpdater.buildInstallPermissionIntent(this))
+        }
     }
 
     private fun requestNotificationPermissionIfNeeded() {

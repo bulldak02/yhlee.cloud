@@ -181,6 +181,11 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2026-12-30 #135] `YhTube` GitHub Releases 기반 인앱 자동 업데이터 추가 (`v1.0.3`)
+- **변경 파일**: `tube-player-android/app/{build.gradle.kts,src/main/{AndroidManifest.xml,res/xml/file_paths.xml,java/cloud/yhlee/tube/{data/AppUpdater.kt,ui/{MainActivity.kt,screens/{MainApp.kt,SettingsScreen.kt}}}}}`, `webmail/README.md`
+- **내용**: `AppUpdater`를 구현해 앱 실행 시(30분 쿨다운) 및 설정 화면 수동 버튼으로 `bulldak02/yhlee.cloud` GitHub Releases의 `yhtube-v*` 최신 서명 릴리즈를 자동 확인. 새 버전 감지 시 상단 업데이트 배너·설정 화면에서 원탭 다운로드, 릴리즈 노트의 SHA-256 해시 무결성 검증, `REQUEST_INSTALL_PACKAGES` 권한 안내 및 `FileProvider`를 통한 즉시 인앱 업데이트 설치를 지원.
+- **검증**: Docker BuildKit 서명 Release APK `v1.0.3` 빌드·서명 검증 및 OPSEC 점검 후 `main` 푸시, GitHub Actions 서명 Release APK 빌드 및 첫 GitHub Release(`yhtube-v1.0.3`) 자동 게시 검증 완료.
+
 ### [2026-12-30 #134] `YhTube` 초반 재생·구간 탐색(Seek) 속도 대폭 개선 — YouTube 인메모리 DASH 매니페스트 & `&range=` 청크 스트리밍 적용 (`v1.0.2`)
 - **변경 파일**: `tube-player-android/{Dockerfile,app/{build.gradle.kts,src/main/java/cloud/yhlee/tube/{TubeApplication.kt,model/Models.kt,data/{NewPipeDownloader.kt,YouTubeRepository.kt},player/{YoutubeChunkedDataSource.kt,PlaybackController.kt,TubePlaybackService.kt}}}}`, `webmail/README.md`
 - **내용**:

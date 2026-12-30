@@ -16,6 +16,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
@@ -30,18 +31,26 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cloud.yhlee.tube.BuildConfig
 import cloud.yhlee.tube.TubeApplication
+import cloud.yhlee.tube.data.AppUpdater
+import cloud.yhlee.tube.data.ReleaseUpdateInfo
+import cloud.yhlee.tube.data.UpdateUiState
 import cloud.yhlee.tube.player.PlaybackController
 import cloud.yhlee.tube.ui.theme.EmeraldPrimary
 import cloud.yhlee.tube.ui.theme.TextSecondary
+import java.io.File
 
 @Composable
 fun SettingsScreen(
     onRequestOverlayPermission: () -> Unit,
     onExportBackup: () -> Unit,
-    onImportBackup: () -> Unit
+    onImportBackup: () -> Unit,
+    onCheckUpdate: () -> Unit,
+    onDownloadAndInstallUpdate: (ReleaseUpdateInfo) -> Unit,
+    onInstallReadyApk: (File) -> Unit
 ) {
     val store = TubeApplication.instance.settingsStore
     val settings by store.settings.collectAsState()
+    val updateState by AppUpdater.state.collectAsState()
     val hasOverlayPerm = PlaybackController.canDrawOverlays()
 
     Column(
@@ -209,19 +218,64 @@ fun SettingsScreen(
 
         HorizontalDivider(modifier = Modifier.padding(vertical = 14.dp))
 
-        SectionHeader("앱 정보")
+        SectionHeader("앱 정보 및 자동 업데이트")
         Text("YhTube v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})", fontWeight = FontWeight.Medium)
         Text(
             text = "스트림 엔진: NewPipeExtractor ${BuildConfig.EXTRACTOR_VERSION} · Media3 ExoPlayer",
             color = TextSecondary,
             fontSize = 12.sp
         )
-        Text(
-            text = "유튜브 구조 변경 시 GitHub의 NewPipeExtractor 태그만 갱신해 푸시하면 Actions에서 APK가 자동 빌드됩니다.",
-            color = TextSecondary,
-            fontSize = 12.sp,
-            modifier = Modifier.padding(top = 4.dp)
-        )
+        Spacer(Modifier.height(10.dp))
+
+        when (val u = updateState) {
+            is UpdateUiState.Checking -> {
+                Text("GitHub Releases 최신 버전을 확인하는 중...", color = TextSecondary, fontSize = 12.sp)
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = EmeraldPrimary)
+            }
+            is UpdateUiState.UpToDate -> {
+                Text("현재 최신 버전(v${u.currentVersion})을 사용 중입니다.", color = EmeraldPrimary, fontSize = 12.sp)
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(onClick = onCheckUpdate, modifier = Modifier.fillMaxWidth()) {
+                    Text("다시 확인")
+                }
+            }
+            is UpdateUiState.Available -> {
+                Text("새 버전 v${u.info.versionName} (code ${u.info.versionCode})이 있습니다.", color = EmeraldPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Button(
+                    onClick = { onDownloadAndInstallUpdate(u.info) },
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("v${u.info.versionName} 다운로드 및 설치") }
+            }
+            is UpdateUiState.Downloading -> {
+                Text("v${u.info.versionName} 다운로드 중... ${(u.progress * 100).toInt()}%", color = EmeraldPrimary, fontSize = 12.sp)
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(progress = { u.progress }, modifier = Modifier.fillMaxWidth(), color = EmeraldPrimary)
+            }
+            is UpdateUiState.ReadyToInstall -> {
+                Text("v${u.info.versionName} 다운로드 및 SHA-256 검증 완료", color = EmeraldPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Button(
+                    onClick = { onInstallReadyApk(u.apkFile) },
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("지금 설치하기") }
+            }
+            is UpdateUiState.Error -> {
+                Text(u.message, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(onClick = onCheckUpdate, modifier = Modifier.fillMaxWidth()) {
+                    Text("업데이트 다시 확인")
+                }
+            }
+            UpdateUiState.Idle -> {
+                OutlinedButton(onClick = onCheckUpdate, modifier = Modifier.fillMaxWidth()) {
+                    Text("GitHub 최신 업데이트 확인")
+                }
+            }
+        }
         Spacer(Modifier.height(32.dp))
     }
 }
