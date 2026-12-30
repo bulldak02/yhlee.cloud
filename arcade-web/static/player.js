@@ -14,6 +14,358 @@
   let launched = false;
   let currentCore = "";
   let currentSpeed = 1;
+  let dosPadVisible = false;
+  let dosPadInitialized = false;
+
+  const MIN_DOS_KEY_HOLD_MS = 75;
+  const activeDosKeys = new Map();
+
+  function isTouchLikeDevice() {
+    try {
+      return (
+        (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) ||
+        navigator.maxTouchPoints > 0 ||
+        "ontouchstart" in window
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function updateDosPadSpeedLabel() {
+    const btn = document.getElementById("dos-pad-speed");
+    if (!btn) return;
+    btn.textContent = `⏩ ${currentSpeed}x`;
+    btn.classList.toggle("active", currentSpeed > 1);
+  }
+
+  function dispatchSyntheticDosKey(type, spec) {
+    const target = document.getElementById("emu-root");
+    if (!target) return;
+    const emu = window.EJS_emulator;
+    if (emu && emu.started && emu.gameManager && typeof emu.gameManager.setKeyboardEnabled === "function") {
+      try {
+        emu.gameManager.setKeyboardEnabled(true);
+      } catch (_) {}
+    }
+    const ev = new KeyboardEvent(type, {
+      key: spec.key,
+      code: spec.code,
+      keyCode: spec.keyCode,
+      which: spec.keyCode,
+      location: 0,
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      repeat: false,
+    });
+    try {
+      Object.defineProperty(ev, "keyCode", { get: () => spec.keyCode });
+      Object.defineProperty(ev, "which", { get: () => spec.keyCode });
+    } catch (_) {}
+    target.dispatchEvent(ev);
+  }
+
+  function pressDosKey(spec) {
+    const prev = activeDosKeys.get(spec.code);
+    if (prev) {
+      if (prev.releaseTimer) {
+        clearTimeout(prev.releaseTimer);
+        prev.releaseTimer = null;
+      }
+      prev.held = true;
+      return;
+    }
+    activeDosKeys.set(spec.code, {
+      spec,
+      downAt: performance.now(),
+      held: true,
+      releaseTimer: null,
+    });
+    dispatchSyntheticDosKey("keydown", spec);
+    try {
+      if (navigator.vibrate) navigator.vibrate(8);
+    } catch (_) {}
+  }
+
+  function releaseDosKey(code, immediate) {
+    const entry = activeDosKeys.get(code);
+    if (!entry) return;
+    entry.held = false;
+    const elapsed = performance.now() - entry.downAt;
+    const delay = immediate ? 0 : Math.max(0, MIN_DOS_KEY_HOLD_MS - elapsed);
+    if (delay <= 0) {
+      if (entry.releaseTimer) clearTimeout(entry.releaseTimer);
+      activeDosKeys.delete(code);
+      dispatchSyntheticDosKey("keyup", entry.spec);
+      return;
+    }
+    if (!entry.releaseTimer) {
+      entry.releaseTimer = setTimeout(() => {
+        const cur = activeDosKeys.get(code);
+        if (!cur || cur.held) return;
+        activeDosKeys.delete(code);
+        dispatchSyntheticDosKey("keyup", cur.spec);
+      }, delay);
+    }
+  }
+
+  function releaseAllDosKeys() {
+    for (const code of Array.from(activeDosKeys.keys())) {
+      releaseDosKey(code, true);
+    }
+  }
+
+  function triggerDosRightClick() {
+    const canvas = document.querySelector("#emu-root canvas");
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const cx = Math.round(rect.left + rect.width * 0.5);
+    const cy = Math.round(rect.top + rect.height * 0.5);
+    const opts = {
+      bubbles: true,
+      cancelable: true,
+      button: 2,
+      buttons: 2,
+      clientX: cx,
+      clientY: cy,
+    };
+    canvas.dispatchEvent(new MouseEvent("mousedown", opts));
+    setTimeout(() => {
+      canvas.dispatchEvent(new MouseEvent("mouseup", Object.assign({}, opts, { buttons: 0 })));
+    }, 65);
+    try {
+      if (navigator.vibrate) navigator.vibrate(8);
+    } catch (_) {}
+  }
+
+  function mountDosPadIntoEmuParent() {
+    const parent =
+      (window.EJS_emulator && window.EJS_emulator.elements && window.EJS_emulator.elements.parent) ||
+      document.getElementById("emu-root");
+    const pad = document.getElementById("dos-touch-pad");
+    const restore = document.getElementById("dos-pad-restore");
+    if (!parent) return;
+    if (pad && pad.parentElement !== parent) parent.appendChild(pad);
+    if (restore && restore.parentElement !== parent) parent.appendChild(restore);
+  }
+
+  function setDosPadVisible(visible) {
+    if (currentCore !== "dos") return;
+    dosPadVisible = Boolean(visible);
+    const pad = document.getElementById("dos-touch-pad");
+    const restore = document.getElementById("dos-pad-restore");
+    const root = document.getElementById("emu-root");
+    if (pad) pad.classList.toggle("hidden", !dosPadVisible);
+    if (restore) restore.classList.toggle("hidden", dosPadVisible || !isTouchLikeDevice());
+    document.body.classList.toggle("dos-touch-active", dosPadVisible);
+    if (root) root.classList.toggle("dos-touch-active", dosPadVisible);
+    if (!dosPadVisible) {
+      releaseAllDosKeys();
+    } else {
+      const emu = window.EJS_emulator;
+      if (emu && typeof emu.toggleVirtualGamepad === "function") {
+        try {
+          emu.toggleVirtualGamepad(false);
+        } catch (_) {}
+      }
+    }
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage(
+        { type: "ARCADE_DOS_PAD_STATE", visible: dosPadVisible },
+        window.location.origin
+      );
+    }
+  }
+
+  function initDosTouchPad() {
+    if (dosPadInitialized) return;
+    const pad = document.getElementById("dos-touch-pad");
+    const dpad = document.getElementById("dos-dpad");
+    if (!pad || !dpad) return;
+    dosPadInitialized = true;
+
+    const DIR_SPECS = {
+      up: { key: "ArrowUp", code: "ArrowUp", keyCode: 38 },
+      down: { key: "ArrowDown", code: "ArrowDown", keyCode: 40 },
+      left: { key: "ArrowLeft", code: "ArrowLeft", keyCode: 37 },
+      right: { key: "ArrowRight", code: "ArrowRight", keyCode: 39 },
+    };
+    const dirArms = {
+      up: dpad.querySelector('[data-dir="up"]'),
+      down: dpad.querySelector('[data-dir="down"]'),
+      left: dpad.querySelector('[data-dir="left"]'),
+      right: dpad.querySelector('[data-dir="right"]'),
+    };
+    let dpadPointerId = null;
+    const activeDirs = { up: false, down: false, left: false, right: false };
+
+    function applyDpadState(next) {
+      for (const dir of ["up", "down", "left", "right"]) {
+        const want = Boolean(next[dir]);
+        if (want === activeDirs[dir]) continue;
+        activeDirs[dir] = want;
+        if (dirArms[dir]) dirArms[dir].classList.toggle("pressed", want);
+        if (want) pressDosKey(DIR_SPECS[dir]);
+        else releaseDosKey(DIR_SPECS[dir].code, false);
+      }
+    }
+
+    function updateDpadFromPoint(clientX, clientY) {
+      const rect = dpad.getBoundingClientRect();
+      const dx = clientX - (rect.left + rect.width / 2);
+      const dy = clientY - (rect.top + rect.height / 2);
+      const dist = Math.hypot(dx, dy);
+      const dead = Math.min(rect.width, rect.height) * 0.11;
+      if (dist < dead) {
+        applyDpadState({ up: false, down: false, left: false, right: false });
+        return;
+      }
+      const absX = Math.abs(dx);
+      const absY = Math.abs(dy);
+      // Clean 4-way for menus, diagonal only when clearly in the 45-degree corner
+      const allowDiag = absX > dead * 1.4 && absY > dead * 1.4 && Math.min(absX, absY) / Math.max(absX, absY) > 0.62;
+      const next = { up: false, down: false, left: false, right: false };
+      if (allowDiag) {
+        if (dy < 0) next.up = true; else next.down = true;
+        if (dx < 0) next.left = true; else next.right = true;
+      } else if (absY >= absX) {
+        if (dy < 0) next.up = true; else next.down = true;
+      } else {
+        if (dx < 0) next.left = true; else next.right = true;
+      }
+      applyDpadState(next);
+    }
+
+    dpad.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      dpadPointerId = ev.pointerId;
+      try { dpad.setPointerCapture(ev.pointerId); } catch (_) {}
+      updateDpadFromPoint(ev.clientX, ev.clientY);
+    });
+    dpad.addEventListener("pointermove", (ev) => {
+      if (dpadPointerId !== ev.pointerId) return;
+      ev.preventDefault();
+      updateDpadFromPoint(ev.clientX, ev.clientY);
+    });
+    const endDpad = (ev) => {
+      if (dpadPointerId !== ev.pointerId) return;
+      ev.preventDefault();
+      dpadPointerId = null;
+      applyDpadState({ up: false, down: false, left: false, right: false });
+    };
+    dpad.addEventListener("pointerup", endDpad);
+    dpad.addEventListener("pointercancel", endDpad);
+    dpad.addEventListener("lostpointercapture", endDpad);
+
+    // Action & extra keyboard buttons
+    pad.querySelectorAll("button[data-code]").forEach((btn) => {
+      const spec = {
+        key: btn.dataset.key || "",
+        code: btn.dataset.code || "",
+        keyCode: parseInt(btn.dataset.keycode || "0", 10) || 0,
+      };
+      let btnPid = null;
+      btn.addEventListener("pointerdown", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        btnPid = ev.pointerId;
+        try { btn.setPointerCapture(ev.pointerId); } catch (_) {}
+        btn.classList.add("pressed");
+        pressDosKey(spec);
+      });
+      const endBtn = (ev) => {
+        if (btnPid !== null && ev.pointerId !== btnPid) return;
+        ev.preventDefault();
+        btnPid = null;
+        btn.classList.remove("pressed");
+        releaseDosKey(spec.code, false);
+      };
+      btn.addEventListener("pointerup", endBtn);
+      btn.addEventListener("pointercancel", endBtn);
+      btn.addEventListener("lostpointercapture", endBtn);
+    });
+
+    const rclickBtn = document.getElementById("dos-btn-rclick");
+    if (rclickBtn) {
+      rclickBtn.addEventListener("pointerdown", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        rclickBtn.classList.add("pressed");
+        triggerDosRightClick();
+      });
+      const endR = () => rclickBtn.classList.remove("pressed");
+      rclickBtn.addEventListener("pointerup", endR);
+      rclickBtn.addEventListener("pointercancel", endR);
+    }
+
+    const speedBtn = document.getElementById("dos-pad-speed");
+    if (speedBtn) {
+      speedBtn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        cycleFastForward();
+      });
+    }
+
+    const extraToggle = document.getElementById("dos-pad-extra-toggle");
+    const extraRow = document.getElementById("dos-pad-extra");
+    if (extraToggle && extraRow) {
+      extraToggle.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const open = extraRow.classList.toggle("hidden") === false;
+        extraToggle.classList.toggle("active", open);
+      });
+    }
+
+    const hideBtn = document.getElementById("dos-pad-hide");
+    if (hideBtn) {
+      hideBtn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        setDosPadVisible(false);
+      });
+    }
+
+    const stopBubble = (ev) => {
+      ev.stopPropagation();
+    };
+    for (const evt of [
+      "touchstart",
+      "touchmove",
+      "touchend",
+      "touchcancel",
+      "pointerdown",
+      "pointermove",
+      "pointerup",
+      "pointercancel",
+      "mousedown",
+      "mousemove",
+      "mouseup",
+      "click",
+    ]) {
+      pad.addEventListener(evt, stopBubble, evt.startsWith("touch") ? { passive: true } : false);
+    }
+
+    const restoreBtn = document.getElementById("dos-pad-restore");
+    if (restoreBtn) {
+      for (const evt of ["touchstart", "touchend", "pointerdown", "pointerup", "mousedown", "mousemove", "mouseup"]) {
+        restoreBtn.addEventListener(evt, stopBubble, evt.startsWith("touch") ? { passive: true } : false);
+      }
+      restoreBtn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        setDosPadVisible(true);
+      });
+    }
+
+    window.addEventListener("blur", releaseAllDosKeys);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) releaseAllDosKeys();
+    });
+  }
 
   function applyFastForward(ratio) {
     const allowed = ratio === 3 || ratio === 6 ? ratio : 1;
@@ -39,6 +391,7 @@
         }
       } catch (_) {}
     }
+    updateDosPadSpeedLabel();
     if (window.parent && window.parent !== window) {
       window.parent.postMessage(
         { type: "ARCADE_SPEED_STATE", ratio: currentSpeed },
@@ -93,7 +446,9 @@
 
   function migrateDosEscFriendlySettings() {
     try {
-      if (localStorage.getItem("arcade_dos_esc_v1") === "1") return;
+      const doneV1 = localStorage.getItem("arcade_dos_esc_v1") === "1";
+      const doneV2 = localStorage.getItem("arcade_dos_mobile_v1") === "1";
+      if (doneV1 && doneV2) return;
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
         if (!k || !k.includes("dosbox_pure") || !k.endsWith("-settings")) continue;
@@ -103,10 +458,12 @@
         if (parsed && parsed.settings) {
           parsed.settings.lockMouse = "disabled";
           parsed.settings.dosbox_pure_mouse_input = "direct";
+          parsed.settings["virtual-gamepad"] = "disabled";
           localStorage.setItem(k, JSON.stringify(parsed));
         }
       }
       localStorage.setItem("arcade_dos_esc_v1", "1");
+      localStorage.setItem("arcade_dos_mobile_v1", "1");
     } catch (_) {}
   }
 
@@ -220,14 +577,17 @@
     // DOSBox-Pure requires SharedArrayBuffer/pthreads (enabled via COOP+COEP headers); keep false for other cores
     window.EJS_threads = core === "dos";
     if (core === "dos") {
-      // Disable Pointer Lock & EmulatorJS right-click popup so ESC always opens in-game menus (e.g. Legend of Heroes IV)
+      // Disable Pointer Lock, right-click popup & default RetroPad virtual gamepad (replaced by real PC keyboard touch pad)
       window.EJS_defaultOptions = {
         dosbox_pure_mouse_input: "direct",
         lockMouse: "disabled",
+        "virtual-gamepad": "disabled",
       };
       window.EJS_Buttons = {
         rightClick: false,
       };
+      initDosTouchPad();
+      setDosPadVisible(isTouchLikeDevice());
     }
     window.EJS_defaultControls = {
       0: {
@@ -333,6 +693,27 @@
       });
     }
     window.EJS_onGameStart = () => {
+      if (currentCore === "dos") {
+        mountDosPadIntoEmuParent();
+        const emu = window.EJS_emulator;
+        if (emu && typeof emu.toggleVirtualGamepad === "function") {
+          try {
+            emu.toggleVirtualGamepad(false);
+          } catch (_) {}
+        }
+        if (dosPadVisible && emu && emu.menu && typeof emu.menu.close === "function") {
+          try {
+            emu.menu.close();
+            setTimeout(() => {
+              try {
+                if (emu.menu && typeof emu.menu.close === "function") emu.menu.close();
+              } catch (_) {}
+            }, 350);
+          } catch (_) {}
+        }
+        setDosPadVisible(dosPadVisible);
+        updateDosPadSpeedLabel();
+      }
       focusGameRoot();
       setTimeout(focusGameRoot, 250);
       if (window.parent && window.parent !== window) {
@@ -354,6 +735,13 @@
     if (data.type === "ARCADE_SET_SPEED") {
       applyFastForward(Number(data.ratio) || 1);
       focusGameRoot();
+      return;
+    }
+    if (data.type === "ARCADE_TOGGLE_DOS_PAD") {
+      if (currentCore === "dos") {
+        initDosTouchPad();
+        setDosPadVisible(!dosPadVisible);
+      }
       return;
     }
     if (data.type !== "ARCADE_LAUNCH") return;

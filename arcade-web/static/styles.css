@@ -1038,6 +1038,299 @@ code {
 #emu-root {
   width: 100%;
   height: 100%;
+  position: relative;
+}
+
+/* Hide default RetroPad virtual gamepad when PC DOS real-keyboard touch pad is active */
+.dos-touch-active .ejs_virtualGamepad_parent {
+  display: none !important;
+}
+
+.dos-touch-pad {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  z-index: 50;
+  padding: 0 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+.dos-pad-utils,
+.dos-pad-extra {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.dos-util-btn,
+.dos-mini-key {
+  pointer-events: auto;
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  background: rgba(15, 23, 42, 0.84);
+  color: #e2e8f0;
+  border-radius: 999px;
+  padding: 6px 11px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.1;
+  cursor: pointer;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.dos-mini-key {
+  min-width: 36px;
+  padding: 7px 9px;
+  border-radius: 10px;
+}
+
+.dos-util-btn.active,
+.dos-util-btn:active,
+.dos-mini-key.pressed {
+  background: rgba(139, 92, 246, 0.88);
+  border-color: #c4b5fd;
+  color: #fff;
+  transform: scale(0.95);
+}
+
+.dos-pad-main {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  pointer-events: none;
+}
+
+/* Tactile 4-way D-Pad */
+.dos-dpad {
+  position: relative;
+  width: 158px;
+  height: 158px;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.42);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  pointer-events: auto;
+  touch-action: none;
+  flex-shrink: 0;
+}
+
+.dos-dpad-arm {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(30, 41, 59, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.36);
+  color: #e2e8f0;
+  font-size: 16px;
+  font-weight: 800;
+  pointer-events: none;
+  transition: background-color 0.06s ease, color 0.06s ease;
+}
+
+.dos-dpad-up {
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 48px;
+  height: 54px;
+  border-radius: 12px 12px 4px 4px;
+}
+
+.dos-dpad-down {
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 48px;
+  height: 54px;
+  border-radius: 4px 4px 12px 12px;
+}
+
+.dos-dpad-left {
+  left: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 54px;
+  height: 48px;
+  border-radius: 12px 4px 4px 12px;
+}
+
+.dos-dpad-right {
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 54px;
+  height: 48px;
+  border-radius: 4px 12px 12px 4px;
+}
+
+.dos-dpad-center {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  background: rgba(30, 41, 59, 0.92);
+  pointer-events: none;
+}
+
+.dos-dpad-arm.pressed {
+  background: rgba(139, 92, 246, 0.92);
+  border-color: #ddd6fe;
+  color: #fff;
+}
+
+/* Right-hand DOS Action Cluster */
+.dos-actions {
+  position: relative;
+  width: 168px;
+  height: 158px;
+  pointer-events: none;
+  flex-shrink: 0;
+}
+
+.dos-btn {
+  position: absolute;
+  pointer-events: auto;
+  border-radius: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  color: #f8fafc;
+  border: 1.5px solid rgba(148, 163, 184, 0.42);
+  cursor: pointer;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  transition: transform 0.06s ease, filter 0.06s ease;
+}
+
+.dos-btn-main {
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.dos-btn-sub {
+  font-size: 9.5px;
+  font-weight: 600;
+  opacity: 0.85;
+  line-height: 1.05;
+}
+
+.dos-btn-enter {
+  right: 4px;
+  bottom: 4px;
+  width: 72px;
+  height: 72px;
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.9), rgba(5, 150, 105, 0.92));
+  border-color: rgba(110, 231, 183, 0.72);
+}
+
+.dos-btn-space {
+  left: 4px;
+  bottom: 18px;
+  width: 66px;
+  height: 66px;
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.88), rgba(2, 132, 199, 0.9));
+  border-color: rgba(125, 211, 252, 0.7);
+}
+
+.dos-btn-esc {
+  right: 10px;
+  top: 4px;
+  width: 64px;
+  height: 64px;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.88), rgba(217, 119, 6, 0.92));
+  border-color: rgba(253, 224, 71, 0.7);
+}
+
+.dos-btn-rclick {
+  left: 22px;
+  top: 12px;
+  width: 54px;
+  height: 54px;
+  background: rgba(51, 65, 85, 0.86);
+  border-color: rgba(148, 163, 184, 0.5);
+}
+
+.dos-btn.pressed {
+  transform: scale(0.92);
+  filter: brightness(1.22);
+}
+
+.dos-pad-restore {
+  position: absolute;
+  right: 12px;
+  bottom: max(12px, env(safe-area-inset-bottom));
+  z-index: 50;
+  border: 1px solid rgba(167, 139, 250, 0.55);
+  background: rgba(15, 23, 42, 0.84);
+  color: #ddd6fe;
+  border-radius: 999px;
+  padding: 7px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+@media (orientation: landscape) and (max-height: 520px) {
+  .dos-touch-pad {
+    bottom: 8px;
+    padding: 0 12px;
+    gap: 6px;
+  }
+  .dos-dpad {
+    width: 132px;
+    height: 132px;
+    opacity: 0.78;
+  }
+  .dos-dpad-up,
+  .dos-dpad-down {
+    width: 40px;
+    height: 44px;
+  }
+  .dos-dpad-left,
+  .dos-dpad-right {
+    width: 44px;
+    height: 40px;
+  }
+  .dos-actions {
+    width: 146px;
+    height: 132px;
+    opacity: 0.8;
+  }
+  .dos-btn-enter {
+    width: 62px;
+    height: 62px;
+  }
+  .dos-btn-space {
+    width: 56px;
+    height: 56px;
+  }
+  .dos-btn-esc {
+    width: 54px;
+    height: 54px;
+  }
+  .dos-btn-rclick {
+    width: 46px;
+    height: 46px;
+  }
 }
 
 .player-loading {

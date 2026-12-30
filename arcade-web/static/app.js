@@ -314,22 +314,34 @@
     btn.classList.toggle("btn-ghost", ratio === 1);
   }
 
+  function renderDosPadButton(isDos, visible) {
+    const btn = el("btn-dos-pad");
+    if (!btn) return;
+    btn.classList.toggle("hidden", !isDos);
+    btn.classList.toggle("btn-accent", Boolean(isDos && visible));
+    btn.classList.toggle("btn-ghost", !(isDos && visible));
+  }
+
   function openPlayer(launchConfig) {
     state.pendingLaunch = launchConfig;
     renderSpeedButton(1);
     el("player-title").textContent = launchConfig.gameName;
     el("player-sub").textContent = coreLabel(launchConfig.core);
     const isDos = launchConfig.core === "dos";
+    const isTouch =
+      (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) ||
+      navigator.maxTouchPoints > 0;
+    renderDosPadButton(isDos, isTouch);
     const keyHint = el("player-key-hint");
     if (keyHint) {
       keyHint.textContent = isDos
-        ? "DOS 모드: PLAY.BAT · 이동: 방향키 · 결정: Enter/Space · 메뉴: ESC · 전체화면: F9/Alt+Enter · 배속: F8 · F2/F4 저장·로드"
+        ? "DOS 모드: PLAY.BAT · 이동: 방향키 · 결정: Enter/Space · 메뉴: ESC · 모바일은 하단 DOS 터치 키보드 패드 사용"
         : "코인: Shift / 5 / V · 시작: Enter / 1 · 이동: 방향키 · 버튼: Z·X·A·S · 전체화면: F9 · 배속: F8";
     }
     const footHint = el("player-footer-hint");
     if (footHint) {
       footHint.textContent = isDos
-        ? "💻 PC DOS (DOSBox-Pure): 방향키·Enter/Space·ESC(메뉴) · 전체화면 전환 F9 / Alt+Enter (Chrome/Edge 전체화면에서도 ESC 1회 누름=게임 메뉴, 1.5초 길게 누름=해제) · 배속 F8(⏩) · F2 저장 / F4 불러오기"
+        ? "💻 PC DOS: 방향키·Enter/Space·ESC(메뉴) · 모바일은 하단 DOS 터치 키보드 패드(▲▼◀▶ · Enter · Space · ESC · 확장키)로 바로 조작 · 전체화면 F9 · 배속 F8(⏩)"
         : "🎮 조작: 화면 클릭 후 Shift / 5 / V(코인) · Enter / 1(시작) · 방향키(이동) · Z / X / A / S(버튼) · F9(전체화면) · F8(배속)";
     }
     el("player-modal").classList.remove("hidden");
@@ -367,6 +379,11 @@
       } catch (_) {}
     } else if (ev.data && ev.data.type === "ARCADE_SPEED_STATE") {
       renderSpeedButton(Number(ev.data.ratio) || 1);
+    } else if (ev.data && ev.data.type === "ARCADE_DOS_PAD_STATE") {
+      renderDosPadButton(
+        Boolean(state.pendingLaunch && state.pendingLaunch.core === "dos"),
+        Boolean(ev.data.visible)
+      );
     } else if (ev.data && ev.data.type === "ARCADE_TOGGLE_FULLSCREEN") {
       togglePlayerFullscreen();
     }
@@ -610,6 +627,15 @@
   });
 
   // Player controls
+  el("btn-dos-pad").addEventListener("click", () => {
+    const frame = el("player-frame");
+    if (frame && frame.contentWindow) {
+      frame.contentWindow.postMessage(
+        { type: "ARCADE_TOGGLE_DOS_PAD" },
+        window.location.origin
+      );
+    }
+  });
   el("btn-fast-forward").addEventListener("click", () => {
     const cur = state.speedRatio || 1;
     const next = cur === 1 ? 3 : cur === 3 ? 6 : 1;

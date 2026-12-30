@@ -44,6 +44,14 @@ docker compose up -d --build arcade-web
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 민감 정보(비밀번호, API 키, 토큰)는 이 문서에 기록하지 않는다.
 
+### [2026-12-30 #21] PC DOS (`DOSBox-Pure`) 모바일 전용 실 키보드 터치 컨트롤러 탑재 (`player.js?v=8` · `app.js?v=12` · `styles.css?v=20261230a`)
+- **변경 파일**: `static/{player.html,player.js,styles.css,index.html,app.js}`, `README.md`
+- **원인 및 수정**:
+  - 모바일에서 `DOSBox-Pure` 실행 시 EmulatorJS 기본 가상 게임패드(RetroPad)가 DOS 게임포트 조이스틱 신호만 전송해, PC 키보드(`↑↓←→`·`Enter`·`Space`·`ESC`)만 입력받는 《영웅전설 4》 등 DOS 게임 메뉴·본편에서 조작이 먹히지 않던 문제를 해결.
+  - PC DOS 모드(`core === "dos"`)에서 기본 RetroPad 가상 패드(`virtual-gamepad: "disabled"` + `arcade_dos_mobile_v1` 1회 마이그레이션)를 숨기고, Emscripten `JSEvents` 대상 요소(`#emu-root`)로 실제 PC 키보드 이벤트(`ArrowUp/Down/Left/Right`, `Enter`, `Space`, `Escape`, 확장키 `1~4`/`Y`/`N`/`Tab`/`Backspace`/`F2`/`F4` + `우클릭` + `⏩ 1x/3x/6x` 배속)를 최소 75ms 홀드 보장으로 직결 전송하는 **전용 DOS 터치 컨트롤러(`#dos-touch-pad`)**를 추가.
+  - `#dos-touch-pad`를 `#emu-root` 내부(`z-index: 50`)에 마운트해 EmulatorJS 자체 전체화면에서도 유지되면서 ☰ 메뉴(`z-index: 9999`)와는 겹치지 않도록 처리하고, 상단 플레이어 바에 **`⌨️ DOS 패드`** 토글 버튼을 추가.
+- **검증**: `node --check`, 모바일 뷰포트(`390x844`, 터치 에뮬레이션) 실 `dosbox_pure` WASM + `loh4_kr.zip` 헤드리스 검증(`PLAY.BAT` 선택 → 《영웅전설 4》 타이틀 메뉴 이동·선택·본편 이동 확인), `cargo test --release` 및 `arcade-web:arm64` 배포·HTTPS 검증 완료.
+
 ### [2026-12-25 #20] 오락실 가입 신청 시 이름·전화번호·개인정보 수집 이용 동의 필수 수집 (`?v=20261225b` · `app.js?v=11`)
 - **변경 파일**: `src/{db.rs,handlers.rs,mail.rs}`, `static/{index.html,styles.css,app.js}`, `README.md`
 - **내용**:

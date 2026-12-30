@@ -2,9 +2,9 @@
 <html lang="ko">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>오락실 플레이어</title>
-  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/styles.css?v=20261230a">
 </head>
 <body class="player-body">
   <div id="game-stage" class="game-stage">
@@ -13,7 +13,60 @@
       <p id="player-loading-text">에뮬레이터 코어 로딩 중...</p>
     </div>
     <div id="emu-root"></div>
+
+    <!-- PC DOS 전용 모바일 터치 키보드 컨트롤러 (DOSBox-Pure 실 키보드 이벤트 직결) -->
+    <div id="dos-touch-pad" class="dos-touch-pad hidden" aria-label="PC DOS 터치 키보드 컨트롤러">
+      <div class="dos-pad-extra hidden" id="dos-pad-extra" role="group" aria-label="확장 키">
+        <button type="button" class="dos-mini-key" data-key="1" data-code="Digit1" data-keycode="49">1</button>
+        <button type="button" class="dos-mini-key" data-key="2" data-code="Digit2" data-keycode="50">2</button>
+        <button type="button" class="dos-mini-key" data-key="3" data-code="Digit3" data-keycode="51">3</button>
+        <button type="button" class="dos-mini-key" data-key="4" data-code="Digit4" data-keycode="52">4</button>
+        <button type="button" class="dos-mini-key" data-key="y" data-code="KeyY" data-keycode="89">Y</button>
+        <button type="button" class="dos-mini-key" data-key="n" data-code="KeyN" data-keycode="78">N</button>
+        <button type="button" class="dos-mini-key" data-key="Tab" data-code="Tab" data-keycode="9">Tab</button>
+        <button type="button" class="dos-mini-key" data-key="Backspace" data-code="Backspace" data-keycode="8">⌫</button>
+        <button type="button" class="dos-mini-key" data-key="F2" data-code="F2" data-keycode="113">F2저장</button>
+        <button type="button" class="dos-mini-key" data-key="F4" data-code="F4" data-keycode="115">F4로드</button>
+      </div>
+
+      <div class="dos-pad-utils" role="group" aria-label="DOS 보조 기능">
+        <button type="button" class="dos-util-btn" id="dos-pad-speed">⏩ 1x</button>
+        <button type="button" class="dos-util-btn" id="dos-pad-extra-toggle">⌨️ 확장키</button>
+        <button type="button" class="dos-util-btn" id="dos-pad-hide">👁 숨김</button>
+      </div>
+
+      <div class="dos-pad-main">
+        <div class="dos-dpad" id="dos-dpad" role="group" aria-label="방향키">
+          <div class="dos-dpad-arm dos-dpad-up" data-dir="up">▲</div>
+          <div class="dos-dpad-arm dos-dpad-down" data-dir="down">▼</div>
+          <div class="dos-dpad-arm dos-dpad-left" data-dir="left">◀</div>
+          <div class="dos-dpad-arm dos-dpad-right" data-dir="right">▶</div>
+          <div class="dos-dpad-center" aria-hidden="true"></div>
+        </div>
+
+        <div class="dos-actions" role="group" aria-label="DOS 주요 조작 버튼">
+          <button type="button" class="dos-btn dos-btn-esc" data-key="Escape" data-code="Escape" data-keycode="27">
+            <span class="dos-btn-main">ESC</span>
+            <span class="dos-btn-sub">메뉴·취소</span>
+          </button>
+          <button type="button" class="dos-btn dos-btn-rclick" id="dos-btn-rclick">
+            <span class="dos-btn-main">우클릭</span>
+            <span class="dos-btn-sub">취소</span>
+          </button>
+          <button type="button" class="dos-btn dos-btn-space" data-key=" " data-code="Space" data-keycode="32">
+            <span class="dos-btn-main">Space</span>
+            <span class="dos-btn-sub">확인·대화</span>
+          </button>
+          <button type="button" class="dos-btn dos-btn-enter" data-key="Enter" data-code="Enter" data-keycode="13">
+            <span class="dos-btn-main">Enter</span>
+            <span class="dos-btn-sub">결정</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <button type="button" id="dos-pad-restore" class="dos-pad-restore hidden" title="DOS 터치 키보드 패드 표시">⌨️ 패드</button>
   </div>
-  <script src="/player.js?v=7"></script>
+  <script src="/player.js?v=8"></script>
 </body>
 </html>
