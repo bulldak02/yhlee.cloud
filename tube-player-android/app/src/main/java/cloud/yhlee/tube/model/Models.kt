@@ -76,9 +76,36 @@ data class AudioStreamOption(
     val mimeType: String,
     val locale: String = "",
     val trackName: String = "",
+    val trackId: String = "",
+    val trackType: String = "",
+    val isOriginal: Boolean = false,
     val deliveryMethod: DeliveryMethod = DeliveryMethod.PROGRESSIVE_HTTP,
     val itagItem: ItagItem? = null
-)
+) {
+    val label: String
+        get() {
+            val base = trackName.ifBlank {
+                when (locale.lowercase()) {
+                    "ko" -> "한국어"
+                    "en" -> "영어"
+                    "ja" -> "일본어"
+                    "zh" -> "중국어"
+                    "es" -> "스페인어"
+                    "fr" -> "프랑스어"
+                    "de" -> "독일어"
+                    "" -> "기본 음성"
+                    else -> locale.uppercase()
+                }
+            }
+            val suffix = when {
+                isOriginal && !base.contains("원본") && !base.contains("original", ignoreCase = true) -> " (원본)"
+                trackType == "DUBBED" && !base.contains("더빙") && !base.contains("dub", ignoreCase = true) -> " (더빙)"
+                trackType == "DESCRIPTIVE" -> " (화면해설)"
+                else -> ""
+            }
+            return "$base$suffix"
+        }
+}
 
 data class SubtitleOption(
     val languageTag: String,
@@ -224,6 +251,7 @@ data class PlayerUiState(
     val durationMs: Long = 0L,
     val bufferedPositionMs: Long = 0L,
     val selectedQuality: VideoStreamOption? = null,
+    val selectedAudio: AudioStreamOption? = null,
     val selectedSubtitle: SubtitleOption? = null,
     val audioOnly: Boolean = false,
     val playbackSpeed: Float = 1.0f,
@@ -242,6 +270,7 @@ data class PlayerUiState(
 data class AppSettings(
     val defaultMaxHeight: Int = 1080,
     val defaultAudioOnly: Boolean = false,
+    val preferKoreanAudioDub: Boolean = false,
     val backgroundPlayback: Boolean = true,
     val autoPip: Boolean = true,
     val autoPlayNext: Boolean = true,

@@ -31,6 +31,7 @@ import org.schabi.newpipe.extractor.linkhandler.SearchQueryHandler
 import org.schabi.newpipe.extractor.playlist.PlaylistInfo
 import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import org.schabi.newpipe.extractor.search.SearchInfo
+import org.schabi.newpipe.extractor.stream.AudioTrackType
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
@@ -208,23 +209,47 @@ class YouTubeRepository {
                     .thenByDescending { it.isVideoOnly }
             )
 
-        // Audio streams: prefer DASH-capable M4A (AAC) / Opus highest bitrate
-        val audioOptions = info.audioStreams.orEmpty()
+        // Audio streams: deduplicate per audio track (keeping highest-quality DASH/M4A per language/track)
+        // and prioritize Original / Korean tracks over AI-dubbed foreign tracks.
+        val rawAudioOptions = info.audioStreams.orEmpty()
             .filter { it.isUrl && !it.content.isNullOrBlank() && it.deliveryMethod in supportedMethods }
             .map { audio ->
+                val localeCode = audio.audioLocale?.language.orEmpty()
+                val tName = audio.audioTrackName.orEmpty()
+                val tType = audio.audioTrackType
+                val isOrig = tType == AudioTrackType.ORIGINAL ||
+                    tName.contains("original", ignoreCase = true) ||
+                    tName.contains("원본")
                 AudioStreamOption(
-                    id = audio.id.orEmpty().ifBlank { "a_${audio.averageBitrate}_${audio.format?.suffix}" },
+                    id = audio.id.orEmpty().ifBlank { "a_${localeCode}_${tType?.name.orEmpty()}_${audio.averageBitrate}" },
                     url = audio.content,
                     bitrate = audio.averageBitrate.takeIf { it > 0 } ?: audio.bitrate,
                     mimeType = audio.format?.mimeType ?: "audio/mp4",
-                    locale = audio.audioLocale?.language.orEmpty(),
-                    trackName = audio.audioTrackName.orEmpty(),
+                    locale = localeCode,
+                    trackName = tName,
+                    trackId = audio.audioTrackId.orEmpty(),
+                    trackType = tType?.name.orEmpty(),
+                    isOriginal = isOrig,
                     deliveryMethod = audio.deliveryMethod,
                     itagItem = audio.itagItem
                 )
             }
+
+        val audioOptions = rawAudioOptions
+            .groupBy { opt ->
+                opt.trackId.ifBlank { "${opt.locale.lowercase()}_${opt.trackType}_${opt.trackName}" }
+            }
+            .values
+            .map { group ->
+                group.sortedWith(
+                    compareByDescending<AudioStreamOption> { it.itagItem != null || it.deliveryMethod == DeliveryMethod.HLS }
+                        .thenByDescending { it.mimeType == "audio/mp4" }
+                        .thenByDescending { it.bitrate }
+                ).first()
+            }
             .sortedWith(
-                compareByDescending<AudioStreamOption> { it.itagItem != null || it.deliveryMethod == DeliveryMethod.HLS }
+                compareByDescending<AudioStreamOption> { audioTrackPriority(it) }
+                    .thenByDescending { it.itagItem != null || it.deliveryMethod == DeliveryMethod.HLS }
                     .thenByDescending { it.mimeType == "audio/mp4" }
                     .thenByDescending { it.bitrate }
             )
@@ -415,6 +440,26 @@ class YouTubeRepository {
         return images.maxByOrNull { (it.width.coerceAtLeast(0)) * (it.height.coerceAtLeast(0)) }
             ?.url
             ?: images.last().url
+    }
+
+    private fun audioTrackPriority(opt: AudioStreamOption): Int {
+        val isKorean = opt.locale.startsWith("ko", ignoreCase = true) ||
+            opt.trackName.contains("한국어") ||
+            opt.trackName.contains("korean", ignoreCase = true)
+        val isDescriptive = opt.trackType == AudioTrackType.DESCRIPTIVE.name
+        val isDubbed = opt.trackType == AudioTrackType.DUBBED.name
+        val isSecondary = opt.trackType == AudioTrackType.SECONDARY.name
+
+        return when {
+            isDescriptive -> 0
+            opt.isOriginal && isKorean -> 100
+            opt.isOriginal -> 90
+            !isDubbed && !isSecondary && isKorean -> 85
+            !isDubbed && !isSecondary && opt.locale.isBlank() -> 80
+            isKorean -> 70
+            !isDubbed && !isSecondary -> 50
+            else -> 10
+        }
     }
 
     private fun codecPriority(codec: String, mimeType: String): Int {

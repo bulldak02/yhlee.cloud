@@ -192,6 +192,11 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
   - **CI 워크플로 정리**: `.github/workflows/tube-player-android.yml`의 GitHub Releases 게시 단계 출력 변수를 `env:`로 안전 전달하도록 개선.
 - **검증**: `py_compile`/`node --check`, `tube-web:arm64` 재빌드·기동, 컨테이너 `/app/apk` 내 `release.keystore` 부재 확인, 라이브 `https://tube.yhlee.cloud/` `200`, 미인증 `/api/download/latest` `401`, 로그아웃 무헤더/교차출처 `403`·동일출처 `200`, SSO 로그인 `__Host-tube_sso_state` 쿠키(`Secure; HttpOnly`) 발급 확인.
 
+### [2026-12-30 #141] `YhTube` 다중 오디오(AI 자동 더빙) 영어 음성 선택 버그 수정 및 음성 트랙 선택기 추가 (`v1.0.5`)
+- **변경 파일**: `tube-player-android/app/{build.gradle.kts,src/main/java/cloud/yhlee/tube/{model/Models.kt,data/{SettingsStore.kt,YouTubeRepository.kt},player/PlaybackController.kt,ui/{components/PlayerOverlay.kt,screens/SettingsScreen.kt}}}`, `webmail/README.md`
+- **내용**: YouTube AI 자동 더빙이 포함된 영상에서 오디오 스트림을 비트레이트만으로 정렬해 영어 더빙 트랙(`DUBBED`)이 자동 선택되던 버그를 해결. `AudioTrackType.ORIGINAL` 및 한국어(`ko`) 트랙을 최우선으로 자동 선택하도록 정렬·트랙별 중복 제거를 구현하고, 다중 음성 트랙 영상에서 플레이어 내 **음성 트랙(언어) 선택 시트**와 설정의 **`외국 영상 한국어 더빙 우선`** 옵션을 추가.
+- **검증**: OPSEC 점검 후 `main` 푸시, GitHub Actions 서명 Release APK(`yhtube-v1.0.5.apk`, code 6) 빌드·릴리즈 게시 및 `tube.yhlee.cloud` 자동 반영 확인.
+
 ### [2026-12-30 #140] `YhTube` 업데이트 UI 문구 정리·업데이터 보안 강화 및 인앱 업데이트 검증 배포 (`v1.0.4`)
 - **변경 파일**: `tube-player-android/{Dockerfile,README.md,app/{build.gradle.kts,src/main/java/cloud/yhlee/tube/{data/AppUpdater.kt,ui/screens/SettingsScreen.kt}}}`, `webmail/README.md`
 - **내용**: 설정 화면(`최신 업데이트 확인` / `최신 버전을 확인하는 중...`)과 업데이터 오류 문구(`업데이트 서버 응답 오류`)에서 불필요한 `GitHub` 문구를 제거하고, `AppUpdater` Fail-Closed SHA-256·HTTPS·허용 출처·APK 서명 블록 검증 및 `Dockerfile` 기본 `export` 단계 키스토어 제외를 포함해 `v1.0.4` (`versionCode 5`)로 배포하여 인앱 자동 업데이터(`v1.0.3 → v1.0.4`)와 `tube.yhlee.cloud` 자동 동기화를 검증.

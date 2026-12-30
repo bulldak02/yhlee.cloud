@@ -18,6 +18,7 @@ class SettingsStore(context: Context) {
     private fun load(): AppSettings = AppSettings(
         defaultMaxHeight = prefs.getInt(KEY_MAX_HEIGHT, 1080),
         defaultAudioOnly = prefs.getBoolean(KEY_AUDIO_ONLY, false),
+        preferKoreanAudioDub = prefs.getBoolean(KEY_PREFER_KO_DUB, false),
         backgroundPlayback = prefs.getBoolean(KEY_BG_PLAY, true),
         autoPip = prefs.getBoolean(KEY_AUTO_PIP, true),
         autoPlayNext = prefs.getBoolean(KEY_AUTO_PLAY_NEXT, true),
@@ -38,6 +39,7 @@ class SettingsStore(context: Context) {
         prefs.edit()
             .putInt(KEY_MAX_HEIGHT, next.defaultMaxHeight)
             .putBoolean(KEY_AUDIO_ONLY, next.defaultAudioOnly)
+            .putBoolean(KEY_PREFER_KO_DUB, next.preferKoreanAudioDub)
             .putBoolean(KEY_BG_PLAY, next.backgroundPlayback)
             .putBoolean(KEY_AUTO_PIP, next.autoPip)
             .putBoolean(KEY_AUTO_PLAY_NEXT, next.autoPlayNext)
@@ -57,6 +59,7 @@ class SettingsStore(context: Context) {
         private const val PREFS_NAME = "yhtube_settings"
         private const val KEY_MAX_HEIGHT = "max_height"
         private const val KEY_AUDIO_ONLY = "default_audio_only"
+        private const val KEY_PREFER_KO_DUB = "prefer_korean_audio_dub"
         private const val KEY_BG_PLAY = "background_playback"
         private const val KEY_AUTO_PIP = "auto_pip"
         private const val KEY_AUTO_PLAY_NEXT = "auto_play_next"

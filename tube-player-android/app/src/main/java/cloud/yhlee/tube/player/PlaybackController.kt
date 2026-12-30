@@ -322,6 +322,7 @@ object PlaybackController {
                 details.videoStreams,
                 prevQualityHeight ?: settings.defaultMaxHeight
             )
+            val selectedAudio = pickPreferredAudio(details.audioStreams, settings.preferKoreanAudioDub)
             val resumeMs = when {
                 details.isLive -> 0L
                 explicitStartPositionMs != null -> explicitStartPositionMs.coerceAtLeast(0L)
@@ -343,6 +344,7 @@ object PlaybackController {
                     isLoading = false,
                     errorMessage = null,
                     selectedQuality = selectedQuality,
+                    selectedAudio = selectedAudio,
                     selectedSubtitle = null,
                     positionMs = resumeMs,
                     durationMs = (details.durationSec.coerceAtLeast(0L)) * 1000L,
@@ -353,6 +355,7 @@ object PlaybackController {
             prepareExoPlayer(
                 details = details,
                 quality = selectedQuality,
+                audio = selectedAudio,
                 subtitle = null,
                 audioOnly = _uiState.value.audioOnly,
                 startPositionMs = resumeMs,
@@ -375,6 +378,7 @@ object PlaybackController {
     private fun prepareExoPlayer(
         details: VideoDetails,
         quality: VideoStreamOption?,
+        audio: AudioStreamOption?,
         subtitle: SubtitleOption?,
         audioOnly: Boolean,
         startPositionMs: Long,
@@ -383,7 +387,7 @@ object PlaybackController {
         val player = _playerInstance.value
         if (player == null) {
             runWithServiceReady {
-                prepareExoPlayer(details, quality, subtitle, audioOnly, startPositionMs, playWhenReady)
+                prepareExoPlayer(details, quality, audio, subtitle, audioOnly, startPositionMs, playWhenReady)
             }
             return
         }
@@ -398,7 +402,7 @@ object PlaybackController {
             }
             .build()
 
-        val mediaSource = buildMediaSource(details, quality, subtitle, audioOnly, metadata)
+        val mediaSource = buildMediaSource(details, quality, audio, subtitle, audioOnly, metadata)
         if (mediaSource == null) {
             _uiState.update {
                 it.copy(
@@ -422,11 +426,12 @@ object PlaybackController {
     private fun buildMediaSource(
         details: VideoDetails,
         quality: VideoStreamOption?,
+        audio: AudioStreamOption?,
         subtitle: SubtitleOption?,
         audioOnly: Boolean,
         metadata: MediaMetadata
     ): MediaSource? {
-        val bestAudio: AudioStreamOption? = details.audioStreams.firstOrNull()
+        val bestAudio: AudioStreamOption? = audio ?: details.audioStreams.firstOrNull()
 
         // Live HLS stream
         if (details.isLive && !details.hlsUrl.isNullOrBlank()) {
@@ -589,6 +594,24 @@ object PlaybackController {
         return fitting.firstOrNull() ?: streams.lastOrNull()
     }
 
+    private fun pickPreferredAudio(
+        streams: List<AudioStreamOption>,
+        preferKoreanDub: Boolean
+    ): AudioStreamOption? {
+        if (streams.isEmpty()) return null
+        if (preferKoreanDub) {
+            val korean = streams.firstOrNull { opt ->
+                opt.trackType != "DESCRIPTIVE" && (
+                    opt.locale.startsWith("ko", ignoreCase = true) ||
+                        opt.trackName.contains("한국어") ||
+                        opt.trackName.contains("korean", ignoreCase = true)
+                    )
+            }
+            if (korean != null) return korean
+        }
+        return streams.firstOrNull()
+    }
+
     // ---- Playback Controls ----
 
     fun togglePlayPause() {
@@ -657,6 +680,7 @@ object PlaybackController {
             prepareExoPlayer(
                 details = cachedDetails,
                 quality = state.selectedQuality,
+                audio = state.selectedAudio,
                 subtitle = state.selectedSubtitle,
                 audioOnly = state.audioOnly,
                 startPositionMs = resumePos,
@@ -704,7 +728,15 @@ object PlaybackController {
         val pos = _playerInstance.value?.currentPosition ?: _uiState.value.positionMs
         val wasPlaying = _playerInstance.value?.playWhenReady ?: true
         _uiState.update { it.copy(selectedQuality = option, audioOnly = false, errorMessage = null) }
-        prepareExoPlayer(details, option, _uiState.value.selectedSubtitle, false, pos, wasPlaying)
+        prepareExoPlayer(details, option, _uiState.value.selectedAudio, _uiState.value.selectedSubtitle, false, pos, wasPlaying)
+    }
+
+    fun selectAudioTrack(option: AudioStreamOption) {
+        val details = _uiState.value.details ?: return
+        val pos = _playerInstance.value?.currentPosition ?: _uiState.value.positionMs
+        val wasPlaying = _playerInstance.value?.playWhenReady ?: true
+        _uiState.update { it.copy(selectedAudio = option, errorMessage = null) }
+        prepareExoPlayer(details, _uiState.value.selectedQuality, option, _uiState.value.selectedSubtitle, _uiState.value.audioOnly, pos, wasPlaying)
     }
 
     fun selectSubtitle(option: SubtitleOption?) {
@@ -712,7 +744,7 @@ object PlaybackController {
         val pos = _playerInstance.value?.currentPosition ?: _uiState.value.positionMs
         val wasPlaying = _playerInstance.value?.playWhenReady ?: true
         _uiState.update { it.copy(selectedSubtitle = option) }
-        prepareExoPlayer(details, _uiState.value.selectedQuality, option, _uiState.value.audioOnly, pos, wasPlaying)
+        prepareExoPlayer(details, _uiState.value.selectedQuality, _uiState.value.selectedAudio, option, _uiState.value.audioOnly, pos, wasPlaying)
     }
 
     fun setAudioOnly(enabled: Boolean) {
@@ -721,7 +753,7 @@ object PlaybackController {
         if (details != null) {
             val pos = _playerInstance.value?.currentPosition ?: _uiState.value.positionMs
             val wasPlaying = _playerInstance.value?.playWhenReady ?: true
-            prepareExoPlayer(details, _uiState.value.selectedQuality, _uiState.value.selectedSubtitle, enabled, pos, wasPlaying)
+            prepareExoPlayer(details, _uiState.value.selectedQuality, _uiState.value.selectedAudio, _uiState.value.selectedSubtitle, enabled, pos, wasPlaying)
         }
     }
 

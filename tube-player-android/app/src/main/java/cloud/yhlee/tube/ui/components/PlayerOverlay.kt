@@ -55,6 +55,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlaylistAdd
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
@@ -126,7 +127,7 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 
 private enum class PlayerSheetType {
-    QUALITY, SPEED, SUBTITLES, SLEEP_TIMER, QUEUE
+    QUALITY, AUDIO_TRACK, SPEED, SUBTITLES, SLEEP_TIMER, QUEUE
 }
 
 @OptIn(UnstableApi::class)
@@ -360,6 +361,13 @@ fun ExpandedPlayerScreen(
                             label = { Text(state.selectedQuality?.label ?: "화질") },
                             leadingIcon = { Icon(Icons.Default.Tune, null, modifier = Modifier.size(18.dp)) }
                         )
+                        if ((details?.audioStreams?.size ?: 0) > 1) {
+                            AssistChip(
+                                onClick = { activeSheet = PlayerSheetType.AUDIO_TRACK },
+                                label = { Text(state.selectedAudio?.label ?: "음성 언어") },
+                                leadingIcon = { Icon(Icons.Default.RecordVoiceOver, null, modifier = Modifier.size(18.dp)) }
+                            )
+                        }
                         AssistChip(
                             onClick = { activeSheet = PlayerSheetType.SPEED },
                             label = { Text("${state.playbackSpeed}x") },
@@ -1196,6 +1204,42 @@ private fun PlayerOptionBottomSheet(
                                 ) {
                                     Text(
                                         text = option.label,
+                                        color = if (selected) EmeraldPrimary else Color.White,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (selected) {
+                                        Text("선택됨", color = EmeraldPrimary, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                PlayerSheetType.AUDIO_TRACK -> {
+                    Text("음성 트랙 (언어) 선택", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(10.dp))
+                    val tracks = state.details?.audioStreams.orEmpty()
+                    if (tracks.isEmpty()) {
+                        Text("선택 가능한 음성 트랙이 없습니다.", color = TextSecondary, modifier = Modifier.padding(12.dp))
+                    } else {
+                        LazyColumn(modifier = Modifier.height(260.dp)) {
+                            items(tracks) { track ->
+                                val selected = state.selectedAudio?.url == track.url
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            PlaybackController.selectAudioTrack(track)
+                                            onDismiss()
+                                        }
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = track.label,
                                         color = if (selected) EmeraldPrimary else Color.White,
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                                         modifier = Modifier.weight(1f)

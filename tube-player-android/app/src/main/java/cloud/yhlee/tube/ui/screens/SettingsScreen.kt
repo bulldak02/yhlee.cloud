@@ -97,6 +97,13 @@ fun SettingsScreen(
         )
 
         SettingSwitchRow(
+            title = "외국 영상 한국어 더빙 우선",
+            subtitle = "끄면 영상 원본 음성을 기본 선택, 켜면 한국어 더빙 트랙이 있을 때 우선 재생",
+            checked = settings.preferKoreanAudioDub,
+            onCheckedChange = { v -> store.update { it.copy(preferKoreanAudioDub = v) } }
+        )
+
+        SettingSwitchRow(
             title = "기본 오디오 전용 모드",
             subtitle = "영상을 열 때 데이터 절약을 위해 오디오 스트림만 우선 재생",
             checked = settings.defaultAudioOnly,
