@@ -181,6 +181,11 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2026-12-30 #138] `tube.yhlee.cloud` Google Play 프로텍트 해제 & 갤럭시 설치 차단 상세 시각 가이드 추가 (`?v=20261230d`)
+- **변경 파일**: `tube-web/app/{app.py,static/{index.html,styles.css,img/play-protect-{quick,step1,step2,step3}.svg}}`, `webmail/README.md`
+- **내용**: APK 최초 설치 시 발생하는 Google Play 프로텍트 차단 해결 가이드 섹션(`#play-protect`)과 한국어 Android 화면 도식 SVG 4종(`방법 A: 세부정보 더보기 → 무시하고 설치`, `방법 B: Play 스토어 프로필 → Play 프로텍트 → 설정(⚙️) → 앱 검사 OFF → 사용 중지`) 및 삼성 갤럭시 One UI `보안 위험 자동 차단` 안내를 추가. `/img/<name>` 화이트리스트 엔드포인트 적용 및 모바일 `minmax(0, 1fr)` 무잘림 반응형 검증.
+- **검증**: `docker compose up -d --build tube-web` 재배포, 라이브 `https://tube.yhlee.cloud/` `?v=20261230d` 및 4종 SVG(`/img/play-protect-*.svg`) HTTP 200 확인, OPSEC 점검 후 `tube-web`만 커밋·푸시(`tube-player-android` 문구 수정은 다음 앱 빌드 시 포함 예정으로 로컬 대기).
+
 ### [2026-12-30 #137] `tube.yhlee.cloud` 모바일 퍼스트 반응형 UX 개선 (`?v=20261230b`)
 - **변경 파일**: `tube-web/app/static/{index.html,styles.css,app.js}`, `webmail/README.md`
 - **내용**: 스마트폰 접속 중심으로 `tube.yhlee.cloud` 레이아웃을 모바일 반응형으로 고도화. 노치·제스처바 안전 여백(`viewport-fit=cover`, `env(safe-area-inset-*)`), 상단 퀵바 가로 스크롤 페이드 힌트, 모바일 섹션 빠른 이동 필(`주요 기능`·`설치/사용법`·`제스처`·`릴리즈`), 컴팩트 아이콘 좌측형 기능 카드, 1행 정렬 제스처 조작표, 48~50px 터치 타겟, 스크롤 시 하단에 자동 노출되는 고정 원탭 다운로드/로그인 바(`IntersectionObserver` 연동) 및 360px 초소형 화면 대응 추가.

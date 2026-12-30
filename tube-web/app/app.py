@@ -393,6 +393,23 @@ def serve_js():
     return resp
 
 
+ALLOWED_GUIDE_IMAGES = {
+    "play-protect-quick.svg",
+    "play-protect-step1.svg",
+    "play-protect-step2.svg",
+    "play-protect-step3.svg",
+}
+
+
+@app.route("/img/<name>")
+def serve_guide_image(name: str):
+    if name not in ALLOWED_GUIDE_IMAGES:
+        return jsonify({"error": "Not found"}), 404
+    resp = make_response(send_file(Path(app.static_folder) / "img" / name, mimetype="image/svg+xml"))
+    resp.headers["Cache-Control"] = "public, max-age=3600"
+    return resp
+
+
 @app.route("/api/me")
 def api_me():
     user = get_current_user()

@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0b1014">
   <meta name="robots" content="noindex, nofollow">
   <title>YhTube — 광고 없는 Android YouTube 플레이어 · yhlee.cloud</title>
-  <link rel="stylesheet" href="/styles.css?v=20261230c">
+  <link rel="stylesheet" href="/styles.css?v=20261230d">
 </head>
 <body>
   <!-- yhlee.cloud Unified Top Quick Bar -->
@@ -139,6 +139,7 @@
     <!-- Mobile Quick Section Jump Pills -->
     <nav class="section-pills" aria-label="페이지 내 빠른 이동">
       <a class="sec-pill" href="#features">주요 기능</a>
+      <a class="sec-pill" href="#play-protect">Play 프로텍트 해제</a>
       <a class="sec-pill" href="#guide">설치 · 사용법</a>
       <a class="sec-pill" href="#gestures">제스처 조작</a>
       <a class="sec-pill" href="#releases">릴리즈 목록</a>
@@ -196,10 +197,84 @@
       </div>
     </section>
 
+    <!-- Play Protect & Sideload Install Guide (with visual illustrations) -->
+    <section id="play-protect" class="section" aria-labelledby="pp-heading">
+      <div class="sec-head">
+        <span class="sec-num">02</span>
+        <h2 id="pp-heading">설치 차단(Play 프로텍트) 해결 가이드</h2>
+      </div>
+
+      <p class="pp-intro">
+        YhTube는 Play 스토어가 아닌 개인 서명 APK로 배포되므로, 최초 설치 시 Android에서
+        <strong>"안전하지 않은 앱이 차단됨"</strong> 안내가 뜰 수 있습니다.
+        먼저 <strong>방법 A(끄지 않고 바로 설치)</strong>를 시도하시고, 버튼이 보이지 않으면 <strong>방법 B(일시 해제)</strong>를 따라 하세요.
+      </p>
+
+      <!-- Method A: Quick bypass without disabling Play Protect -->
+      <div class="pp-method-card pp-method-recommended">
+        <div class="pp-method-head">
+          <span class="badge badge-emerald">권장 · 가장 빠름</span>
+          <h3>방법 A. Play 프로텍트를 끄지 않고 바로 설치하기</h3>
+        </div>
+        <div class="pp-quick-layout">
+          <figure class="pp-figure">
+            <img src="/img/play-protect-quick.svg" alt="Play 프로텍트 경고 팝업에서 세부정보 더보기 후 무시하고 설치를 누르는 안내 화면" width="360" height="270" loading="lazy">
+            <figcaption>① 세부정보 더보기 ▾ → ② 무시하고 설치</figcaption>
+          </figure>
+          <ol class="pp-mini-steps">
+            <li>APK 파일을 열었을 때 <strong>"안전하지 않은 앱이 차단됨"</strong> 팝업이 뜨면 <strong>확인</strong>을 누르지 마세요.</li>
+            <li>팝업 중앙의 <strong>[세부정보 더보기 ▾]</strong> 글자를 누르면 숨겨진 버튼이 펼쳐집니다.</li>
+            <li>아래에 나타나는 <strong>[무시하고 설치]</strong>를 누르면 Play 프로텍트를 끄지 않고 즉시 설치됩니다.</li>
+          </ol>
+        </div>
+      </div>
+
+      <!-- Method B: Temporarily disable Play Protect (3 Visual Steps) -->
+      <div class="pp-method-card">
+        <div class="pp-method-head">
+          <span class="badge badge-sso">차단이 반복될 때</span>
+          <h3>방법 B. Google Play 프로텍트 일시 끄기 (3단계)</h3>
+        </div>
+        <div class="pp-steps-grid">
+          <figure class="pp-step-card">
+            <img src="/img/play-protect-step1.svg" alt="1단계: Google Play 스토어 우측 상단 프로필 아이콘을 누른 뒤 Play 프로텍트 선택" width="360" height="270" loading="lazy">
+            <figcaption>
+              <strong>1단계 · Play 프로텍트 메뉴 열기</strong>
+              <span><strong>Google Play 스토어</strong> 앱 실행 → 오른쪽 위 <strong>프로필 아이콘</strong> 탭 → 메뉴에서 <strong>[Play 프로텍트]</strong>를 선택합니다.</span>
+            </figcaption>
+          </figure>
+
+          <figure class="pp-step-card">
+            <img src="/img/play-protect-step2.svg" alt="2단계: Play 프로텍트 화면 오른쪽 위 톱니바퀴 설정 아이콘 선택" width="360" height="270" loading="lazy">
+            <figcaption>
+              <strong>2단계 · 설정(⚙️) 들어가기</strong>
+              <span>Play 프로텍트 화면의 오른쪽 상단에 있는 <strong>⚙️ 톱니바퀴(설정)</strong> 아이콘을 누릅니다.</span>
+            </figcaption>
+          </figure>
+
+          <figure class="pp-step-card">
+            <img src="/img/play-protect-step3.svg" alt="3단계: Play 프로텍트로 앱 검사 스위치를 끄고 팝업에서 사용 중지 선택" width="360" height="270" loading="lazy">
+            <figcaption>
+              <strong>3단계 · 앱 검사 끄기 → 설치 → 다시 켜기</strong>
+              <span><strong>[Play 프로텍트로 앱 검사]</strong> 스위치를 <strong>OFF</strong>로 내리고 팝업에서 <strong>[사용 중지]</strong>를 누른 뒤 YhTube APK를 설치합니다.</span>
+            </figcaption>
+          </figure>
+        </div>
+
+        <div class="pp-tip-box">
+          <strong>🛡️ 보안 팁 &amp; 삼성 갤럭시 추가 안내</strong>
+          <ul>
+            <li><strong>설치 후 다시 켜기 권장</strong>: YhTube 설치가 끝난 뒤 Play 프로텍트를 다시 <strong>ON</strong>으로 켜두셔도 이미 설치된 앱은 정상 실행됩니다.</li>
+            <li><strong>삼성 갤럭시 (One UI) 사용자</strong>: 설치 자체가 막힌다면 휴대폰 <strong>[설정 → 보안 및 개인정보 보호 → 보안 위험 자동 차단]</strong>을 잠시 끈 뒤 설치해 주세요.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
     <!-- Installation & Usage Guide -->
     <section id="guide" class="section" aria-labelledby="guide-heading">
       <div class="sec-head">
-        <span class="sec-num">02</span>
+        <span class="sec-num">03</span>
         <h2 id="guide-heading">설치 및 사용 설명서</h2>
       </div>
 
@@ -266,7 +341,7 @@
     <!-- Release History -->
     <section id="releases" class="section" aria-labelledby="rel-heading">
       <div class="sec-head">
-        <span class="sec-num">03</span>
+        <span class="sec-num">04</span>
         <h2 id="rel-heading">릴리즈 목록</h2>
       </div>
       <div id="release-list" class="release-list">
