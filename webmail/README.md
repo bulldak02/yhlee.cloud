@@ -181,6 +181,11 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2026-12-31 #145] 휴식(`PAUSED`) 전환 시 퀵 오버레이·미니 HUD 자동 숨김 및 복귀 시 자동 재표시 (`v2.1.48` · `v1.7.49`)
+- **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{QuickOverlayService.kt,RideTrackerService.kt,LocalAccessibilityService.kt,FloatingHudService.kt,MainActivity.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderQuickOverlayService.kt,RiderRideService.kt,RiderAccessibilityService.kt,RiderFloatingHudService.kt,MainActivity.kt}},README.md}`, `webmail/README.md`
+- **내용**: 양쪽 앱의 퀵 오버레이 설정(`showQuickOverlaySettingsDialog`)에 **`⏸ 휴식 시 퀵 오버레이 자동 숨김`**(기본 ON)과 **`⏸ 휴식 시 미니 HUD도 함께 숨김`**(선택 ON/OFF) 옵션을 추가. `휴식` 전환(`ACTION_SET_PHASE`) 시 쿠팡·배민·볼륨·추가 앱 오버레이를 즉시 숨기고, `콜대기`·`조리대기`·`배달중` 수동 전환 또는 쿠팡/배민 버튼 클릭 자동 재개 시 원래 위치에 자동 복원.
+- **검증**: 양쪽 앱 패리티·OPSEC 점검 후 `main` 푸시, GitHub Actions(`.github/workflows/android-release.yml`) 빌드·서명 및 자동 게시·APK 무결성 검증.
+
 ### [2026-12-31 #144] `YhTube` 한국 유튜버 영상 제목 영어 자동번역·영문 업로드 날짜 표기 수정 (`v1.0.7`)
 - **변경 파일**: `tube-player-android/app/{build.gradle.kts,src/main/java/cloud/yhlee/tube/data/{NewPipeDownloader.kt,YouTubeRepository.kt}}}`, `webmail/README.md`
 - **원인**: `NewPipeExtractor v0.27.2`의 `YoutubeService.SUPPORTED_LANGUAGES`가 영문 파서 호환을 위해 `en-GB` 단일 언어만 허용하도록 고정되어 있어, 앱에서 `Localization("ko", "KR")`을 설정해도 모든 YouTube `search`/`next`/`browse` 요청이 `"hl":"en-GB"`로 전송됨. 그 결과 YouTube가 한국 유튜버 영상 제목을 영어 자동번역으로 반환하고 날짜도 `5 days ago` 영문으로 표시됨.

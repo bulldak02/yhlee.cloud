@@ -149,6 +149,7 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
                     )
                 }
                 updateNotification()
+                QuickOverlayService.syncState(applicationContext)
                 bgExecutor.execute { saveLiveDraftSync(applicationContext) }
                 return START_STICKY
             }

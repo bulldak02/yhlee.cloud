@@ -183,7 +183,10 @@ class RiderFloatingHudService : Service() {
             setTextColor(Color.parseColor("#F87171"))
             textSize = 12f
             setPadding((6 * dp).toInt(), (2 * dp).toInt(), (2 * dp).toInt(), (2 * dp).toInt())
-            setOnClickListener { stopSelf() }
+            setOnClickListener {
+                RiderQuickOverlayService.clearHudPausedFlag()
+                stopSelf()
+            }
         }
 
         val btnAlpha = TextView(this).apply {

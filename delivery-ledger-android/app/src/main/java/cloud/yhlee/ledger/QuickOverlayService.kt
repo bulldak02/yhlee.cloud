@@ -693,6 +693,8 @@ class QuickOverlayService : Service() {
         private const val KEY_SIZE_DP = "size_dp"
         private const val KEY_ALPHA_PCT = "alpha_pct"
         private const val KEY_LOCKED = "locked"
+        private const val KEY_HIDE_ON_PAUSE = "hide_on_pause"
+        private const val KEY_HIDE_HUD_ON_PAUSE = "hide_hud_on_pause"
 
         private const val KEY_POS_COUPANG = "pos_coupang"
         private const val KEY_POS_BAEMIN = "pos_baemin"
@@ -703,6 +705,9 @@ class QuickOverlayService : Service() {
         @Volatile
         var isShowing: Boolean = false
             private set
+
+        @Volatile
+        private var hudHiddenByPause: Boolean = false
 
         private fun prefs(ctx: Context) =
             ctx.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -816,6 +821,20 @@ class QuickOverlayService : Service() {
             prefs(ctx).edit().putBoolean(KEY_LOCKED, locked).apply()
         }
 
+        fun isHideOnPause(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_HIDE_ON_PAUSE, true)
+        fun setHideOnPause(ctx: Context, hide: Boolean) {
+            prefs(ctx).edit().putBoolean(KEY_HIDE_ON_PAUSE, hide).apply()
+        }
+
+        fun isHideHudOnPause(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_HIDE_HUD_ON_PAUSE, false)
+        fun setHideHudOnPause(ctx: Context, hide: Boolean) {
+            prefs(ctx).edit().putBoolean(KEY_HIDE_HUD_ON_PAUSE, hide).apply()
+        }
+
+        fun clearHudPausedFlag() {
+            hudHiddenByPause = false
+        }
+
         fun resetPositions(ctx: Context) {
             val p = prefs(ctx)
             val ed = p.edit()
@@ -844,16 +863,55 @@ class QuickOverlayService : Service() {
             if (!isEnabled(ctx)) return "꺼짐"
             val lay = if (getLayoutMode(ctx) == LAYOUT_DOCK) "묶음바" else "자유배치"
             val disp = if (getDisplayMode(ctx) == MODE_ALWAYS) "상시" else "운행중"
+            val pauseTag = if (isHideOnPause(ctx)) " · 휴식숨김" else ""
             val extra = getCustomApps(ctx).size
             val extraTag = if (extra > 0) " · +${extra}앱" else ""
-            return "켜짐 · $lay · $disp$extraTag"
+            return "켜짐 · $lay · $disp$pauseTag$extraTag"
         }
 
         fun shouldBeVisible(ctx: Context): Boolean {
             if (!isEnabled(ctx)) return false
             if (!Settings.canDrawOverlays(ctx.applicationContext)) return false
             if (!isShowCoupang(ctx) && !isShowBaemin(ctx) && !isShowVolume(ctx) && getCustomApps(ctx).isEmpty()) return false
-            return getDisplayMode(ctx) == MODE_ALWAYS || RideStateBus.isRunning
+            val snap = RideStateBus.snapshot()
+            if (isHideOnPause(ctx) && snap.isRunning && snap.phase == RidePhase.PAUSED) return false
+            return getDisplayMode(ctx) == MODE_ALWAYS || snap.isRunning
+        }
+
+        private fun syncHudForPause(appCtx: Context) {
+            val snap = RideStateBus.snapshot()
+            if (!snap.isRunning) {
+                hudHiddenByPause = false
+                return
+            }
+            if (!isHideHudOnPause(appCtx)) {
+                if (hudHiddenByPause && Settings.canDrawOverlays(appCtx)) {
+                    hudHiddenByPause = false
+                    runCatching {
+                        appCtx.startService(Intent(appCtx, FloatingHudService::class.java).apply {
+                            action = FloatingHudService.ACTION_SHOW
+                        })
+                    }
+                }
+                return
+            }
+            if (snap.phase == RidePhase.PAUSED) {
+                if (FloatingHudService.isShowing) {
+                    hudHiddenByPause = true
+                    runCatching {
+                        appCtx.startService(Intent(appCtx, FloatingHudService::class.java).apply {
+                            action = FloatingHudService.ACTION_HIDE
+                        })
+                    }
+                }
+            } else if (hudHiddenByPause && Settings.canDrawOverlays(appCtx)) {
+                hudHiddenByPause = false
+                runCatching {
+                    appCtx.startService(Intent(appCtx, FloatingHudService::class.java).apply {
+                        action = FloatingHudService.ACTION_SHOW
+                    })
+                }
+            }
         }
 
         fun syncState(ctx: Context) {
@@ -871,6 +929,7 @@ class QuickOverlayService : Service() {
                     })
                 }
             }
+            syncHudForPause(appCtx)
         }
 
         fun updateLiveAlpha(ctx: Context) {

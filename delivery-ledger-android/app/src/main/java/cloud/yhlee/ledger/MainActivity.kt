@@ -2367,16 +2367,25 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun sendRidePhaseIntent(phase: RidePhase) {
+        val prevPhase = RideStateBus.snapshot().phase
         val i = Intent(this, RideTrackerService::class.java).apply {
             action = RideTrackerService.ACTION_SET_PHASE
             putExtra(RideTrackerService.EXTRA_PHASE, phase.name)
         }
         startService(i)
-        toast("상태 변경: ${phase.label}")
+        val extra = when {
+            phase == RidePhase.PAUSED && QuickOverlayService.isEnabled(this) && QuickOverlayService.isHideOnPause(this) ->
+                " (오버레이 숨김)"
+            prevPhase == RidePhase.PAUSED && phase != RidePhase.PAUSED && QuickOverlayService.isEnabled(this) && QuickOverlayService.isHideOnPause(this) ->
+                " (오버레이 복귀)"
+            else -> ""
+        }
+        toast("상태 변경: ${phase.label}$extra")
         updateRideControlBanner()
     }
 
     private fun toggleFloatingHud() {
+        QuickOverlayService.clearHudPausedFlag()
         if (FloatingHudService.isShowing) {
             startService(Intent(this, FloatingHudService::class.java).apply {
                 action = FloatingHudService.ACTION_HIDE
@@ -2986,9 +2995,12 @@ class MainActivity : AppCompatActivity() {
         fun refreshHint() {
             val on = QuickOverlayService.isEnabled(this)
             val mode = QuickOverlayService.getDisplayMode(this)
+            val snap = RideStateBus.snapshot()
             tvHint.text = when {
                 !on -> "꺼짐 상태입니다. 켜면 쿠팡·배민 원탭 전환과 볼륨(+/-) 버튼을 화면 위에 띄웁니다."
-                mode == QuickOverlayService.MODE_RIDE_ONLY && !RideStateBus.isRunning ->
+                QuickOverlayService.isHideOnPause(this) && snap.isRunning && snap.phase == RidePhase.PAUSED ->
+                    "⏸ 현재 '휴식' 상태라 퀵 오버레이가 자동 숨김 중입니다. 콜대기·배달중으로 전환하면 다시 표시됩니다."
+                mode == QuickOverlayService.MODE_RIDE_ONLY && !snap.isRunning ->
                     "※ '운행 중 자동' 선택됨: 운행 시작 시 자동 표시됩니다. 지금 바로 보려면 '항상 표시'를 선택하세요."
                 else ->
                     "현재 화면에 표시 중입니다. 버튼을 드래그해 원하는 위치에 놓으세요."
@@ -3055,6 +3067,31 @@ class MainActivity : AppCompatActivity() {
         dispRow.addView(btnRideOnly)
         dispRow.addView(btnAlways)
         box.addView(dispRow)
+
+        val cbHideOnPause = android.widget.CheckBox(this).apply {
+            text = "⏸ 휴식 시 퀵 오버레이 자동 숨김 (콜대기·배달 복귀 시 재표시)"
+            setTextColor(Color.parseColor("#E2E8F0"))
+            textSize = 12.5f
+            isChecked = QuickOverlayService.isHideOnPause(this@MainActivity)
+            setOnCheckedChangeListener { _, checked ->
+                QuickOverlayService.setHideOnPause(this@MainActivity, checked)
+                QuickOverlayService.syncState(this@MainActivity)
+                refreshHint()
+            }
+        }
+        val cbHideHudOnPause = android.widget.CheckBox(this).apply {
+            text = "⏸ 휴식 시 미니 HUD도 함께 숨김 (복귀 시 자동 재표시)"
+            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 12.5f
+            isChecked = QuickOverlayService.isHideHudOnPause(this@MainActivity)
+            setOnCheckedChangeListener { _, checked ->
+                QuickOverlayService.setHideHudOnPause(this@MainActivity, checked)
+                QuickOverlayService.syncState(this@MainActivity)
+                updateRideControlBanner()
+            }
+        }
+        box.addView(cbHideOnPause)
+        box.addView(cbHideHudOnPause)
 
         // 배치 방식 선택
         box.addView(sectionTitle("배치 방식", "#7DD3FC"))

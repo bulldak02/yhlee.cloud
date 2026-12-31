@@ -36,6 +36,10 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-31 #66] `v1.7.49` (`versionCode 68`) 휴식(`PAUSED`) 전환 시 퀵 오버레이·미니 HUD 자동 숨김 및 복귀 시 자동 재표시
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderQuickOverlayService.kt,RiderRideService.kt,RiderAccessibilityService.kt,RiderFloatingHudService.kt,MainActivity.kt}}`, `README.md`
+- **내용**: `delivery-ledger-android` `v2.1.48`과 동일 패리티로 `휴식` 상태 진입 시 퀵 오버레이(기본 ON) 및 선택 시 미니 HUD까지 즉시 자동 숨김하고, `콜대기`·`조리대기`·`배달중` 수동 전환 또는 쿠팡/배민 버튼 자동 재개 시 원래 위치에 자동 재표시.
+
 ### [2026-12-30 #65] `v1.7.48` (`versionCode 67`) 2건 이상 묶음배달 1건 사이클 조기종료 및 제시금액 오경보 수정
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,RiderAccessibilityService.kt}}`, `README.md`
 - **내용**:

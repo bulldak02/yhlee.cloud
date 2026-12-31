@@ -34,6 +34,12 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-31 #62] `v2.1.48` (`versionCode 62`) 휴식(`PAUSED`) 전환 시 퀵 오버레이·미니 HUD 자동 숨김 및 복귀 시 자동 재표시
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{QuickOverlayService.kt,RideTrackerService.kt,LocalAccessibilityService.kt,FloatingHudService.kt,MainActivity.kt}}`, `README.md`
+- **내용**:
+  - `QuickOverlayService`에 **`⏸ 휴식 시 퀵 오버레이 자동 숨김`**(기본 ON)과 **`⏸ 휴식 시 미니 HUD도 함께 숨김`**(선택 ON/OFF) 옵션을 추가(`showQuickOverlaySettingsDialog()`에서 실시간 전환 가능).
+  - 앱 또는 미니 HUD에서 `휴식`을 누르면 `ACTION_SET_PHASE` 직후 퀵 오버레이(쿠팡·배민·볼륨·추가 앱 버블)가 즉시 숨겨지고, `콜대기`·`조리대기`·`배달중`으로 복귀하거나 쿠팡/배민 버튼 클릭으로 자동 재개(`LocalAccessibilityService`)되면 오버레이가 원래 위치 그대로 자동 복원됨.
+
 ### [2026-12-30 #61] `v2.1.47` (`versionCode 61`) 2건 이상 묶음배달 1건 사이클 조기종료 및 제시금액 오경보 수정
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,LocalAccessibilityService.kt}}`, `README.md`
 - **내용**: `delivery-rider-android` `v1.7.48`과 동일 패리티로 `RideStateBus`에 `cycleExpectedOrders`·`AcceptedOfferFee(platform, totalOrders)`·`hasRemainingSamePlatformOrder()`·`recordSilentPickupStateLocked()`를 추가해 2건 이상 묶음 콜(`픽업1→배달1→픽업2→배달2` 교차 동선 및 같은 매장 연속 픽업 누락)의 1건 조기 완료·금액 차이 오경보를 해결하고, 쿠팡 `배달 완료` 클릭 시 잔여 묶음 주문 보호 및 다건 제안 건수 파싱을 확장.

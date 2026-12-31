@@ -148,6 +148,7 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
                     )
                 }
                 updateNotification()
+                RiderQuickOverlayService.syncState(applicationContext)
                 bgExecutor.execute { saveLiveDraftSync(applicationContext) }
                 return START_STICKY
             }

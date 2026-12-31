@@ -2180,6 +2180,7 @@ class RiderAccessibilityService : AccessibilityService() {
     }
 
     private fun logPhaseChange(platformLabel: String, message: String) {
+        RiderQuickOverlayService.syncState(applicationContext)
         if (isDiagModeEnabled(applicationContext)) {
             val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
             appendDump(applicationContext, "[$ts] [PHASE][웹] $platformLabel: $message\n")

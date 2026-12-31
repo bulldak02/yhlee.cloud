@@ -2220,6 +2220,7 @@ class LocalAccessibilityService : AccessibilityService() {
     }
 
     private fun logPhaseChange(platformLabel: String, message: String) {
+        QuickOverlayService.syncState(applicationContext)
         if (isDiagModeEnabled(applicationContext)) {
             val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
             appendDump(applicationContext, "[$ts] [PHASE][로컬] $platformLabel: $message\n")
