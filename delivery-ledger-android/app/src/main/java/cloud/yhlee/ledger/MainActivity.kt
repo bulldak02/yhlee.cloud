@@ -558,6 +558,7 @@ class MainActivity : AppCompatActivity() {
                 cycleOrders = 2,
                 cycleDistanceKm = 5.4,
                 cycleDurationSec = 1270L,
+                cycleCookWaitSec = 290L,
                 cycleNextAnchored = true,
                 cycleFeeWon = 8190
             )
@@ -634,6 +635,7 @@ class MainActivity : AppCompatActivity() {
                     cycleOrders = 2,
                     cycleDistanceKm = 5.4,
                     cycleDurationSec = 1270L,
+                    cycleCookWaitSec = 290L,
                     cycleNextAnchored = true,
                     cycleFeeWon = 8190
                 )
@@ -1387,7 +1389,7 @@ class MainActivity : AppCompatActivity() {
                     if (log.category == "사이클" && log.cycleSeq > 0) metricParts.add("#${log.cycleSeq}(${log.cycleOrders}건)")
                     if (log.cycleDistanceKm > 0.01) metricParts.add(String.format(Locale.US, "%.1fkm", log.cycleDistanceKm))
                     if (log.cycleDurationSec > 0L) metricParts.add(formatDurHMS(log.cycleDurationSec))
-                    if (log.category == "픽업" && log.cookWaitSec > 0L) metricParts.add("조리 ${formatDurHMS(log.cookWaitSec)}")
+                    if ((log.category == "픽업" || log.category == "사이클") && log.cookWaitSec > 0L) metricParts.add("조리 ${formatDurHMS(log.cookWaitSec)}")
                     if (log.startClock.isNotBlank() && log.endClock.isNotBlank()) metricParts.add("${log.startClock}~${log.endClock}")
                     if (log.feeWon > 0 && log.cycleDistanceKm >= 0.1) {
                         metricParts.add("${fmtWon(Math.round(log.feeWon / log.cycleDistanceKm))}원/km")
@@ -2900,6 +2902,7 @@ class MainActivity : AppCompatActivity() {
                     cycleOrders = 2,
                     cycleDistanceKm = 5.4,
                     cycleDurationSec = 1270L,
+                    cycleCookWaitSec = 290L,
                     cycleNextAnchored = true,
                     cycleFeeWon = 8190
                 )
@@ -2936,6 +2939,7 @@ class MainActivity : AppCompatActivity() {
                     cycleOrders = 2,
                     cycleDistanceKm = 5.4,
                     cycleDurationSec = 1270L,
+                    cycleCookWaitSec = 290L,
                     cycleNextAnchored = false,
                     cycleFeeWon = 8190,
                     cycleExpectedFeeWon = 8890,

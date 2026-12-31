@@ -250,6 +250,7 @@ class QueueDbHelper(context: Context) : SQLiteOpenHelper(context, "rider_queue.d
                 val up = ContentValues().apply {
                     if (safeFee > 0) put("fee_won", safeFee)
                     if (safeExpected > 0) put("expected_fee_won", safeExpected)
+                    if (safeCook > 0L) put("cook_wait_sec", safeCook)
                     if (cleanMsg.isNotBlank()) put("message", cleanMsg)
                     if (cleanStore.isNotBlank()) put("store_name", cleanStore)
                     if (cleanOrder.isNotBlank()) put("order_code", cleanOrder)

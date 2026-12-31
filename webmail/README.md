@@ -181,6 +181,14 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2026-12-31 #146] 사이클 완료 시 누적 조리대기 시간 계산·팝업·앱/웹 분석 로그 표시 (`v2.1.49` · `v1.7.50` · `?v=20261231a`)
+- **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,DeliveryEventPopup.kt,LocalAccessibilityService.kt,LocalLedgerDb.kt,MainActivity.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,DeliveryEventPopup.kt,RiderAccessibilityService.kt,QueueDbHelper.kt,MainActivity.kt}},README.md}`, `delivery-earnings/{src/db.rs,static/{index.html,app.js},README.md}`, `webmail/README.md`
+- **내용**:
+  - 양쪽 안드로이드 앱의 `RideStateBus` / `RiderRideStateBus`에 `cycleStartWaitCookSec`·`cycleLoggedCookWaitSec`·`recordPickupCookWaitForCycle()`을 추가해 단일·묶음·중간 픽업 합류·후속 콜 앵커링·수동 전환을 포함한 사이클 구간 누적 조리대기 시간(`cycleCookWaitSec`)을 산출.
+  - 배달 완료 팝업(`DeliveryEventPopup.kt`)의 사이클 카드에 **`🍳 조리대기 X분 Y초 · 운행 X분 Y초`** 스트립을 추가하고(바로 픽업 시 `0초 (바로 픽업)`, 진행 중 누적 조리대기 포함), 지연 배달료 업그레이드 경로(`DELIVER_UPGRADE`, 쿠팡/배민 지도 수입 차액 보강)에도 동일 값을 보존.
+  - `logCycleCompleted`·로컬 SQLite(`LocalLedgerDb`/`QueueDbHelper`)·웹 DB(`delivery-earnings/src/db.rs`)·웹 `📊 콜·사이클 분석`(`app.js?v=20261231a`)까지 `cook_wait_sec`를 일관 저장·표시(동일 `event_key` 제자리 갱신 및 CSV 내보내기 포함).
+- **검증**: `node --check`, `delivery-earnings` 컨테이너 재빌드(`cargo test --release` 통과)·라이브 HTTPS 번들 확인, OPSEC 점검 후 `main` 푸시 및 GitHub Actions 양쪽 서명 APK 빌드·게시·DEX 검증.
+
 ### [2026-12-31 #145] 휴식(`PAUSED`) 전환 시 퀵 오버레이·미니 HUD 자동 숨김 및 복귀 시 자동 재표시 (`v2.1.48` · `v1.7.49`)
 - **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{QuickOverlayService.kt,RideTrackerService.kt,LocalAccessibilityService.kt,FloatingHudService.kt,MainActivity.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderQuickOverlayService.kt,RiderRideService.kt,RiderAccessibilityService.kt,RiderFloatingHudService.kt,MainActivity.kt}},README.md}`, `webmail/README.md`
 - **내용**: 양쪽 앱의 퀵 오버레이 설정(`showQuickOverlaySettingsDialog`)에 **`⏸ 휴식 시 퀵 오버레이 자동 숨김`**(기본 ON)과 **`⏸ 휴식 시 미니 HUD도 함께 숨김`**(선택 ON/OFF) 옵션을 추가. `휴식` 전환(`ACTION_SET_PHASE`) 시 쿠팡·배민·볼륨·추가 앱 오버레이를 즉시 숨기고, `콜대기`·`조리대기`·`배달중` 수동 전환 또는 쿠팡/배민 버튼 클릭 자동 재개 시 원래 위치에 자동 복원.

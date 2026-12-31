@@ -61,6 +61,7 @@ data class PhaseHintOutcome(
     val cycleRemaining: Int = 0,
     val cycleDistanceKm: Double = -1.0,
     val cycleDurationSec: Long = -1L,
+    val cycleCookWaitSec: Long = 0L,
     val cycleNextAnchored: Boolean = false,
     val cycleStartClock: String = ""
 )
@@ -167,6 +168,8 @@ object RideStateBus {
     private var cycleSeq: Int = 0
     private var cycleStartKm: Double = 0.0
     private var cycleStartDurationSec: Long = 0L
+    private var cycleStartWaitCookSec: Long = 0L
+    private var cycleLoggedCookWaitSec: Long = 0L
     private var cycleStartClockText: String = ""
     private data class AcceptedOfferFee(
         val platform: String,
@@ -252,6 +255,8 @@ object RideStateBus {
             cycleActive = true
             cycleStartKm = distanceKm
             cycleStartDurationSec = durationSec
+            cycleStartWaitCookSec = waitCookSec
+            cycleLoggedCookWaitSec = 0L
             cycleStartClockText = currentClockHHmm()
             cycleInBagCount = 0
             cycleDeliveredCount = 0
@@ -268,6 +273,8 @@ object RideStateBus {
         cycleActive = true
         cycleStartKm = distanceKm
         cycleStartDurationSec = durationSec
+        cycleStartWaitCookSec = waitCookSec
+        cycleLoggedCookWaitSec = 0L
         cycleStartClockText = currentClockHHmm()
         cycleInBagCount = 0
         cycleDeliveredCount = 0
@@ -283,6 +290,8 @@ object RideStateBus {
         cycleActive = false
         cycleStartKm = 0.0
         cycleStartDurationSec = 0L
+        cycleStartWaitCookSec = 0L
+        cycleLoggedCookWaitSec = 0L
         cycleStartClockText = ""
         cycleInBagCount = 0
         cycleDeliveredCount = 0
@@ -293,6 +302,12 @@ object RideStateBus {
         cycleFeeKnownCount = 0
         cycleExpectedInvalidated = false
         deferredOfferFees.clear()
+    }
+
+    fun recordPickupCookWaitForCycle(cookWaitSec: Long) = synchronized(lock) {
+        if (!isRunning || cookWaitSec <= 0L) return@synchronized
+        ensureCycleStartedLocked()
+        cycleLoggedCookWaitSec += cookWaitSec.coerceAtMost(3_600L)
     }
 
     fun recordDeliveryFeeForCycle(feeWon: Int, isCompletedCycle: Boolean, completedCycleSeq: Int): CycleFeeStatus = synchronized(lock) {
@@ -938,6 +953,7 @@ object RideStateBus {
         var cycleRemainingOut = 0
         var cycleDistanceKmOut = -1.0
         var cycleDurationSecOut = -1L
+        var cycleCookWaitSecOut = 0L
         var cycleNextAnchoredOut = false
         var cycleStartClockOut = ""
         var effectiveHintPhase = hintPhase
@@ -1023,9 +1039,13 @@ object RideStateBus {
                 }
                 val curCycleDistKm = (distanceKm - cycleStartKm).coerceAtLeast(0.0)
                 val curCycleDurSec = (durationSec - cycleStartDurationSec).coerceAtLeast(0L)
+                val phaseCookDelta = (waitCookSec - cycleStartWaitCookSec).coerceAtLeast(0L)
+                val rawCycleCook = maxOf(phaseCookDelta, cycleLoggedCookWaitSec)
+                val curCycleCookWaitSec = if (curCycleDurSec > 0L) rawCycleCook.coerceAtMost(curCycleDurSec) else rawCycleCook
                 cycleStartClockOut = cycleStartClockText
                 cycleDistanceKmOut = curCycleDistKm
                 cycleDurationSecOut = curCycleDurSec
+                cycleCookWaitSecOut = curCycleCookWaitSec
                 cycleOrdersOut = cycleDeliveredCount
                 cycleRemainingOut = effectiveRemaining
 
@@ -1234,6 +1254,7 @@ object RideStateBus {
             cycleRemaining = cycleRemainingOut,
             cycleDistanceKm = cycleDistanceKmOut,
             cycleDurationSec = cycleDurationSecOut,
+            cycleCookWaitSec = cycleCookWaitSecOut,
             cycleNextAnchored = cycleNextAnchoredOut,
             cycleStartClock = cycleStartClockOut
         )

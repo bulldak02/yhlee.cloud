@@ -729,6 +729,7 @@ class MainActivity : AppCompatActivity() {
                 cycleOrders = 2,
                 cycleDistanceKm = 5.4,
                 cycleDurationSec = 1270L,
+                cycleCookWaitSec = 290L,
                 cycleNextAnchored = true,
                 cycleFeeWon = 8190
             )
@@ -805,6 +806,7 @@ class MainActivity : AppCompatActivity() {
                     cycleOrders = 2,
                     cycleDistanceKm = 5.4,
                     cycleDurationSec = 1270L,
+                    cycleCookWaitSec = 290L,
                     cycleNextAnchored = true,
                     cycleFeeWon = 8190
                 )
@@ -2092,7 +2094,7 @@ class MainActivity : AppCompatActivity() {
                 if (entry.category == "사이클" && entry.cycleSeq > 0) metrics.add("#${entry.cycleSeq}(${entry.cycleOrders}건)")
                 if (entry.cycleDistanceKm > 0.01) metrics.add(String.format(Locale.US, "%.1fkm", entry.cycleDistanceKm))
                 if (entry.cycleDurationSec > 0L) metrics.add(formatDurHMS(entry.cycleDurationSec))
-                if (entry.category == "픽업" && entry.cookWaitSec > 0L) metrics.add("조리 ${formatDurHMS(entry.cookWaitSec)}")
+                if ((entry.category == "픽업" || entry.category == "사이클") && entry.cookWaitSec > 0L) metrics.add("조리 ${formatDurHMS(entry.cookWaitSec)}")
                 if (entry.startClock.isNotBlank() && entry.endClock.isNotBlank()) metrics.add("${entry.startClock}~${entry.endClock}")
                 if (entry.feeWon > 0 && entry.cycleDistanceKm >= 0.1) {
                     metrics.add("${fmtWon(Math.round(entry.feeWon / entry.cycleDistanceKm))}원/km")
@@ -2879,6 +2881,7 @@ class MainActivity : AppCompatActivity() {
                     cycleOrders = 2,
                     cycleDistanceKm = 5.4,
                     cycleDurationSec = 1270L,
+                    cycleCookWaitSec = 290L,
                     cycleNextAnchored = true,
                     cycleFeeWon = 8190
                 )
@@ -2915,6 +2918,7 @@ class MainActivity : AppCompatActivity() {
                     cycleOrders = 2,
                     cycleDistanceKm = 5.4,
                     cycleDurationSec = 1270L,
+                    cycleCookWaitSec = 290L,
                     cycleNextAnchored = false,
                     cycleFeeWon = 8190,
                     cycleExpectedFeeWon = 8890,

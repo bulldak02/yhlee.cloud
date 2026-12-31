@@ -80,6 +80,9 @@ object DeliveryEventPopup {
         val cycleFeeText: String = "",
         val cycleDistText: String = "",
         val cycleTimeText: String = "",
+        val cycleCookText: String = "",
+        val cycleMoveText: String = "",
+        val cycleHasCookWait: Boolean = false,
         val cycleNextTag: String = "",
         val cycleIsCompleted: Boolean = false,
         val cycleBannerBgHex: String = "#C7072736",
@@ -290,6 +293,7 @@ object DeliveryEventPopup {
         cycleRemaining: Int = 0,
         cycleDistanceKm: Double = -1.0,
         cycleDurationSec: Long = -1L,
+        cycleCookWaitSec: Long = -1L,
         cycleNextAnchored: Boolean = false,
         cycleFeeWon: Int = 0,
         cycleExpectedFeeWon: Int = 0,
@@ -428,6 +432,34 @@ object DeliveryEventPopup {
             playFeeMismatchSiren()
         }
 
+        val cycleCookText: String
+        val cycleMoveText: String
+        val cycleHasCookWait: Boolean
+        when {
+            cycleCompleted && cycleOrders > 0 && hasCycleMetric && cycleCookWaitSec >= 0L -> {
+                if (cycleCookWaitSec > 0L) {
+                    cycleCookText = "🍳 조리대기 ${formatCookWait(cycleCookWaitSec)}"
+                    val moveSec = (cycleDurationSec - cycleCookWaitSec).coerceAtLeast(0L)
+                    cycleMoveText = if (cycleDurationSec > 0L && moveSec > 0L) "운행 ${formatMoveDuration(moveSec)}" else ""
+                    cycleHasCookWait = true
+                } else {
+                    cycleCookText = "🍳 조리대기 0초 (바로 픽업)"
+                    cycleMoveText = ""
+                    cycleHasCookWait = false
+                }
+            }
+            !cycleCompleted && cycleOrders > 0 && cycleRemaining > 0 && hasCycleMetric && cycleCookWaitSec > 0L -> {
+                cycleCookText = "🍳 누적 조리대기 ${formatCookWait(cycleCookWaitSec)}"
+                cycleMoveText = ""
+                cycleHasCookWait = true
+            }
+            else -> {
+                cycleCookText = ""
+                cycleMoveText = ""
+                cycleHasCookWait = false
+            }
+        }
+
         val spec = PopupSpec(
             badgeText = if (hasMismatchAlert) "금액차이" else "완료",
             badgeBgHex = if (hasMismatchAlert) "#DC2626" else "#10B981",
@@ -456,6 +488,9 @@ object DeliveryEventPopup {
             cycleFeeText = cycleFeeText,
             cycleDistText = if (cycleHeaderText.isNotEmpty()) cycleDistText else "",
             cycleTimeText = if (cycleHeaderText.isNotEmpty()) cycleTimeText else "",
+            cycleCookText = cycleCookText,
+            cycleMoveText = cycleMoveText,
+            cycleHasCookWait = cycleHasCookWait,
             cycleNextTag = cycleNextTag,
             cycleIsCompleted = cycleIsCompleted,
             cycleBannerBgHex = cycleBannerBgHex,
@@ -909,6 +944,58 @@ object DeliveryEventPopup {
                 cycBottomRow.addView(nextChip)
             }
             cycleBox.addView(cycBottomRow)
+
+            // 2-b행: 사이클 누적 조리대기 시간 (+ 순수 운행시간) 표시
+            if (spec.cycleCookText.isNotBlank()) {
+                val cookSpan = SpannableStringBuilder()
+                val cStart = cookSpan.length
+                cookSpan.append(spec.cycleCookText)
+                cookSpan.setSpan(
+                    ForegroundColorSpan(Color.parseColor(if (spec.cycleHasCookWait) "#FDE047" else "#94A3B8")),
+                    cStart,
+                    cookSpan.length,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+                if (spec.cycleMoveText.isNotBlank()) {
+                    val sStart = cookSpan.length
+                    cookSpan.append("  ·  ")
+                    cookSpan.setSpan(
+                        ForegroundColorSpan(Color.parseColor("#64748B")),
+                        sStart,
+                        cookSpan.length,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                    val mStart = cookSpan.length
+                    cookSpan.append(spec.cycleMoveText)
+                    cookSpan.setSpan(
+                        ForegroundColorSpan(Color.parseColor("#CBD5E1")),
+                        mStart,
+                        cookSpan.length,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+                val cycCookView = TextView(ctx).apply {
+                    text = cookSpan
+                    setTextSize(TypedValue.COMPLEX_UNIT_DIP, if (spec.cycleIsCompleted) 13f else 12f)
+                    setTypeface(null, Typeface.BOLD)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(dp(ctx, 8), dp(ctx, 4), dp(ctx, 8), dp(ctx, 4))
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = dp(ctx, 7).toFloat()
+                        setColor(Color.parseColor(if (spec.cycleHasCookWait) "#26F59E0B" else "#1F94A3B8"))
+                        setStroke(dp(ctx, 1), Color.parseColor(if (spec.cycleHasCookWait) "#66FBBF24" else "#4064748B"))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        topMargin = dp(ctx, 6)
+                    }
+                }
+                cycleBox.addView(cycCookView)
+            }
 
             // 3행: 처음 수락 합계 금액 vs 완료 합계 금액 불일치 시 강조 경고 스트립
             if (spec.cycleMismatchText.isNotBlank()) {

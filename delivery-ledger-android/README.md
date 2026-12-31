@@ -34,6 +34,12 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-31 #63] `v2.1.49` (`versionCode 63`) 사이클 완료 시 누적 조리대기 시간 계산·팝업·로그 표시
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,DeliveryEventPopup.kt,LocalAccessibilityService.kt,LocalLedgerDb.kt,MainActivity.kt}}`, `README.md`
+- **내용**:
+  - `RideStateBus`에 `cycleStartWaitCookSec`·`cycleLoggedCookWaitSec` 및 `recordPickupCookWaitForCycle()`을 추가해 사이클 시작~완료 구간의 누적 조리대기 시간(`cycleCookWaitSec`, 묶음·중간 픽업 합류·후속 콜 앵커링·수동 전환 포함)을 정확히 집계.
+  - `DeliveryEventPopup` 사이클 카드에 **`🍳 조리대기 X분 Y초 · 운행 X분 Y초`**(대기 0초 시 `🍳 조리대기 0초 (바로 픽업)`, 진행 중 누적 조리대기 포함) 스트립을 추가하고, 지연 배달료 업그레이드 팝업·`logCycleCompleted`·`LocalLedgerDb` `cook_wait_sec`·`로그` 탭 및 CSV 내보내기까지 일관 반영.
+
 ### [2026-12-31 #62] `v2.1.48` (`versionCode 62`) 휴식(`PAUSED`) 전환 시 퀵 오버레이·미니 HUD 자동 숨김 및 복귀 시 자동 재표시
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{QuickOverlayService.kt,RideTrackerService.kt,LocalAccessibilityService.kt,FloatingHudService.kt,MainActivity.kt}}`, `README.md`
 - **내용**:

@@ -5128,6 +5128,13 @@ function renderActivityLogs() {
       : `<span class="muted">-</span>`;
     if (item.category === "픽업" && cookSec > 0) {
       durCell += `<div style="font-size:11px;color:#fbbf24;margin-top:2px;">조리 ${fmtDurationHMS(cookSec)}</div>`;
+    } else if (item.category === "사이클") {
+      if (cookSec > 0) {
+        durCell += `<div style="font-size:11px;color:#fbbf24;margin-top:2px;">🍳 조리 ${fmtDurationHMS(cookSec)}</div>`;
+      }
+      if (item.start_clock && item.end_clock) {
+        durCell += `<div class="muted" style="font-size:11px;margin-top:2px;">${escapeHtml(item.start_clock)}~${escapeHtml(item.end_clock)}</div>`;
+      }
     } else if (item.start_clock && item.end_clock) {
       durCell += `<div class="muted" style="font-size:11px;margin-top:2px;">${escapeHtml(item.start_clock)}~${escapeHtml(item.end_clock)}</div>`;
     }

@@ -34,6 +34,13 @@ cargo run --release
 
 > 전체 서버 스택(`caddy`, `webmail`, `sendmail`, `dovecot`, `rspamd`, `http`, `rocky-dns`)의 통합 인수인계 기록은 `../webmail/README.md`를 함께 참고한다. 민감 정보(비밀번호, API 키, 토큰)는 이 문서에 절대 기록하지 않는다.
 
+### [2026-12-31 #37] 사이클 완료 누적 조리대기 시간 저장·표시 (`?v=20261231a`)
+- **변경 파일**: `src/db.rs`, `static/{index.html,app.js}`, `README.md`
+- **내용**:
+  - `insert_activity_log`의 동일 `event_key` 제자리 갱신(`UPDATE`) 시 `cook_wait_sec` 값도 유지·갱신되도록 보완.
+  - `📊 콜·사이클 분석` 테이블에서 `사이클` 행에 누적 조리대기(`cook_wait_sec > 0`)가 있을 때 소요시간 하단에 **`🍳 조리 X분 Y초`**와 시작~종료 시각을 함께 표시(21컬럼 CSV `조리대기(초)` 자동 반영).
+- **검증**: `node --check static/app.js`, `docker compose up -d --build delivery-earnings` (`cargo test --release` 통과), HTTPS 정적 번들 `?v=20261231a` 확인.
+
 ### [2026-12-29 #36] 콜·픽업·완료·사이클 전용 분석 개편 — 노이즈/`ok` 제거 및 금액·효율(원/km·시급) 집계 (`?v=20261229b`)
 - **변경 파일**: `src/{models.rs,db.rs,handlers.rs}`, `static/{index.html,app.js}`, `README.md`
 - **내용**:

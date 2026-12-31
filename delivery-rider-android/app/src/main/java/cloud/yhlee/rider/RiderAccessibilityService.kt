@@ -88,6 +88,7 @@ class RiderAccessibilityService : AccessibilityService() {
     private var lastDeliveryPopupCycleRemaining: Int = 0
     private var lastDeliveryPopupCycleDistKm: Double = -1.0
     private var lastDeliveryPopupCycleDurSec: Long = -1L
+    private var lastDeliveryPopupCycleCookWaitSec: Long = -1L
     private var lastDeliveryPopupCycleNextAnchored: Boolean = false
     private var lastDeliveryPopupCycleFeeWon: Int = 0
     private var lastDeliveryPopupCycleExpectedFeeWon: Int = 0
@@ -1613,6 +1614,9 @@ class RiderAccessibilityService : AccessibilityService() {
         orderDistanceKm: Double = -1.0,
         orderDurationSec: Long = -1L
     ) {
+        if (cookWaitSec > 0L) {
+            RiderRideStateBus.recordPickupCookWaitForCycle(cookWaitSec)
+        }
         val shown = DeliveryEventPopup.showPickupComplete(
             context = this,
             platformLabel = platformLabel,
@@ -1685,6 +1689,7 @@ class RiderAccessibilityService : AccessibilityService() {
             lastDeliveryPopupCycleRemaining = outcome.cycleRemaining
             lastDeliveryPopupCycleDistKm = outcome.cycleDistanceKm
             lastDeliveryPopupCycleDurSec = outcome.cycleDurationSec
+            lastDeliveryPopupCycleCookWaitSec = outcome.cycleCookWaitSec
             lastDeliveryPopupCycleNextAnchored = outcome.cycleNextAnchored
             val feeStatus = if (feeWon > 0) {
                 RiderRideStateBus.recordDeliveryFeeForCycle(feeWon, outcome.cycleCompleted, outcome.cycleSeq)
@@ -1716,6 +1721,7 @@ class RiderAccessibilityService : AccessibilityService() {
                 cycleRemaining = outcome.cycleRemaining,
                 cycleDistanceKm = outcome.cycleDistanceKm,
                 cycleDurationSec = outcome.cycleDurationSec,
+                cycleCookWaitSec = outcome.cycleCookWaitSec,
                 cycleNextAnchored = outcome.cycleNextAnchored,
                 cycleFeeWon = feeStatus.actualFeeWon,
                 cycleExpectedFeeWon = if (feeStatus.isMismatch) feeStatus.expectedFeeWon else 0,
@@ -1758,6 +1764,7 @@ class RiderAccessibilityService : AccessibilityService() {
                     cycleOrders = outcome.cycleOrders,
                     cycleDistanceKm = outcome.cycleDistanceKm,
                     cycleDurationSec = outcome.cycleDurationSec,
+                    cycleCookWaitSec = outcome.cycleCookWaitSec,
                     startClock = outcome.cycleStartClock,
                     nextAnchored = outcome.cycleNextAnchored,
                     cycleFeeWon = feeStatus.actualFeeWon,
@@ -1779,9 +1786,9 @@ class RiderAccessibilityService : AccessibilityService() {
                         append(" | tot=${String.format(Locale.US, "%.2f", outcome.batchDistanceKm)}km/${outcome.batchDurationSec}s(${outcome.batchOrders}건,final=${outcome.isBatchFinal})")
                     }
                     if (outcome.cycleCompleted && outcome.cycleOrders > 0) {
-                        append(" | cyc=#${outcome.cycleSeq}(${outcome.cycleOrders}건,${String.format(Locale.US, "%.2f", outcome.cycleDistanceKm.coerceAtLeast(0.0))}km/${outcome.cycleDurationSec}s,next=${outcome.cycleNextAnchored})")
+                        append(" | cyc=#${outcome.cycleSeq}(${outcome.cycleOrders}건,${String.format(Locale.US, "%.2f", outcome.cycleDistanceKm.coerceAtLeast(0.0))}km/${outcome.cycleDurationSec}s,cook=${outcome.cycleCookWaitSec}s,next=${outcome.cycleNextAnchored})")
                     } else if (outcome.cycleOrders > 0 && outcome.cycleRemaining > 0) {
-                        append(" | cyc=prog(${outcome.cycleOrders}/${outcome.cycleOrders + outcome.cycleRemaining},${String.format(Locale.US, "%.2f", outcome.cycleDistanceKm.coerceAtLeast(0.0))}km/${outcome.cycleDurationSec}s)")
+                        append(" | cyc=prog(${outcome.cycleOrders}/${outcome.cycleOrders + outcome.cycleRemaining},${String.format(Locale.US, "%.2f", outcome.cycleDistanceKm.coerceAtLeast(0.0))}km/${outcome.cycleDurationSec}s,cook=${outcome.cycleCookWaitSec}s)")
                     }
                 }
                 appendDump(applicationContext, "[$ts] [POPUP][웹] DELIVER $platformLabel | fee=${feeWon}원 | orders=${outcome.completedOrders}$distTag | store=$storeName | shown=$shown (${DeliveryEventPopup.lastShowDetail})\n")
@@ -1828,6 +1835,7 @@ class RiderAccessibilityService : AccessibilityService() {
                     cycleRemaining = lastDeliveryPopupCycleRemaining,
                     cycleDistanceKm = lastDeliveryPopupCycleDistKm,
                     cycleDurationSec = lastDeliveryPopupCycleDurSec,
+                    cycleCookWaitSec = lastDeliveryPopupCycleCookWaitSec,
                     cycleNextAnchored = lastDeliveryPopupCycleNextAnchored,
                     cycleFeeWon = feeStatus.actualFeeWon,
                     cycleExpectedFeeWon = if (feeStatus.isMismatch) feeStatus.expectedFeeWon else 0,
@@ -1854,6 +1862,7 @@ class RiderAccessibilityService : AccessibilityService() {
                         cycleOrders = lastDeliveryPopupCycleOrders,
                         cycleDistanceKm = lastDeliveryPopupCycleDistKm,
                         cycleDurationSec = lastDeliveryPopupCycleDurSec,
+                        cycleCookWaitSec = lastDeliveryPopupCycleCookWaitSec.coerceAtLeast(0L),
                         startClock = lastDeliveryPopupCycleStartClock,
                         nextAnchored = lastDeliveryPopupCycleNextAnchored,
                         cycleFeeWon = feeStatus.actualFeeWon,
@@ -1947,6 +1956,7 @@ class RiderAccessibilityService : AccessibilityService() {
                     cycleRemaining = lastDeliveryPopupCycleRemaining,
                     cycleDistanceKm = lastDeliveryPopupCycleDistKm,
                     cycleDurationSec = lastDeliveryPopupCycleDurSec,
+                    cycleCookWaitSec = lastDeliveryPopupCycleCookWaitSec,
                     cycleNextAnchored = lastDeliveryPopupCycleNextAnchored,
                     cycleFeeWon = feeStatus.actualFeeWon,
                     cycleExpectedFeeWon = if (feeStatus.isMismatch) feeStatus.expectedFeeWon else 0,
@@ -1973,6 +1983,7 @@ class RiderAccessibilityService : AccessibilityService() {
                         cycleOrders = lastDeliveryPopupCycleOrders,
                         cycleDistanceKm = lastDeliveryPopupCycleDistKm,
                         cycleDurationSec = lastDeliveryPopupCycleDurSec,
+                        cycleCookWaitSec = lastDeliveryPopupCycleCookWaitSec.coerceAtLeast(0L),
                         startClock = lastDeliveryPopupCycleStartClock,
                         nextAnchored = lastDeliveryPopupCycleNextAnchored,
                         cycleFeeWon = feeStatus.actualFeeWon,
@@ -2349,6 +2360,7 @@ class RiderAccessibilityService : AccessibilityService() {
         cycleOrders: Int,
         cycleDistanceKm: Double,
         cycleDurationSec: Long,
+        cycleCookWaitSec: Long = 0L,
         startClock: String,
         nextAnchored: Boolean,
         cycleFeeWon: Int = 0,
@@ -2363,9 +2375,11 @@ class RiderAccessibilityService : AccessibilityService() {
         val kmText = String.format(Locale.US, "%.1fkm", kmSafe)
         val durSec = cycleDurationSec.coerceAtLeast(0L)
         val durText = formatDurCompact(durSec)
+        val cookSec = cycleCookWaitSec.coerceAtLeast(0L)
+        val cookTag = if (cookSec > 0L) " · 조리 ${formatDurCompact(cookSec)}" else ""
         val feeTag = if (cycleFeeWon > 0) " · 합계 ${String.format(Locale.KOREA, "%,d", cycleFeeWon)}원" else ""
         val nextTag = if (nextAnchored) " · 후속 콜 시작" else ""
-        val msg = "$platformLabel: 사이클 #$cycleSeq 완료 (${cycleOrders}건)$feeTag · $fromClock~$endClock · $kmText · $durText$nextTag"
+        val msg = "$platformLabel: 사이클 #$cycleSeq 완료 (${cycleOrders}건)$feeTag · $fromClock~$endClock · $kmText · $durText$cookTag$nextTag"
         val cycKey = eventKey.ifBlank { "cycle|${LocalDate.now()}|$cycleSeq" }
         executor.execute {
             runCatching {
@@ -2384,6 +2398,7 @@ class RiderAccessibilityService : AccessibilityService() {
                     nextAnchored = nextAnchored,
                     feeWon = cycleFeeWon.coerceAtLeast(0),
                     expectedFeeWon = expectedFeeWon.coerceAtLeast(0),
+                    cookWaitSec = cookSec,
                     eventKey = cycKey
                 )
                 dispatchActivityLogToWeb(
@@ -2401,6 +2416,7 @@ class RiderAccessibilityService : AccessibilityService() {
                     nextAnchored = nextAnchored,
                     feeWon = cycleFeeWon.coerceAtLeast(0),
                     expectedFeeWon = expectedFeeWon.coerceAtLeast(0),
+                    cookWaitSec = cookSec,
                     eventKey = cycKey
                 )
             }
@@ -2784,6 +2800,7 @@ class RiderAccessibilityService : AccessibilityService() {
                             cycleRemaining = lastDeliveryPopupCycleRemaining,
                             cycleDistanceKm = lastDeliveryPopupCycleDistKm,
                             cycleDurationSec = lastDeliveryPopupCycleDurSec,
+                            cycleCookWaitSec = lastDeliveryPopupCycleCookWaitSec,
                             cycleNextAnchored = lastDeliveryPopupCycleNextAnchored,
                             cycleFeeWon = feeStatus.actualFeeWon,
                             cycleExpectedFeeWon = if (feeStatus.isMismatch) feeStatus.expectedFeeWon else 0,
@@ -2810,6 +2827,7 @@ class RiderAccessibilityService : AccessibilityService() {
                                 cycleOrders = lastDeliveryPopupCycleOrders,
                                 cycleDistanceKm = lastDeliveryPopupCycleDistKm,
                                 cycleDurationSec = lastDeliveryPopupCycleDurSec,
+                                cycleCookWaitSec = lastDeliveryPopupCycleCookWaitSec.coerceAtLeast(0L),
                                 startClock = lastDeliveryPopupCycleStartClock,
                                 nextAnchored = lastDeliveryPopupCycleNextAnchored,
                                 cycleFeeWon = feeStatus.actualFeeWon,

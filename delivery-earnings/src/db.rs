@@ -2180,11 +2180,12 @@ impl Database {
                     "UPDATE activity_logs
                      SET fee_won = CASE WHEN ?1 > 0 THEN ?1 ELSE fee_won END,
                          expected_fee_won = CASE WHEN ?2 > 0 THEN ?2 ELSE expected_fee_won END,
-                         message = CASE WHEN ?3 != '' THEN ?3 ELSE message END,
-                         store_name = CASE WHEN ?4 != '' THEN ?4 ELSE store_name END,
-                         order_code = CASE WHEN ?5 != '' THEN ?5 ELSE order_code END
-                     WHERE id = ?6 AND user_id = ?7",
-                    params![fee_won, expected_fee_won, &message, &store_name, &order_code, eid, user_id],
+                         cook_wait_sec = CASE WHEN ?3 > 0 THEN ?3 ELSE cook_wait_sec END,
+                         message = CASE WHEN ?4 != '' THEN ?4 ELSE message END,
+                         store_name = CASE WHEN ?5 != '' THEN ?5 ELSE store_name END,
+                         order_code = CASE WHEN ?6 != '' THEN ?6 ELSE order_code END
+                     WHERE id = ?7 AND user_id = ?8",
+                    params![fee_won, expected_fee_won, cook_wait_sec, &message, &store_name, &order_code, eid, user_id],
                 )?;
                 let updated = query_activity_log_by_id(&conn, eid)?;
                 return Ok((Some(updated), false));
