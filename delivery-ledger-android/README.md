@@ -34,6 +34,13 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2026-12-31 #64] `v2.1.50` (`versionCode 64`) 연속 후속콜 뒤 지도 복귀 시 배달료·사이클 합계 뻥튀기 및 다중 운행 사이클 키 충돌 수정
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/LocalAccessibilityService.kt}`, `README.md`
+- **원인**: 연속 후속콜을 수행하는 동안 대기 지도 화면을 거치지 않아 `lastCoupangTodayMapPay` / `lastBaeminTodayMapPay` 기준값이 오래된 상태로 남고, 마지막 건 완료 후 지도로 복귀할 때 지도 증가분(`pay - prevSameDayPay`)에 이전 완료 배너 건들의 금액이 통째로 합산되어 단일 배달료·사이클 합계가 크게 부풀려짐. 또한 같은 날 오전/오후 2회 이상 운행 시 `event_key`(`cycle|날짜|순번`)가 충돌해 이전 세션 사이클 행이 덮어써짐.
+- **내용**:
+  - 플랫폼별 지도 기준선 이후 배너 집계 누적액(`coupangKnownFeeSumSinceMap`·`baeminKnownFeeSumSinceMap`)과 미확정 건수(`*UnpricedSinceMap`)를 추적해 `pay - (prevSameDayPay + knownSinceMap)` 순수 차액만 계산하고, 미확정 1건 이하·`1,000~25,000원` 범위일 때만 지도 차액을 단건 배달료로 반영(배민 앱 재시작 직후 구 기준선 보호 포함).
+  - `cycle`·`deliver`·`mismatch` `event_key`에 운행 시작시각(`startedAtText`)을 포함해 하루 다중 운행 세션 간 덮어쓰기 차단.
+
 ### [2026-12-31 #63] `v2.1.49` (`versionCode 63`) 사이클 완료 시 누적 조리대기 시간 계산·팝업·로그 표시
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,DeliveryEventPopup.kt,LocalAccessibilityService.kt,LocalLedgerDb.kt,MainActivity.kt}}`, `README.md`
 - **내용**:

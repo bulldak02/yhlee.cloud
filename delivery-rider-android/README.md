@@ -36,6 +36,10 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2026-12-31 #68] `v1.7.51` (`versionCode 70`) 연속 후속콜 뒤 지도 복귀 시 배달료·사이클 합계 뻥튀기 및 다중 운행 사이클 키 충돌 수정
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/RiderAccessibilityService.kt}`, `README.md`
+- **내용**: `delivery-ledger-android` `v2.1.50`과 동일 패리티로 지도 기준선 이후 완료 배너 누적액 차감(`pay - (prevSameDayPay + knownSinceMap)`), 미확정 1건 이하·`1,000~25,000원` 상한 적용, 배민 재시작 기준선 보호, 그리고 `event_key` 운행 세션 시작시각 포함으로 하루 다중 운행 덮어쓰기 방지.
+
 ### [2026-12-31 #67] `v1.7.50` (`versionCode 69`) 사이클 완료 시 누적 조리대기 시간 계산·팝업·로그·웹 동기화
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,DeliveryEventPopup.kt,RiderAccessibilityService.kt,QueueDbHelper.kt,MainActivity.kt}}`, `README.md`
 - **내용**: `delivery-ledger-android` `v2.1.49`와 동일 패리티로 사이클 구간 누적 조리대기 시간(`cycleCookWaitSec`)을 계산해 완료 팝업(`🍳 조리대기 X분 Y초 · 운행 X분 Y초`)·지연 배달료 업그레이드 팝업·앱 `콜·사이클 분석` 로그 및 웹훅(`/api/webhook/activity-logs` `cook_wait_sec`)에 자동 반영.

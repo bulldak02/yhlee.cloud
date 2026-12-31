@@ -101,6 +101,8 @@ class LocalAccessibilityService : AccessibilityService() {
     private var cachedOfferPrevOrderCode: String = ""
     private var lastCoupangTodayMapDate: String = ""
     private var lastCoupangTodayMapPay: Int = 0
+    private var coupangKnownFeeSumSinceMap: Int = 0
+    private var coupangUnpricedSinceMap: Int = 0
     private var lastWaitingDiagDumpAtMs: Long = 0L
     private var lastParsedDiagDumpSig: String = ""
     private var lastParsedDiagDumpAtMs: Long = 0L
@@ -109,6 +111,9 @@ class LocalAccessibilityService : AccessibilityService() {
     private var fastEarningsRetryUntilMs: Long = 0L
     private var lastBaeminTodayMapDate: String = ""
     private var lastBaeminTodayMapPay: Int = 0
+    private var baeminMapBaselineFresh: Boolean = false
+    private var baeminKnownFeeSumSinceMap: Int = 0
+    private var baeminUnpricedSinceMap: Int = 0
     private var lastBaeminLiveDate: String = ""
     private var lastBaeminLiveCount: Int = 0
     private var lastBaeminLivePay: Int = 0
@@ -1544,7 +1549,8 @@ class LocalAccessibilityService : AccessibilityService() {
                 platformLabel = label,
                 feeWon = if (shouldCountDelivered) mapFeeDelta else 0,
                 storeName = lastSeenStoreName,
-                completionKey = fallbackKey
+                completionKey = fallbackKey,
+                feeFromMapDelta = shouldCountDelivered && mapFeeDelta > 0
             )
             if (outcome.changed) {
                 lastSeenStoreName = ""
@@ -1708,6 +1714,46 @@ class LocalAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun recordDeliveryForMapBaseline(
+        platformLabel: String,
+        feeWon: Int,
+        isUpgrade: Boolean,
+        feeFromMapDelta: Boolean
+    ) {
+        if (feeFromMapDelta) return
+        val addFee = feeWon.coerceAtLeast(0)
+        when (platformLabel) {
+            "쿠팡" -> {
+                if (isUpgrade) {
+                    if (addFee > 0) {
+                        coupangKnownFeeSumSinceMap += addFee
+                        coupangUnpricedSinceMap = (coupangUnpricedSinceMap - 1).coerceAtLeast(0)
+                    }
+                } else {
+                    if (addFee > 0) {
+                        coupangKnownFeeSumSinceMap += addFee
+                    } else {
+                        coupangUnpricedSinceMap += 1
+                    }
+                }
+            }
+            "배민" -> {
+                if (isUpgrade) {
+                    if (addFee > 0) {
+                        baeminKnownFeeSumSinceMap += addFee
+                        baeminUnpricedSinceMap = (baeminUnpricedSinceMap - 1).coerceAtLeast(0)
+                    }
+                } else {
+                    if (addFee > 0) {
+                        baeminKnownFeeSumSinceMap += addFee
+                    } else {
+                        baeminUnpricedSinceMap += 1
+                    }
+                }
+            }
+        }
+    }
+
     private fun handleEventPopupForOutcome(
         outcome: PhaseHintOutcome,
         platformLabel: String,
@@ -1715,11 +1761,13 @@ class LocalAccessibilityService : AccessibilityService() {
         storeName: String = "",
         completionKey: String = "",
         isCompletionBanner: Boolean = false,
-        cookWaitOverrideSec: Long = -1L
+        cookWaitOverrideSec: Long = -1L,
+        feeFromMapDelta: Boolean = false
     ) {
         val now = System.currentTimeMillis()
         // 배달 완료가 최우선! (완료 이벤트와 픽업 이벤트가 같은 프레임에 와도 완료만 표시)
         if (outcome.delivered) {
+            recordDeliveryForMapBaseline(platformLabel, feeWon, isUpgrade = false, feeFromMapDelta = feeFromMapDelta)
             lastDeliveryPopupAtMs = now
             lastDeliveryPopupHadFee = feeWon > 0
             lastDeliveryPopupPlatform = platformLabel
@@ -1784,6 +1832,7 @@ class LocalAccessibilityService : AccessibilityService() {
                 logCycleFeeMismatch(platformLabel, outcome.cycleSeq, outcome.cycleOrders, feeStatus.expectedFeeWon, feeStatus.actualFeeWon)
             }
             val todayIso = LocalDate.now().toString()
+            val sessionTag = RideStateBus.snapshot().startedAtText.ifBlank { outcome.cycleStartClock.ifBlank { "s" } }
             val deliverDistKm = if (outcome.orderCode.isNotBlank() && outcome.orderDistanceKm >= 0.0) {
                 outcome.orderDistanceKm
             } else {
@@ -1794,7 +1843,7 @@ class LocalAccessibilityService : AccessibilityService() {
             } else {
                 outcome.legDurationSec.coerceAtLeast(0L)
             }
-            val deliverKey = "deliver|$todayIso|$platformLabel|${outcome.orderCode.ifBlank { "ord${outcome.completedOrders}" }}"
+            val deliverKey = "deliver|$todayIso|$platformLabel|${outcome.orderCode.ifBlank { "${sessionTag}_ord${outcome.completedOrders}" }}"
             lastDeliveryPopupDeliverEventKey = deliverKey
             lastDeliveryPopupDeliverDistKm = deliverDistKm
             lastDeliveryPopupDeliverDurSec = deliverDurSec
@@ -1809,7 +1858,7 @@ class LocalAccessibilityService : AccessibilityService() {
                 eventKey = deliverKey
             )
             if (outcome.cycleCompleted && outcome.cycleOrders > 0) {
-                val cycKey = "cycle|$todayIso|${outcome.cycleSeq}"
+                val cycKey = "cycle|$todayIso|$sessionTag|${outcome.cycleSeq}"
                 lastDeliveryPopupCycleEventKey = cycKey
                 logCycleCompleted(
                     platformLabel = platformLabel,
@@ -1858,6 +1907,7 @@ class LocalAccessibilityService : AccessibilityService() {
             if (canUpgrade) {
                 lastDeliveryPopupHadFee = true
                 lastDeliveryPopupFeeSig = feeSig
+                recordDeliveryForMapBaseline(platformLabel, feeWon, isUpgrade = true, feeFromMapDelta = false)
                 val feeStatus = RideStateBus.recordDeliveryFeeForCycle(
                     feeWon = feeWon,
                     isCompletedCycle = lastDeliveryPopupCycleCompleted,
@@ -1961,12 +2011,32 @@ class LocalAccessibilityService : AccessibilityService() {
         val pay = COUPANG_MAP_WON_REGEX.find(payLine)?.groupValues?.get(1)?.replace(",", "")?.toIntOrNull() ?: return
         if (pay <= 0) return
         val todayStr = LocalDate.now().toString()
-        val prevSameDayPay = if (lastCoupangTodayMapDate == todayStr) lastCoupangTodayMapPay else 0
-        if (lastCoupangTodayMapDate != todayStr || lastCoupangTodayMapPay != pay) {
+        val sameDay = lastCoupangTodayMapDate == todayStr
+        val prevSameDayPay = if (sameDay) lastCoupangTodayMapPay else 0
+        val knownSinceMap = if (sameDay) coupangKnownFeeSumSinceMap else 0
+        val unpricedSinceMap = if (sameDay) coupangUnpricedSinceMap else 0
+        if (!sameDay || lastCoupangTodayMapPay != pay) {
             lastCoupangTodayMapDate = todayStr
             lastCoupangTodayMapPay = pay
-            val delta = pay - prevSameDayPay
-            if (prevSameDayPay > 0 && delta in 1_000..50_000) {
+            if (!sameDay) {
+                coupangKnownFeeSumSinceMap = 0
+                coupangUnpricedSinceMap = 0
+                return
+            }
+            // 이전 지도 확인 이후 완료 배너로 이미 집계된 금액(knownSinceMap)을 차감해야
+            // 연속 후속콜 뒤에 지도로 복귀했을 때 이전 건들 합계가 마지막 1건 금액으로 잘못 합산되지 않는다.
+            val adjustedBaseline = prevSameDayPay + knownSinceMap
+            val delta = pay - adjustedBaseline
+            if (delta < 0) {
+                coupangKnownFeeSumSinceMap = (-delta).coerceAtMost(knownSinceMap)
+                return
+            }
+            coupangKnownFeeSumSinceMap = 0
+            coupangUnpricedSinceMap = 0
+            val canUseAsSingleFee = prevSameDayPay > 0 &&
+                unpricedSinceMap <= 1 &&
+                delta in 1_000..25_000
+            if (canUseAsSingleFee) {
                 lastMapPayDeltaWon = delta
                 lastMapPayDeltaAtMs = nowMs
                 lastMapPayDeltaPlatform = "쿠팡"
@@ -1975,8 +2045,7 @@ class LocalAccessibilityService : AccessibilityService() {
                 !lastDeliveryPopupHadFee &&
                 lastDeliveryPopupPlatform == "쿠팡" &&
                 (nowMs - lastDeliveryPopupAtMs) <= 15_000L &&
-                prevSameDayPay > 0 &&
-                delta in 1_000..50_000
+                canUseAsSingleFee
             ) {
                 lastDeliveryPopupHadFee = true
                 val feeStatus = RideStateBus.recordDeliveryFeeForCycle(
@@ -2213,6 +2282,7 @@ class LocalAccessibilityService : AccessibilityService() {
         val expStr = String.format(Locale.KOREA, "%,d", expectedWon)
         val actStr = String.format(Locale.KOREA, "%,d", actualWon)
         val msg = "$platformLabel: 🚨 사이클 #$cycleSeq (${cycleOrders}건) 금액 차이 ${sign}${diffStr}원 (제시 ${expStr}원 → 실정산 ${actStr}원)"
+        val sessionTag = RideStateBus.snapshot().startedAtText.ifBlank { "s" }
         executor.execute {
             runCatching {
                 LocalLedgerDb(applicationContext).addLog(
@@ -2224,7 +2294,7 @@ class LocalAccessibilityService : AccessibilityService() {
                     cycleOrders = cycleOrders,
                     feeWon = actualWon,
                     expectedFeeWon = expectedWon,
-                    eventKey = "mismatch|${LocalDate.now()}|$cycleSeq"
+                    eventKey = "mismatch|${LocalDate.now()}|$sessionTag|$cycleSeq"
                 )
             }
         }
@@ -2391,7 +2461,7 @@ class LocalAccessibilityService : AccessibilityService() {
                     feeWon = cycleFeeWon.coerceAtLeast(0),
                     expectedFeeWon = expectedFeeWon.coerceAtLeast(0),
                     cookWaitSec = cookSec,
-                    eventKey = eventKey.ifBlank { "cycle|${LocalDate.now()}|$cycleSeq" }
+                    eventKey = eventKey.ifBlank { "cycle|${LocalDate.now()}|$fromClock|$cycleSeq" }
                 )
             }
         }
@@ -2604,8 +2674,13 @@ class LocalAccessibilityService : AccessibilityService() {
             val pay = WON_REGEX.find(line)?.groupValues?.get(1)?.replace(",", "")?.toIntOrNull()
             if (pay != null && pay > 0) {
                 val todayStr = baeminBusinessDate().toString()
-                val prevSameDayPay = if (lastBaeminTodayMapDate == todayStr) lastBaeminTodayMapPay else 0
-                if (lastBaeminTodayMapDate != todayStr || lastBaeminTodayMapPay != pay) {
+                val sameDay = lastBaeminTodayMapDate == todayStr
+                val wasBaselineFresh = baeminMapBaselineFresh && sameDay
+                val prevSameDayPay = if (wasBaselineFresh) lastBaeminTodayMapPay else 0
+                val knownSinceMap = if (wasBaselineFresh) baeminKnownFeeSumSinceMap else 0
+                val unpricedSinceMap = if (wasBaselineFresh) baeminUnpricedSinceMap else 0
+                baeminMapBaselineFresh = true
+                if (!sameDay || lastBaeminTodayMapPay != pay) {
                     lastBaeminTodayMapDate = todayStr
                     lastBaeminTodayMapPay = pay
                     getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -2613,9 +2688,25 @@ class LocalAccessibilityService : AccessibilityService() {
                         .putString(KEY_BAEMIN_MAP_DATE, todayStr)
                         .putInt(KEY_BAEMIN_MAP_PAY, pay)
                         .apply()
-                    // 배달 완료 직후 배민 완료 배너를 못 읽고 지도로 복귀한 경우 오늘 수입 증가분으로 배달료 팝업 보강
-                    val delta = pay - prevSameDayPay
-                    if (prevSameDayPay > 0 && delta in 1_000..50_000) {
+                    // 배달 완료 직후 배민 완료 배너를 못 읽고 지도로 복귀한 경우, 이미 배너로 집계된 금액을 차감한 순수 증가분만 보강
+                    val adjustedBaseline = prevSameDayPay + knownSinceMap
+                    val delta = if (wasBaselineFresh) pay - adjustedBaseline else 0
+                    val canUseAsSingleFee: Boolean
+                    if (!wasBaselineFresh) {
+                        baeminKnownFeeSumSinceMap = 0
+                        baeminUnpricedSinceMap = 0
+                        canUseAsSingleFee = false
+                    } else if (delta < 0) {
+                        baeminKnownFeeSumSinceMap = (-delta).coerceAtMost(knownSinceMap)
+                        canUseAsSingleFee = false
+                    } else {
+                        baeminKnownFeeSumSinceMap = 0
+                        baeminUnpricedSinceMap = 0
+                        canUseAsSingleFee = prevSameDayPay > 0 &&
+                            unpricedSinceMap <= 1 &&
+                            delta in 1_000..25_000
+                    }
+                    if (canUseAsSingleFee) {
                         lastMapPayDeltaWon = delta
                         lastMapPayDeltaAtMs = nowMs
                         lastMapPayDeltaPlatform = "배민"
@@ -2624,8 +2715,7 @@ class LocalAccessibilityService : AccessibilityService() {
                         !lastDeliveryPopupHadFee &&
                         lastDeliveryPopupPlatform == "배민" &&
                         (nowMs - lastDeliveryPopupAtMs) <= 15_000L &&
-                        prevSameDayPay > 0 &&
-                        delta in 1_000..50_000
+                        canUseAsSingleFee
                     ) {
                         lastDeliveryPopupHadFee = true
                         val feeStatus = RideStateBus.recordDeliveryFeeForCycle(

@@ -181,6 +181,14 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2026-12-31 #148] 연속 후속콜 뒤 지도 복귀 시 배달료·사이클 합계 과다 집계 및 다중 운행 `event_key` 충돌 수정 (`v2.1.50` · `v1.7.51`)
+- **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/LocalAccessibilityService.kt},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/RiderAccessibilityService.kt},README.md}`, `webmail/README.md`
+- **원인**: 연속 후속콜을 수행하는 동안 대기 지도 화면을 거치지 않아 `lastCoupangTodayMapPay` / `lastBaeminTodayMapPay` 기준값이 오래된 상태로 남아, 이후 지도로 복귀할 때 지도 증가분(`pay - prevSameDayPay`)에 이미 배너로 집계된 직전 N건 금액이 통째로 합산되어 단건 배달료 및 사이클 합계가 크게 부풀려지는 버그 확인. 추가로 하루 다중 운행 시 `event_key`(`cycle|날짜|순번`) 충돌로 이전 세션 사이클 행이 덮어써지는 문제도 함께 발견.
+- **조치 내용**:
+  - 양쪽 앱에 `recordDeliveryForMapBaseline()`(`*KnownFeeSumSinceMap`, `*UnpricedSinceMap`)을 도입해 지도 기준선 대비 배너 기집계 합계를 차감한 순수 증가분만 계산하고(부분 갱신 시 잔액 보존), 미확정 1건 이하·`1,000~25,000원` 범위일 때만 지도 차액을 단건 배달료로 반영(배민 재시작 구 기준선 차단 포함).
+  - `cycle`·`deliver`·`mismatch` `event_key`에 운행 시작시각(`startedAtText`)을 포함해 같은 날 오전/오후 운행 간 충돌 제거.
+- **검증**: 웹 DB 오집계 2건(단건·사이클 합계) 정정, OPSEC 점검 후 `main` 푸시 및 GitHub Actions 양쪽 서명 APK(`v2.1.50` code 64 / `v1.7.51` code 70) 빌드·게시·DEX 검증.
+
 ### [2026-12-31 #147] `YhTube` 음영지역/VPN 전환 DNS 오류(`Unable to resolve host`) 자동 복구·90초 버퍼링 및 한국어 설명/추천제목 보완 (`v1.0.8`)
 - **변경 파일**: `tube-player-android/app/{build.gradle.kts,src/main/java/cloud/yhlee/tube/{data/{NewPipeDownloader.kt,YouTubeRepository.kt},player/{PlaybackController.kt,TubePlaybackService.kt}}}`, `webmail/README.md`
 - **원인**: 이동 중 엘리베이터·지하·LTE/VPN 일시 단절로 `UnknownHostException(Unable to resolve host "www.youtube.com")`이 발생하면 `loadAndPrepare()`가 재시도 없이 즉시 실패 상태에 멈춰 신호 복구 후에도 수동 `다시 시도`가 필요했음. 또한 `next(hl=ko)`가 무작위 추천 목록을 반환해 일부 한국 채널 추천 영상이 영어로 남거나 본문 설명이 영어 자동번역으로 노출됨.
