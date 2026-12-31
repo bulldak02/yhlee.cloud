@@ -181,6 +181,15 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2026-12-31 #147] `YhTube` 음영지역/VPN 전환 DNS 오류(`Unable to resolve host`) 자동 복구·90초 버퍼링 및 한국어 설명/추천제목 보완 (`v1.0.8`)
+- **변경 파일**: `tube-player-android/app/{build.gradle.kts,src/main/java/cloud/yhlee/tube/{data/{NewPipeDownloader.kt,YouTubeRepository.kt},player/{PlaybackController.kt,TubePlaybackService.kt}}}`, `webmail/README.md`
+- **원인**: 이동 중 엘리베이터·지하·LTE/VPN 일시 단절로 `UnknownHostException(Unable to resolve host "www.youtube.com")`이 발생하면 `loadAndPrepare()`가 재시도 없이 즉시 실패 상태에 멈춰 신호 복구 후에도 수동 `다시 시도`가 필요했음. 또한 `next(hl=ko)`가 무작위 추천 목록을 반환해 일부 한국 채널 추천 영상이 영어로 남거나 본문 설명이 영어 자동번역으로 노출됨.
+- **조치 내용**:
+  - `TubePlaybackService.kt`: `DefaultLoadControl` 버퍼를 `30초~90초`로 확장(초기 재생 1초 유지)해 오디오 전용 기준 90초 음영지역을 끊김 없이 통과.
+  - `PlaybackController.kt`: `loadAndPrepare()`에 일시 DNS/네트워크 오류 3회 자동 백오프 재시도(`1.2s/2.5s/4.5s`) 추가 및 `ConnectivityManager.registerDefaultNetworkCallback` + VPN 무음 복구 6초 주기 폴백으로 네트워크 복구 즉시 중단 위치에서 자동 이어재생.
+  - `NewPipeDownloader.kt`·`YouTubeRepository.kt`: `ConsistentIpFamilyDns` 1회 350ms DNS 재시도 추가, `next(hl=ko)`에서 한국어 원본 설명(`attributedDescription`) 수집·적용, 누락된 한국 채널 추천 영상의 원본 제목을 경량 병렬 `oEmbed`(최대 1.8초 제한)로 보완.
+- **검증**: OPSEC 점검 후 `main` 푸시, GitHub Actions `yhtube-v1.0.8.apk` (code 9) 서명 빌드·릴리즈 게시 및 `tube.yhlee.cloud` 자동 반영 확인.
+
 ### [2026-12-31 #146] 사이클 완료 시 누적 조리대기 시간 계산·팝업·앱/웹 분석 로그 표시 (`v2.1.49` · `v1.7.50` · `?v=20261231a`)
 - **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,DeliveryEventPopup.kt,LocalAccessibilityService.kt,LocalLedgerDb.kt,MainActivity.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,DeliveryEventPopup.kt,RiderAccessibilityService.kt,QueueDbHelper.kt,MainActivity.kt}},README.md}`, `delivery-earnings/{src/db.rs,static/{index.html,app.js},README.md}`, `webmail/README.md`
 - **내용**:

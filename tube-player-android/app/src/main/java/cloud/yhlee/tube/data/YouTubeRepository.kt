@@ -17,6 +17,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.schabi.newpipe.extractor.Image
 import org.schabi.newpipe.extractor.InfoItem
 import org.schabi.newpipe.extractor.Page
@@ -294,20 +295,57 @@ class YouTubeRepository {
                     .thenBy { it.displayName }
             )
 
-        val related = info.relatedItems.orEmpty()
+        val rawRelated = info.relatedItems.orEmpty()
             .filterIsInstance<StreamInfoItem>()
             .mapNotNull { it.toVideoItem() }
+
+        // If a Korean creator's related video missed the randomized parallel `next(hl=ko)`
+        // response and came back with an auto-translated English title, restore its original
+        // title via lightweight parallel oEmbed (bounded to 1.8s so loading is never delayed).
+        val missedKoreanRelated = rawRelated.filter { item ->
+            item.videoId.length == 11 &&
+                NewPipeDownloader.getKoreanTitle(item.videoId) == null &&
+                HANGUL_REGEX.containsMatchIn(item.uploaderName) &&
+                !HANGUL_REGEX.containsMatchIn(item.title)
+        }.take(6)
+
+        val oEmbedFixedTitles: Map<String, String> = if (missedKoreanRelated.isNotEmpty()) {
+            withTimeoutOrNull(1_800L) {
+                coroutineScope {
+                    missedKoreanRelated.map { item ->
+                        async {
+                            NewPipeDownloader.fetchOriginalTitleViaOEmbed(item.videoId)
+                                ?.let { item.videoId to it }
+                        }
+                    }.awaitAll().filterNotNull().toMap()
+                }
+            }.orEmpty()
+        } else {
+            emptyMap()
+        }
+
+        val related = if (oEmbedFixedTitles.isEmpty()) {
+            rawRelated
+        } else {
+            rawRelated.map { item ->
+                val fixed = oEmbedFixedTitles[item.videoId]
+                if (!fixed.isNullOrBlank()) item.copy(title = fixed) else item
+            }
+        }
 
         val resolvedVideoId = info.id.orEmpty().ifBlank { extractVideoId(canonicalUrl).orEmpty() }
         val localizedTitle = NewPipeDownloader.getKoreanTitle(resolvedVideoId)
             ?.takeIf { it.isNotBlank() }
             ?: info.name.orEmpty()
+        val localizedDesc = NewPipeDownloader.getKoreanDescription(resolvedVideoId)
+            ?.takeIf { it.isNotBlank() }
+            ?: info.description?.content.orEmpty()
 
         val details = VideoDetails(
             videoId = resolvedVideoId,
             url = info.url.orEmpty().ifBlank { canonicalUrl },
             title = localizedTitle,
-            description = cleanDescription(info.description?.content.orEmpty()),
+            description = cleanDescription(localizedDesc),
             uploaderName = info.uploaderName.orEmpty(),
             uploaderUrl = info.uploaderUrl.orEmpty(),
             uploaderAvatar = bestImageUrl(info.uploaderAvatars),
@@ -548,6 +586,7 @@ class YouTubeRepository {
 
     companion object {
         private const val DETAILS_CACHE_TTL_MS = 15 * 60 * 1000L
+        private val HANGUL_REGEX = Regex("[\\uAC00-\\uD7A3]")
         private val URL_REGEX = Pattern.compile(
             "(https?://(?:www\\.|m\\.|music\\.)?(?:youtube\\.com|youtu\\.be)/[^\\s\"'<>]+)",
             Pattern.CASE_INSENSITIVE

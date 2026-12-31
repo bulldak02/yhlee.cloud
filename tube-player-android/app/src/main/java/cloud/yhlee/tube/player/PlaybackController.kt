@@ -3,9 +3,17 @@ package cloud.yhlee.tube.player
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -118,10 +126,93 @@ object PlaybackController {
     private var recoveryAttempt = 0
     private var currentTransport = PlaybackTransport.DASH
     private var healthyPlaybackSinceMs = 0L
+    private var networkCallbackRegistered = false
+    private var waitingForNetworkRecovery = false
+    private var pendingNetworkRecoveryVideo: VideoItem? = null
+    private var pendingNetworkRecoveryPosMs = 0L
+    private var lastNetworkAutoRetryAtMs = 0L
+    private var networkRecoveryArmedAtMs = 0L
 
     fun init(context: Context) {
         appContext = context.applicationContext
+        registerNetworkCallbackIfNeeded()
         ensureServiceConnected()
+    }
+
+    private fun registerNetworkCallbackIfNeeded() {
+        if (networkCallbackRegistered) return
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        runCatching {
+            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    scope.launch {
+                        onNetworkBecameAvailable()
+                    }
+                }
+
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                    ) {
+                        scope.launch {
+                            onNetworkBecameAvailable()
+                        }
+                    }
+                }
+            })
+            networkCallbackRegistered = true
+        }
+    }
+
+    private fun isNetworkCurrentlyAvailable(): Boolean {
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+        val active = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(active) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private fun onNetworkBecameAvailable() {
+        if (!waitingForNetworkRecovery) return
+        val video = pendingNetworkRecoveryVideo ?: _uiState.value.currentVideo ?: return
+        val now = System.currentTimeMillis()
+        if (now - lastNetworkAutoRetryAtMs < 2_500L) return
+        lastNetworkAutoRetryAtMs = now
+        waitingForNetworkRecovery = false
+        val resumePos = pendingNetworkRecoveryPosMs.coerceAtLeast(_uiState.value.positionMs).coerceAtLeast(0L)
+        recoveryJob?.cancel()
+        recoveryJob = scope.launch {
+            // Brief settle delay so Android/VPN DNS finishes switching cleanly
+            delay(700L)
+            NewPipeDownloader.evictIdleConnections()
+            recoveryAttempt = 0
+            _uiState.update { it.copy(isLoading = true, errorMessage = null, positionMs = resumePos) }
+            runWithServiceReady {
+                loadAndPrepare(
+                    item = video,
+                    explicitStartPositionMs = resumePos,
+                    forceRefresh = true,
+                    transport = currentTransport
+                )
+            }
+        }
+    }
+
+    private fun armNetworkRecovery(video: VideoItem, resumePosMs: Long) {
+        waitingForNetworkRecovery = true
+        pendingNetworkRecoveryVideo = video
+        pendingNetworkRecoveryPosMs = resumePosMs.coerceAtLeast(0L)
+        val now = System.currentTimeMillis()
+        lastNetworkAutoRetryAtMs = now
+        if (networkRecoveryArmedAtMs == 0L) {
+            networkRecoveryArmedAtMs = now
+        }
+    }
+
+    private fun clearNetworkRecovery() {
+        waitingForNetworkRecovery = false
+        pendingNetworkRecoveryVideo = null
+        pendingNetworkRecoveryPosMs = 0L
+        networkRecoveryArmedAtMs = 0L
     }
 
     fun ensureServiceConnected() {
@@ -342,12 +433,22 @@ object PlaybackController {
                 return
             }
 
+            val isNetworkDrop = httpCode == null && isTransientNetworkError(error)
+            if (isNetworkDrop && currentVideo != null) {
+                val resumePos = (_playerInstance.value?.currentPosition ?: state.positionMs).coerceAtLeast(0L)
+                armNetworkRecovery(currentVideo, resumePos)
+            }
+
             _uiState.update {
                 it.copy(
                     isLoading = false,
                     isBuffering = false,
                     isPlaying = false,
-                    errorMessage = formatPlaybackErrorMessage(error, httpCode)
+                    errorMessage = if (isNetworkDrop) {
+                        "네트워크 연결이 일시 끊어졌습니다. 연결이 복구되면 자동으로 이어서 재생합니다."
+                    } else {
+                        formatPlaybackErrorMessage(error, httpCode)
+                    }
                 )
             }
         }
@@ -374,6 +475,7 @@ object PlaybackController {
         recoveryAttempt = 0
         currentTransport = PlaybackTransport.DASH
         healthyPlaybackSinceMs = 0L
+        clearNetworkRecovery()
 
         _uiState.update {
             it.copy(
@@ -439,23 +541,51 @@ object PlaybackController {
 
         loadJob = scope.launch {
             val app = TubeApplication.instance
-            val result = runCatching {
-                app.repository.getVideoDetails(
-                    urlOrId = item.url.ifBlank { item.videoId },
-                    forceRefresh = forceRefresh
-                )
+            val retryDelaysMs = longArrayOf(1_200L, 2_500L, 4_500L)
+            var result: Result<VideoDetails>? = null
+
+            for (attemptIdx in 0..retryDelaysMs.size) {
+                val attemptResult = runCatching {
+                    app.repository.getVideoDetails(
+                        urlOrId = item.url.ifBlank { item.videoId },
+                        forceRefresh = forceRefresh || attemptIdx > 0
+                    )
+                }
+                result = attemptResult
+                if (attemptResult.isSuccess) break
+
+                val err = attemptResult.exceptionOrNull()
+                val isNetErr = isTransientNetworkError(err)
+                if (!isNetErr || attemptIdx >= retryDelaysMs.size) break
+
+                NewPipeDownloader.evictIdleConnections()
+                delay(retryDelaysMs[attemptIdx])
             }
-            result.onFailure { err ->
+
+            val finalResult = result ?: return@launch
+            finalResult.onFailure { err ->
+                val isNetErr = isTransientNetworkError(err)
+                if (isNetErr) {
+                    val resumePos = (explicitStartPositionMs ?: _uiState.value.positionMs).coerceAtLeast(0L)
+                    armNetworkRecovery(item, resumePos)
+                }
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = "영상을 불러오지 못했습니다: ${err.localizedMessage ?: err.javaClass.simpleName}"
+                        isBuffering = false,
+                        isPlaying = false,
+                        errorMessage = if (isNetErr) {
+                            "네트워크 연결이 일시 끊어졌습니다. 연결이 복구되면 자동으로 이어서 재생합니다."
+                        } else {
+                            "영상을 불러오지 못했습니다: ${err.localizedMessage ?: err.javaClass.simpleName}"
+                        }
                     )
                 }
                 return@launch
             }
 
-            val details = result.getOrThrow()
+            clearNetworkRecovery()
+            val details = finalResult.getOrThrow()
             detailsLoadedAtMs = System.currentTimeMillis()
             val updatedItem = details.toVideoItem()
             val settings = app.settingsStore.current
@@ -809,6 +939,33 @@ object PlaybackController {
             ?: primary
     }
 
+    private fun isTransientNetworkError(error: Throwable?): Boolean {
+        var cur: Throwable? = error
+        var depth = 0
+        while (cur != null && depth < 12) {
+            if (cur is UnknownHostException ||
+                cur is SocketTimeoutException ||
+                cur is ConnectException ||
+                cur is NoRouteToHostException ||
+                cur is SocketException
+            ) {
+                return true
+            }
+            val msg = cur.message.orEmpty()
+            if (msg.contains("Unable to resolve host", ignoreCase = true) ||
+                msg.contains("No address associated", ignoreCase = true) ||
+                msg.contains("Failed to connect", ignoreCase = true) ||
+                msg.contains("Network is unreachable", ignoreCase = true) ||
+                msg.contains("Software caused connection abort", ignoreCase = true)
+            ) {
+                return true
+            }
+            cur = cur.cause
+            depth++
+        }
+        return false
+    }
+
     private fun extractHttpStatusCode(error: Throwable?): Int? {
         var cur: Throwable? = error
         var depth = 0
@@ -1055,6 +1212,7 @@ object PlaybackController {
         recoveryAttempt = 0
         currentTransport = PlaybackTransport.DASH
         healthyPlaybackSinceMs = 0L
+        clearNetworkRecovery()
         NewPipeDownloader.evictIdleConnections()
         _uiState.update { it.copy(isLoading = true, errorMessage = null) }
         runWithServiceReady {
@@ -1192,6 +1350,7 @@ object PlaybackController {
         recoveryAttempt = 0
         currentTransport = PlaybackTransport.DASH
         healthyPlaybackSinceMs = 0L
+        clearNetworkRecovery()
         _uiState.value = PlayerUiState()
     }
 
@@ -1266,6 +1425,7 @@ object PlaybackController {
 
                     // SponsorBlock auto-skip check & recovery budget reset on healthy playback
                     if (player.isPlaying && player.playbackState == Player.STATE_READY) {
+                        clearNetworkRecovery()
                         if (healthyPlaybackSinceMs == 0L) {
                             healthyPlaybackSinceMs = now
                         } else if (recoveryAttempt > 0 && now - healthyPlaybackSinceMs >= HEALTHY_PLAYBACK_RESET_MS) {
@@ -1273,6 +1433,14 @@ object PlaybackController {
                         }
                     } else if (!player.isPlaying) {
                         healthyPlaybackSinceMs = 0L
+                        // Periodic auto-resume fallback when VPN/LTE DNS recovers silently without firing onAvailable
+                        if (waitingForNetworkRecovery &&
+                            now - lastNetworkAutoRetryAtMs >= 6_000L &&
+                            (networkRecoveryArmedAtMs == 0L || now - networkRecoveryArmedAtMs <= 10 * 60_000L) &&
+                            isNetworkCurrentlyAvailable()
+                        ) {
+                            onNetworkBecameAvailable()
+                        }
                     }
 
                     if (player.isPlaying) {

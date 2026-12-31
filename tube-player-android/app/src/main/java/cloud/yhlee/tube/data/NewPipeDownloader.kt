@@ -13,6 +13,7 @@ import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.UnknownHostException
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
@@ -21,11 +22,21 @@ import java.util.concurrent.TimeUnit
  * Prefers IPv4 addresses ahead of IPv6 (while keeping IPv6 as full fallback) so both
  * InnerTube API extraction (`youtubei.googleapis.com`) and media playback (`googlevideo.com`)
  * consistently use the same IP family on dual-stack LTE/VPN connections, preventing YouTube
- * signed `ip=` mismatch HTTP 403 errors.
+ * signed `ip=` mismatch HTTP 403 errors. Also retries brief DNS glitches once (common during
+ * LTE/Wi-Fi handoff or VPN tunnel reconnection).
  */
 private object ConsistentIpFamilyDns : Dns {
     override fun lookup(hostname: String): List<InetAddress> {
-        val addresses = Dns.SYSTEM.lookup(hostname)
+        val addresses = try {
+            Dns.SYSTEM.lookup(hostname)
+        } catch (first: UnknownHostException) {
+            runCatching { Thread.sleep(350L) }
+            try {
+                Dns.SYSTEM.lookup(hostname)
+            } catch (_: UnknownHostException) {
+                throw first
+            }
+        }
         if (addresses.size <= 1) return addresses
         val ipv4 = addresses.filterIsInstance<Inet4Address>()
         if (ipv4.isEmpty() || ipv4.size == addresses.size) return addresses
@@ -54,9 +65,9 @@ class NewPipeDownloader private constructor() : Downloader() {
 
         // NewPipeExtractor's YoutubeService restricts SUPPORTED_LANGUAGES to `en-GB` so its
         // view/subscriber/tab parsers stay English-only, which causes YouTube to auto-translate
-        // Korean creators' video titles into English on search/next/browse. Fetch a parallel
-        // `hl=ko` twin request on the same HTTP/2 pool solely to harvest original Korean titles
-        // while returning the untouched `en-GB` JSON to NewPipeExtractor.
+        // Korean creators' video titles & descriptions into English on search/next/browse.
+        // Fetch a parallel `hl=ko` twin request on the same HTTP/2 pool solely to harvest
+        // original Korean titles & descriptions while returning untouched `en-GB` JSON.
         val koTitleFuture: Future<*>? = maybeLaunchKoreanTitleHarvest(httpMethod, url, headers, dataToSend)
 
         val requestBody = dataToSend?.toRequestBody(null)
@@ -90,7 +101,7 @@ class NewPipeDownloader private constructor() : Downloader() {
         }
 
         if (koTitleFuture != null) {
-            runCatching { koTitleFuture.get(1_200L, TimeUnit.MILLISECONDS) }
+            runCatching { koTitleFuture.get(2_200L, TimeUnit.MILLISECONDS) }
         }
         return result
     }
@@ -104,13 +115,19 @@ class NewPipeDownloader private constructor() : Downloader() {
         if (!httpMethod.equals("POST", ignoreCase = true) || dataToSend == null || dataToSend.isEmpty()) {
             return null
         }
-        val isTargetEndpoint = url.contains("youtube.com/youtubei/v1/search") ||
-            url.contains("youtube.com/youtubei/v1/next") ||
+        val isNextEndpoint = url.contains("youtube.com/youtubei/v1/next")
+        val isTargetEndpoint = isNextEndpoint ||
+            url.contains("youtube.com/youtubei/v1/search") ||
             url.contains("youtube.com/youtubei/v1/browse")
         if (!isTargetEndpoint) return null
 
         val bodyText = runCatching { String(dataToSend, Charsets.UTF_8) }.getOrNull() ?: return null
         if (!HL_ENGLISH_REGEX.containsMatchIn(bodyText)) return null
+        val requestedVideoId = if (isNextEndpoint) {
+            VIDEO_ID_JSON_REGEX.find(bodyText)?.groupValues?.getOrNull(1).orEmpty()
+        } else {
+            ""
+        }
         val koBodyBytes = HL_ENGLISH_REGEX.replace(bodyText, "\"hl\":\"ko\"").toByteArray(Charsets.UTF_8)
 
         return koTitleExecutor.submit {
@@ -134,11 +151,20 @@ class NewPipeDownloader private constructor() : Downloader() {
                     if (!resp.isSuccessful) return@use
                     val koJson = resp.body?.string() ?: return@use
                     if (koJson.isBlank()) return@use
+                    val root = JSONObject(koJson)
                     val harvested = HashMap<String, String>(64)
-                    walkKoreanTitles(JSONObject(koJson), harvested)
+                    walkKoreanTitles(root, harvested)
                     if (harvested.isNotEmpty()) {
                         synchronized(koreanTitleCache) {
                             koreanTitleCache.putAll(harvested)
+                        }
+                    }
+                    if (requestedVideoId.length == 11) {
+                        val koDesc = extractKoreanDescription(root)
+                        if (koDesc.isNotBlank()) {
+                            synchronized(koreanDescCache) {
+                                koreanDescCache[requestedVideoId] = koDesc
+                            }
                         }
                     }
                 }
@@ -151,6 +177,7 @@ class NewPipeDownloader private constructor() : Downloader() {
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Firefox/153.0"
 
         private val HL_ENGLISH_REGEX = Regex("\"hl\"\\s*:\\s*\"en(?:-[A-Za-z0-9]+)?\"")
+        private val VIDEO_ID_JSON_REGEX = Regex("\"videoId\"\\s*:\\s*\"([a-zA-Z0-9_-]{11})\"")
 
         private val koTitleExecutor = Executors.newFixedThreadPool(3) { r ->
             Thread(r, "yt-ko-titles").apply { isDaemon = true }
@@ -159,6 +186,11 @@ class NewPipeDownloader private constructor() : Downloader() {
         private val koreanTitleCache = object : LinkedHashMap<String, String>(256, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
                 size > 1_200
+        }
+
+        private val koreanDescCache = object : LinkedHashMap<String, String>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
+                size > 200
         }
 
         @Volatile
@@ -175,6 +207,42 @@ class NewPipeDownloader private constructor() : Downloader() {
         fun getKoreanTitle(videoId: String): String? {
             if (videoId.isBlank()) return null
             return synchronized(koreanTitleCache) { koreanTitleCache[videoId] }
+        }
+
+        fun getKoreanDescription(videoId: String): String? {
+            if (videoId.isBlank()) return null
+            return synchronized(koreanDescCache) { koreanDescCache[videoId] }
+        }
+
+        /**
+         * Lightweight oEmbed fallback to retrieve the creator's original title for randomized
+         * related videos that did not appear in the parallel `next(hl=ko)` response.
+         */
+        fun fetchOriginalTitleViaOEmbed(videoId: String): String? {
+            if (videoId.length != 11) return null
+            getKoreanTitle(videoId)?.let { return it }
+            return runCatching {
+                val url = "https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=$videoId&format=json"
+                val req = okhttp3.Request.Builder()
+                    .get()
+                    .url(url)
+                    .header("User-Agent", USER_AGENT)
+                    .header("Accept-Language", "ko-KR,ko;q=0.9")
+                    .build()
+                getInstance().client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val body = resp.body?.string() ?: return@use null
+                    val title = JSONObject(body).optString("title", "").trim()
+                    if (title.isNotEmpty()) {
+                        synchronized(koreanTitleCache) {
+                            koreanTitleCache[videoId] = title
+                        }
+                        title
+                    } else {
+                        null
+                    }
+                }
+            }.getOrNull()
         }
 
         /**
@@ -196,7 +264,8 @@ class NewPipeDownloader private constructor() : Downloader() {
             }
 
         /**
-         * Evicts idle pooled sockets so session-refresh retries after HTTP 403 start cleanly.
+         * Evicts idle pooled sockets so session-refresh retries after HTTP 403 or network
+         * transitions start cleanly on fresh connections.
          */
         fun evictIdleConnections() {
             runCatching { sharedPlaybackClient?.connectionPool?.evictAll() }
@@ -219,6 +288,39 @@ class NewPipeDownloader private constructor() : Downloader() {
                         sb.append(runObj.optString("text", ""))
                     }
                     return sb.toString().trim()
+                }
+            }
+            return ""
+        }
+
+        private fun extractKoreanDescription(node: Any?): String {
+            when (node) {
+                is JSONObject -> {
+                    val sec = node.optJSONObject("videoSecondaryInfoRenderer")
+                    if (sec != null) {
+                        val attr = extractText(sec.opt("attributedDescription"))
+                        if (attr.isNotEmpty()) return attr
+                        val desc = extractText(sec.opt("description"))
+                        if (desc.isNotEmpty()) return desc
+                    }
+                    val keys = node.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val v = node.opt(k)
+                        if (v is JSONObject || v is JSONArray) {
+                            val found = extractKoreanDescription(v)
+                            if (found.isNotEmpty()) return found
+                        }
+                    }
+                }
+                is JSONArray -> {
+                    for (i in 0 until node.length()) {
+                        val v = node.opt(i)
+                        if (v is JSONObject || v is JSONArray) {
+                            val found = extractKoreanDescription(v)
+                            if (found.isNotEmpty()) return found
+                        }
+                    }
                 }
             }
             return ""
