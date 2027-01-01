@@ -190,6 +190,7 @@ object RideStateBus {
     private var lastCompletedCycleSeq: Int = 0
     private var lastCompletedCycleFeeWon: Int = 0
     private var lastCompletedCycleExpectedFeeWon: Int = 0
+    private var lastCompletedCycleExpectedOrders: Int = 0
     private var lastCompletedCycleOrders: Int = 0
     private var lastCompletedCycleFeeKnownCount: Int = 0
     private var lastCompletedCycleInvalidated: Boolean = false
@@ -319,8 +320,12 @@ object RideStateBus {
                     lastCompletedCycleFeeKnownCount += 1
                 }
                 val actual = lastCompletedCycleFeeWon
-                val expected = if (lastCompletedCycleInvalidated) 0 else lastCompletedCycleExpectedFeeWon
-                val allKnown = lastCompletedCycleOrders > 0 && lastCompletedCycleFeeKnownCount >= lastCompletedCycleOrders
+                val ordersMatched = lastCompletedCycleExpectedOrders > 0 &&
+                    lastCompletedCycleExpectedOrders == lastCompletedCycleOrders
+                val expected = if (lastCompletedCycleInvalidated || !ordersMatched) 0 else lastCompletedCycleExpectedFeeWon
+                val allKnown = lastCompletedCycleOrders > 0 &&
+                    lastCompletedCycleFeeKnownCount >= lastCompletedCycleOrders &&
+                    ordersMatched
                 val mismatch = allKnown && expected > 0 && actual > 0 && actual != expected
                 val shouldSiren = mismatch && lastAlertedMismatchCycleSeq != completedCycleSeq
                 if (shouldSiren) {
@@ -350,8 +355,12 @@ object RideStateBus {
         if (isCompletedCycle) {
             if (completedCycleSeq > 0 && completedCycleSeq == lastCompletedCycleSeq) {
                 val actual = lastCompletedCycleFeeWon
-                val expected = if (lastCompletedCycleInvalidated) 0 else lastCompletedCycleExpectedFeeWon
-                val allKnown = lastCompletedCycleOrders > 0 && lastCompletedCycleFeeKnownCount >= lastCompletedCycleOrders
+                val ordersMatched = lastCompletedCycleExpectedOrders > 0 &&
+                    lastCompletedCycleExpectedOrders == lastCompletedCycleOrders
+                val expected = if (lastCompletedCycleInvalidated || !ordersMatched) 0 else lastCompletedCycleExpectedFeeWon
+                val allKnown = lastCompletedCycleOrders > 0 &&
+                    lastCompletedCycleFeeKnownCount >= lastCompletedCycleOrders &&
+                    ordersMatched
                 val mismatch = allKnown && expected > 0 && actual > 0 && actual != expected
                 return@synchronized CycleFeeStatus(
                     actualFeeWon = actual,
@@ -630,6 +639,7 @@ object RideStateBus {
         lastCompletedCycleSeq = 0
         lastCompletedCycleFeeWon = 0
         lastCompletedCycleExpectedFeeWon = 0
+        lastCompletedCycleExpectedOrders = 0
         lastCompletedCycleOrders = 0
         lastCompletedCycleFeeKnownCount = 0
         lastCompletedCycleInvalidated = false
@@ -1057,6 +1067,7 @@ object RideStateBus {
                     lastCompletedCycleSeq = cycleSeq
                     lastCompletedCycleFeeWon = cycleFeeWon
                     lastCompletedCycleExpectedFeeWon = cycleExpectedFeeWon
+                    lastCompletedCycleExpectedOrders = cycleExpectedOrders
                     lastCompletedCycleOrders = cycleDeliveredCount
                     lastCompletedCycleFeeKnownCount = cycleFeeKnownCount
                     lastCompletedCycleInvalidated = cycleExpectedInvalidated

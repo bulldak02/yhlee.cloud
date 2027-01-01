@@ -181,6 +181,14 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2027-01-01 #150] 배달 중 중간 추가 콜 제시금액 합산 누락 및 사이클 건수 불일치 오경보 수정 (`v2.1.52` · `v1.7.53`)
+- **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,LocalAccessibilityService.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,RiderAccessibilityService.kt}},README.md}`, `webmail/README.md`
+- **원인**: 배달 진행 중 쿠팡 상단 미니 콜 배너(`X,XXX원 | X.Xkm 주문 N건`) 포맷이 `extractOfferFeeAndOrders`의 `^...원$` 앵커 및 `stopIdx` 조기 중단에 걸려 파싱되지 않고, 단독 `수락`/`추가수락` 버튼 및 기존 배달 화면 유지 중 20초 캐시 만료로 추가 콜 제시금액이 누락됨. 이어 사이클 완료 시 `expectedOrders`(2건)와 실제 완료 건수(3건)를 비교하지 않아 2건 제시액 vs 3건 합계로 거짓 금액차이 경보가 울리는 문제가 발생.
+- **조치 내용**:
+  - 양쪽 앱에 `COUPANG_INLINE_OFFER_REGEX` 기반 배달중 상단 미니 배너 실시간 캐싱(단순 클릭 시 상세 열기로만 캐시 보강), 한 줄 파이프 포맷 파싱, 확장 수락 버튼(`수락`·`추가수락`·`배달추가`·`경로에추가`·`즉시배정`) 및 `"주문이 추가"`/`"배달이 추가"`/`"추가 배정"` 자동 확정(45초 윈도우) 추가.
+  - `RideStateBus` / `RiderRideStateBus`에 `lastCompletedCycleExpectedOrders` 일치 검증(`ordersMatched`)을 추가해 미수집 추가 콜이 합류한 경우에도 건수 불일치 거짓 경보 차단.
+- **검증**: OPSEC 점검 후 `main` 푸시 및 GitHub Actions 양쪽 서명 APK(`v2.1.52` code 66 / `v1.7.53` code 72) 빌드·게시·DEX 검증.
+
 ### [2027-01-01 #149] 배민 새 날 어제 캐시 `오늘 수입` 가짜 1건 기록 차단, `inferYear` 미래 날짜 방지 및 웹 DB 과거 오기입 5건 정리 (`v2.1.51` · `v1.7.52`)
 - **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/LocalAccessibilityService.kt},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/RiderAccessibilityService.kt},README.md}`, `webmail/README.md`
 - **원인**: 새 날(06:00 이후) 배민커넥트 첫 실행 시 지도 하단 `오늘 수입`이 `0원`으로 새로고침되기 직전 잠깐 노출되는 어제 캐시 금액을 `cacheBaeminMapTodayIncome → syncBaeminFromMapTodayIncome`이 즉시 오늘 `1건`으로 저장하고, `0원`일 때 스캔 루프가 즉시 중단되지 않는 문제가 있었음. 또한 `inferYear`가 `today.plusDays(7)`까지 당해연도로 판정해 연초 과거 내역이 미래 날짜로 오기입될 수 있었음.

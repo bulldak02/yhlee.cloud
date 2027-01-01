@@ -36,6 +36,10 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2027-01-01 #70] `v1.7.53` (`versionCode 72`) 배달 중 추가 수락 콜 제시금액 합산 누락 및 건수 불일치 오경보 수정
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,RiderAccessibilityService.kt}}`, `README.md`
+- **내용**: `delivery-ledger-android` `v2.1.52`와 동일 패리티로 쿠팡 배달중 상단 미니 콜 배너(`X,XXX원 | X.Xkm 주문 N건`) 캐싱·파싱, `수락`·`추가수락`·`즉시배정` 클릭 및 추가 배정 안내 자동 확정(45초 윈도우), 그리고 `RiderRideStateBus`의 완료 건수 vs 제시 건수 일치 검증(`lastCompletedCycleExpectedOrders == lastCompletedCycleOrders`)을 추가해 중간 합류 콜 누락·거짓 금액차이 경보를 해결.
+
 ### [2027-01-01 #69] `v1.7.52` (`versionCode 71`) 배민 새 날 어제 캐시 `오늘 수입` 가짜 1건 기록 차단 및 연도 경계 미래 날짜 방지
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/RiderAccessibilityService.kt}`, `README.md`
 - **내용**: `delivery-ledger-android` `v2.1.51`과 동일 패리티로 배민 지도 `오늘 수입 0원` 즉시 종료·어제 캐시 금액 차단·첫 비제로 금액 3초 안정화 가드(`>= 1,000원`) 및 `inferYear` 미래 날짜 차단을 적용.

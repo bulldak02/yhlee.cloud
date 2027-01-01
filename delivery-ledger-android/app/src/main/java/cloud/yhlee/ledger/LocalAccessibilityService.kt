@@ -690,17 +690,34 @@ class LocalAccessibilityService : AccessibilityService() {
             cachedOfferSeenAtMs = 0L
             cachedOfferPrevOrderCode = ""
         }
-        if (compact in setOf("주문수락", "배차수락", "모두수락", "콜수락", "수락하기", "수락후경로변경", "배달수락") ||
+        val nowClickMs = System.currentTimeMillis()
+        // 쿠팡 배달중 상단 미니 배너("17,268원 | 6.9km ...") 클릭은 상세 열기이므로 캐시만 보강하고 수락으로 오판하지 않음
+        if (pkg == PKG_COUPANG && COUPANG_INLINE_OFFER_REGEX.containsMatchIn(raw.trim())) {
+            val (bannerFee, bannerOrd) = extractOfferFeeAndOrders(pkg, listOf(raw.trim()))
+            if (bannerFee > 0) {
+                if (cachedOfferFeeWon == 0 || (nowClickMs - cachedOfferSeenAtMs) > 25_000L) {
+                    cachedOfferPrevOrderCode = lastSeenOrderCode
+                }
+                cachedOfferPlatform = label
+                cachedOfferFeeWon = bannerFee
+                cachedOfferOrders = bannerOrd.coerceAtLeast(1)
+                cachedOfferSeenAtMs = nowClickMs
+            }
+        }
+        val hasRecentOfferCache = cachedOfferPlatform == label &&
+            cachedOfferFeeWon > 0 &&
+            (nowClickMs - cachedOfferSeenAtMs) <= 60_000L
+        val isOfferAcceptClick = compact in setOf(
+            "주문수락", "배차수락", "모두수락", "콜수락", "수락하기", "수락후경로변경",
+            "배달수락", "추가수락", "추가배달수락", "즉시배정"
+        ) ||
             compact.endsWith("모두수락") ||
             compact.endsWith("건수락") ||
-            (compact.length <= 12 && compact.contains("배차수락"))
-        ) {
-            val nowMs = System.currentTimeMillis()
-            val useCached = cachedOfferPlatform == label &&
-                cachedOfferFeeWon > 0 &&
-                (nowMs - cachedOfferSeenAtMs) <= 60_000L
-            val offerFee = if (useCached) cachedOfferFeeWon else 0
-            val offerOrd = if (useCached) cachedOfferOrders else 1
+            (compact.length <= 12 && (compact.contains("배차수락") || compact.contains("추가수락"))) ||
+            (hasRecentOfferCache && compact in setOf("수락", "추가하기", "배달추가", "주문추가", "경로에추가"))
+        if (isOfferAcceptClick) {
+            val offerFee = if (hasRecentOfferCache) cachedOfferFeeWon else 0
+            val offerOrd = if (hasRecentOfferCache) cachedOfferOrders else 1
             cachedOfferFeeWon = 0
             cachedOfferSeenAtMs = 0L
             cachedOfferPrevOrderCode = ""
@@ -973,13 +990,15 @@ class LocalAccessibilityService : AccessibilityService() {
         val isOfferPopup = cleanLines.any { line ->
             line in OFFER_BUTTON_EXACT_LINES ||
                 line == "주문 수락" ||
+                line == "추가 배달 수락" ||
+                line == "추가 수락" ||
                 line == "수락 후 경로 변경" ||
                 line.endsWith("모두 수락") ||
                 line.startsWith("배차 수락,") ||
                 line.startsWith("배차수락,")
         } || (
             cleanLines.any { it == "거절" || it == "거절하기" } &&
-                cleanLines.any { it.length <= 16 && it.contains("수락") }
+                cleanLines.any { it.length <= 16 && (it.contains("수락") || it.contains("배정") || it.contains("추가")) }
         )
         if (isOfferPopup) {
             val (offerFee, offerOrd) = extractOfferFeeAndOrders(pkg, cleanLines)
@@ -1000,11 +1019,34 @@ class LocalAccessibilityService : AccessibilityService() {
             return
         }
 
-        // 수락 버튼 클릭 이벤트가 누락된 경우(슬라이드/커스텀 뷰) 새 주문 화면 진입 시 최근 제안 금액 자동 확정
+        // 쿠팡 배달중 상단 미니 콜 배너("6,591원 | 2.8km 주문 2건" 등)는 활성 배달 화면을 막지 않고 금액·건수만 캐싱
+        if (pkg == PKG_COUPANG) {
+            val miniBannerLine = cleanLines.firstOrNull { line ->
+                val l = line.trim()
+                !l.contains("부스터") && !l.contains("최대") && !l.contains("미션") &&
+                    !l.contains("프로모션") && !l.contains("완료") && !l.contains("원/건") &&
+                    COUPANG_INLINE_OFFER_REGEX.containsMatchIn(l)
+            }
+            if (miniBannerLine != null) {
+                val (offerFee, offerOrd) = extractOfferFeeAndOrders(pkg, listOf(miniBannerLine))
+                if (offerFee > 0) {
+                    val nowMs = System.currentTimeMillis()
+                    if (cachedOfferFeeWon == 0 || (nowMs - cachedOfferSeenAtMs) > 25_000L) {
+                        cachedOfferPrevOrderCode = lastSeenOrderCode
+                    }
+                    cachedOfferPlatform = label
+                    cachedOfferFeeWon = offerFee
+                    cachedOfferOrders = offerOrd.coerceAtLeast(1)
+                    cachedOfferSeenAtMs = nowMs
+                }
+            }
+        }
+
+        // 수락 버튼 클릭 이벤트가 누락된 경우(슬라이드/커스텀 뷰) 새 주문 화면 진입·배달 추가 알림 시 최근 제안 금액 자동 확정
         if (cachedOfferFeeWon > 0 && cachedOfferPlatform == label) {
             val nowMs = System.currentTimeMillis()
             val ageMs = nowMs - cachedOfferSeenAtMs
-            if (ageMs > 20_000L) {
+            if (ageMs > 45_000L) {
                 cachedOfferFeeWon = 0
                 cachedOfferSeenAtMs = 0L
                 cachedOfferPrevOrderCode = ""
@@ -1017,14 +1059,21 @@ class LocalAccessibilityService : AccessibilityService() {
                 val firstCallEntered = curPhaseNow == RidePhase.WAIT_CALL &&
                     (ctas.any { it.kind == CtaKind.ARRIVE_STORE || it.kind == CtaKind.PICKUP_COMPLETE } ||
                         cleanLines.any { it in ACTIVE_ORDER_EXACT_LINES })
-                if (newOrderEntered || firstCallEntered) {
+                val midDeliveryAddedNotice = ageMs <= 20_000L && (
+                    cleanJoined.contains("주문이 추가") ||
+                        cleanJoined.contains("배달이 추가") ||
+                        cleanJoined.contains("배차가 추가") ||
+                        cleanJoined.contains("추가 배정") ||
+                        cleanJoined.contains("배정되었습니다")
+                    )
+                if (newOrderEntered || firstCallEntered || midDeliveryAddedNotice) {
                     val offerFee = cachedOfferFeeWon
                     val offerOrd = cachedOfferOrders
                     cachedOfferFeeWon = 0
                     cachedOfferSeenAtMs = 0L
                     cachedOfferPrevOrderCode = ""
                     RideStateBus.markCallAccepted(label, offerFee, offerOrd)
-                    logCallAccepted(label, offerFee, offerOrd, currentOrderCode)
+                    logCallAccepted(label, offerFee, offerOrd, if (newOrderEntered) currentOrderCode else "")
                     if (isDiagModeEnabled(applicationContext)) {
                         val ts = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
                         appendDump(applicationContext, "[$ts] [OFFER_ACCEPT_AUTO][로컬] $label | fee=${offerFee}원 | orders=$offerOrd | ord=$currentOrderCode\n")
@@ -2257,8 +2306,24 @@ class LocalAccessibilityService : AccessibilityService() {
             Regex("""^(?:픽업지?|배달지?)\s*([2-6])$""").find(line.trim())?.groupValues?.get(1)?.toIntOrNull()
         }.maxOrNull()
         val orders = maxOf(explicitOrders ?: 1, numberedStopMax ?: 1).coerceIn(1, 6)
+        // 쿠팡 배달중 미니 배너 / 한 줄 제안 포맷("6,591원 | 2.8km 주문 2건", "17,268원 | 6.9km") 우선 추출
+        for (rawLine in cleanLines) {
+            val l = rawLine.trim()
+            if (l.contains("주문금액") || l.contains("메뉴금액") || l.contains("결제금액") ||
+                l.contains("부스터") || l.contains("최대") || l.contains("미션") || l.contains("프로모션") ||
+                l.contains("원/건") || l.contains("완료")
+            ) continue
+            val im = COUPANG_INLINE_OFFER_REGEX.find(l) ?: continue
+            val v = im.groupValues[1].replace(",", "").toIntOrNull() ?: continue
+            if (v in 1_000..150_000) {
+                val inlineOrd = Regex("""(?:주문|배달|총|묶음|멀티)\s*(\d+)\s*건""").find(l)?.groupValues?.get(1)?.toIntOrNull()
+                    ?: Regex("""(\d+)\s*건""").find(l)?.groupValues?.get(1)?.toIntOrNull()
+                    ?: orders
+                return v to inlineOrd.coerceIn(1, 6)
+            }
+        }
         val stopIdx = cleanLines.indexOfFirst { it.contains("배달거리") || Regex("""(?:주문|배달|총|묶음|멀티)\s*\d+\s*건""").containsMatchIn(it) }
-        val limitIdx = if (stopIdx > 0) stopIdx else cleanLines.size
+        val limitIdx = if (stopIdx >= 0) minOf(cleanLines.size, stopIdx + 1) else cleanLines.size
         for (i in 0 until limitIdx) {
             val l = cleanLines[i].trim()
             if (l.contains("주문금액") || l.contains("메뉴금액") || l.contains("결제금액") ||
@@ -2267,7 +2332,7 @@ class LocalAccessibilityService : AccessibilityService() {
             ) continue
             val prev = cleanLines.getOrNull(i - 1).orEmpty()
             if (prev.contains("주문금액") || prev.contains("메뉴금액") || prev.contains("결제금액")) continue
-            val m = Regex("""^(\d{1,3}(?:,\d{3})+|\d{4,6})\s*원$""").find(l) ?: continue
+            val m = Regex("""^(\d{1,3}(?:,\d{3})+|\d{4,6})\s*원(?:\s*$|\s*[|·•/])""").find(l) ?: continue
             val v = m.groupValues[1].replace(",", "").toIntOrNull() ?: continue
             if (v in 1_000..150_000) return v to orders
         }
@@ -3306,6 +3371,7 @@ class LocalAccessibilityService : AccessibilityService() {
         private val COUPANG_DAILY_REGEX =
             Regex("""(\d{1,2})/(\d{1,2})\s+[월화수목금토일]\s+배달\s+(\d+)\s*건\s+([\d,]+)\s*원""")
         private val COUPANG_MAP_WON_REGEX = Regex("""([\d,]+)\s*[￦₩]""")
+        private val COUPANG_INLINE_OFFER_REGEX = Regex("""^(\d{1,3}(?:,\d{3})+|\d{4,6})\s*원\s*[|·•/]\s*\d+(?:\.\d+)?\s*k?m""")
         private val ORDER_CODE_REGEX = Regex("""^[A-Z0-9]{5,8}$""")
         private val SHORT_ORDER_SUFFIX_REGEX = Regex("""^[A-Z0-9]{3,6}$""")
 

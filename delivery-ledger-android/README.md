@@ -34,6 +34,13 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2027-01-01 #66] `v2.1.52` (`versionCode 66`) 배달 중 추가 수락 콜 제시금액 합산 누락 및 건수 불일치 오경보 수정
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,LocalAccessibilityService.kt}}`, `README.md`
+- **원인**: 배달 진행 중 쿠팡 상단 미니 콜 배너(`X,XXX원 | X.Xkm 주문 N건`) 포맷이 `extractOfferFeeAndOrders`의 줄 끝 앵커(`^...원$`) 및 `stopIdx` 조기 중단에 걸려 파싱되지 않고, 단독 `수락`/`추가 수락` 클릭·배달 추가 토스트·중간 합류 대기 시간(20초 만료)에서 추가 콜 제시금액이 누락됨. 또한 사이클 완료 시 `expectedOrders`(2건)와 실제 완료 건수(3건)를 대조하지 않아 2건 제시액 vs 3건 합계를 비교하며 거짓 금액차이 경보가 발생함.
+- **내용**:
+  - 쿠팡 배달중 상단 미니 배너(`COUPANG_INLINE_OFFER_REGEX`) 실시간 캐싱, `extractOfferFeeAndOrders` 파이프(`|`) 한 줄 제안 파싱, `수락`·`추가수락`·`경로에추가`·`즉시배정` 클릭 및 `"주문이 추가"`/`"배달이 추가"`/`"추가 배정"` 자동 확정(대기 윈도우 45초 확장) 추가.
+  - `RideStateBus`에 `lastCompletedCycleExpectedOrders` 일치 검증(`ordersMatched`)을 추가해 미수집 추가 콜이 합류한 사이클에서 건수가 다른 제시액과 비교하는 오경보를 원천 차단.
+
 ### [2027-01-01 #65] `v2.1.51` (`versionCode 65`) 배민 새 날 어제 캐시 `오늘 수입` 가짜 1건 기록 차단 및 연도 경계 미래 날짜 방지
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/LocalAccessibilityService.kt}`, `README.md`
 - **원인**: 새 날(06:00 이후) 배민커넥트 첫 실행 시 지도 하단 `오늘 수입`이 `0원`으로 갱신되기 전 잠깐 노출되는 어제 캐시 금액을 `cacheBaeminMapTodayIncome → syncBaeminFromMapTodayIncome`이 즉시 오늘 `1건`으로 저장하고, `0원` 감지 시 스캔 루프가 즉시 종료되지 않는 허점이 있었음. 또한 `inferYear`가 `today.plusDays(7)`까지 당해연도로 허용해 연초 과거 내역이 미래 날짜로 잡힐 수 있었음.
