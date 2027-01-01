@@ -3471,6 +3471,11 @@ class LocalAccessibilityService : AccessibilityService() {
             }
         }
 
+        fun currentCookWaitInfo(): Pair<String, String> {
+            val inst = activeInstance?.get() ?: return "" to ""
+            return inst.cookWaitStoreName to inst.cookWaitOrderCode
+        }
+
         fun isDiagModeEnabled(context: Context): Boolean =
             context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
                 .getBoolean(KEY_DIAG_ENABLED, false)

@@ -95,6 +95,22 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
         override fun run() {
             if (!RideStateBus.isRunning) return
             RideStateBus.tickOneSecond()
+            val cookAlert = RideStateBus.checkCookWaitFiveMinAlert()
+            if (cookAlert != null) {
+                val (plat, waitedSec) = cookAlert
+                val (storeName, orderCode) = LocalAccessibilityService.currentCookWaitInfo()
+                val shown = DeliveryEventPopup.showCookWaitAlert(
+                    context = applicationContext,
+                    platformLabel = plat,
+                    cookWaitSec = waitedSec,
+                    storeName = storeName,
+                    orderCode = orderCode,
+                    durationMs = 3_000L
+                )
+                if (shown || DeliveryEventPopup.lastShowDetail != "skip:screen_off") {
+                    RideStateBus.markCookWaitFiveMinAlerted()
+                }
+            }
             tickCount++
             if (tickCount % 15 == 0) {
                 updateNotification()

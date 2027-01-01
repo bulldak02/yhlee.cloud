@@ -94,6 +94,22 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
         override fun run() {
             if (!RiderRideStateBus.isRunning) return
             RiderRideStateBus.tickOneSecond()
+            val cookAlert = RiderRideStateBus.checkCookWaitFiveMinAlert()
+            if (cookAlert != null) {
+                val (plat, waitedSec) = cookAlert
+                val (storeName, orderCode) = RiderAccessibilityService.currentCookWaitInfo()
+                val shown = DeliveryEventPopup.showCookWaitAlert(
+                    context = applicationContext,
+                    platformLabel = plat,
+                    cookWaitSec = waitedSec,
+                    storeName = storeName,
+                    orderCode = orderCode,
+                    durationMs = 3_000L
+                )
+                if (shown || DeliveryEventPopup.lastShowDetail != "skip:screen_off") {
+                    RiderRideStateBus.markCookWaitFiveMinAlerted()
+                }
+            }
             tickCount++
             if (tickCount % 15 == 0) {
                 updateNotification()

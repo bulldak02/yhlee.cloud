@@ -181,6 +181,11 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2027-01-01 #151] 조리대기 5분 경과 시 3초 오버레이 알림 팝업 추가 (`v2.1.53` · `v1.7.54`)
+- **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{DeliveryEventPopup.kt,RideStateBus.kt,LocalAccessibilityService.kt,RideTrackerService.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{DeliveryEventPopup.kt,RiderRideStateBus.kt,RiderAccessibilityService.kt,RiderRideService.kt}},README.md}`, `webmail/README.md`
+- **내용**: 양쪽 안드로이드 앱에 건별 조리대기 5분(300초) 경과 감지(`currentCookOrderElapsedSec`, `checkCookWaitFiveMinAlert`, 연속 매장 픽업·상태 전환 시 자동 리셋)와 주황색 강조 팝업 `DeliveryEventPopup.showCookWaitAlert()`(**`[조리5분] ⏰ 조리대기 5분 경과`**, 플랫폼·매장명·주문번호 표시, `durationMs = 3_000L` 3초 자동 닫힘, 화면 꺼짐 상태였다면 켠 직후 표시)를 추가.
+- **검증**: 양쪽 `DeliveryEventPopup.kt` 패리티 및 OPSEC 점검 후 `main` 푸시, GitHub Actions 양쪽 서명 APK(`v2.1.53` code 67 / `v1.7.54` code 73) 빌드·게시·DEX 검증.
+
 ### [2027-01-01 #150] 배달 중 중간 추가 콜 제시금액 합산 누락 및 사이클 건수 불일치 오경보 수정 (`v2.1.52` · `v1.7.53`)
 - **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,LocalAccessibilityService.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,RiderAccessibilityService.kt}},README.md}`, `webmail/README.md`
 - **원인**: 배달 진행 중 쿠팡 상단 미니 콜 배너(`X,XXX원 | X.Xkm 주문 N건`) 포맷이 `extractOfferFeeAndOrders`의 `^...원$` 앵커 및 `stopIdx` 조기 중단에 걸려 파싱되지 않고, 단독 `수락`/`추가수락` 버튼 및 기존 배달 화면 유지 중 20초 캐시 만료로 추가 콜 제시금액이 누락됨. 이어 사이클 완료 시 `expectedOrders`(2건)와 실제 완료 건수(3건)를 비교하지 않아 2건 제시액 vs 3건 합계로 거짓 금액차이 경보가 울리는 문제가 발생.

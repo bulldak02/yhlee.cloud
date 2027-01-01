@@ -116,6 +116,8 @@ object RideStateBus {
     private var durationSec: Long = 0L
     private var waitCallSec: Long = 0L
     private var waitCookSec: Long = 0L
+    private var currentCookOrderElapsedSec: Long = 0L
+    private var cookWaitFiveMinAlerted: Boolean = false
     private var deliveringSec: Long = 0L
     private var distanceKm: Double = 0.0
     private var completedOrders: Int = 0
@@ -618,6 +620,8 @@ object RideStateBus {
         durationSec = 0L
         waitCallSec = 0L
         waitCookSec = 0L
+        currentCookOrderElapsedSec = 0L
+        cookWaitFiveMinAlerted = false
         deliveringSec = 0L
         distanceKm = 0.0
         completedOrders = 0
@@ -659,7 +663,10 @@ object RideStateBus {
         phaseElapsedSec += 1L
         when (phase) {
             RidePhase.WAIT_CALL -> waitCallSec += 1L
-            RidePhase.WAIT_COOK -> waitCookSec += 1L
+            RidePhase.WAIT_COOK -> {
+                waitCookSec += 1L
+                currentCookOrderElapsedSec += 1L
+            }
             RidePhase.DELIVERING -> deliveringSec += 1L
             else -> Unit
         }
@@ -680,6 +687,8 @@ object RideStateBus {
         if (phaseChanged) {
             phase = newPhase
             phaseElapsedSec = 0L
+            currentCookOrderElapsedSec = 0L
+            cookWaitFiveMinAlerted = false
         }
         lastSwitchSource = "수동"
         val now = System.currentTimeMillis()
@@ -859,6 +868,16 @@ object RideStateBus {
         batchAcceptedAtMs = 0L
     }
 
+    fun checkCookWaitFiveMinAlert(): Pair<String, Long>? = synchronized(lock) {
+        if (!isRunning || phase != RidePhase.WAIT_COOK || cookWaitFiveMinAlerted) return@synchronized null
+        if (currentCookOrderElapsedSec < 300L) return@synchronized null
+        activeOrderPlatform to currentCookOrderElapsedSec
+    }
+
+    fun markCookWaitFiveMinAlerted() = synchronized(lock) {
+        cookWaitFiveMinAlerted = true
+    }
+
     fun recordDirectPickupMilestone(
         platformLabel: String,
         cookWaitSec: Long = 0L,
@@ -868,6 +887,8 @@ object RideStateBus {
         if (!isRunning) return@synchronized PickupLegDistance()
         val now = System.currentTimeMillis()
         lastPickupEventMs = now
+        currentCookOrderElapsedSec = 0L
+        cookWaitFiveMinAlerted = false
         val leg = recordPickupMilestoneLocked(platformLabel, orderCode, storeName)
         if (lastLat != null && lastLng != null && markers.size < MAX_MARKERS) {
             pickupSeq += 1
@@ -1120,6 +1141,8 @@ object RideStateBus {
             val waitedCook = if (prevPhase == RidePhase.WAIT_COOK && effectiveHintPhase == RidePhase.DELIVERING) phaseElapsedSec else 0L
             phase = effectiveHintPhase
             phaseElapsedSec = 0L
+            currentCookOrderElapsedSec = 0L
+            cookWaitFiveMinAlerted = false
             lastSwitchSource = if (fromButtonClick) "$platformLabel 버튼감지" else "$platformLabel 자동감지"
             lastPhaseSwitchMs = now
             if (effectiveHintPhase == RidePhase.DELIVERING) {

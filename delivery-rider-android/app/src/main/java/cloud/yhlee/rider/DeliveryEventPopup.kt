@@ -163,6 +163,78 @@ object DeliveryEventPopup {
         accessibilityHostRef = if (serviceContext != null) WeakReference(serviceContext) else null
     }
 
+    fun showCookWaitAlert(
+        context: Context,
+        platformLabel: String,
+        cookWaitSec: Long,
+        storeName: String = "",
+        orderCode: String = "",
+        durationMs: Long = 3_000L
+    ): Boolean {
+        val appCtx = context.applicationContext
+        val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        if (pm != null && !pm.isInteractive) {
+            lastShowDetail = "skip:screen_off"
+            return false
+        }
+        val effectiveDurationMs = durationMs.coerceIn(1_500L, 10_000L)
+        if (activeView != null && activeIsDelivery && System.currentTimeMillis() - activeShownAtMs < 2_500L) {
+            lastShowDetail = "skip:delivery_protected"
+            return false
+        }
+        if (accessibilityHostRef?.get() == null && !Settings.canDrawOverlays(appCtx)) {
+            lastShowDetail = "skip:no_overlay_perm"
+            return false
+        }
+
+        val waitText = formatCookWait(cookWaitSec.coerceAtLeast(300L))
+        val cleanPlat = platformLabel.trim().ifBlank { "조리대기" }
+        val cleanStore = storeName.trim()
+        val cleanOrder = formatShortOrderCode(orderCode)
+        val title = "⏰ 조리대기 $waitText 경과"
+        val sub = if (cleanStore.isNotBlank()) {
+            "[$APP_TAG] $cleanPlat · $cleanStore · 조리 지연 확인"
+        } else {
+            "[$APP_TAG] $cleanPlat · 매장에 조리 지연·픽업 시간 확인"
+        }
+
+        val spec = PopupSpec(
+            badgeText = "조리5분",
+            badgeBgHex = "#EA580C",
+            badgeTextHex = "#FFFFFF",
+            cardBgHex = "#F5241106",
+            borderHex = "#FB923C",
+            titleColorHex = "#FED7AA",
+            subColorHex = "#F8FAFC",
+            title = title,
+            subtitle = sub,
+            orderChip = if (cleanOrder.isNotEmpty()) "#$cleanOrder" else "",
+            chipBgHex = "#2EFB923C",
+            chipBorderHex = "#FB923C",
+            chipTextHex = "#FED7AA",
+            leftLabel = "",
+            leftValue = "",
+            leftBorderHex = "#59FB923C",
+            leftLabelColorHex = "#94A3B8",
+            leftValueColorHex = "#FDBA74",
+            rightLabel = "",
+            rightValue = "",
+            rightBorderHex = "#59FB923C",
+            rightLabelColorHex = "#94A3B8",
+            rightValueColorHex = "#FED7AA",
+            durationMs = effectiveDurationMs,
+            keepOpen = false,
+            isDelivery = false
+        )
+
+        return if (Looper.myLooper() == Looper.getMainLooper()) {
+            showOnMain(context, appCtx, spec)
+        } else {
+            mainHandler.post { showOnMain(context, appCtx, spec) }
+            true
+        }
+    }
+
     fun showPickupComplete(
         context: Context,
         platformLabel: String,

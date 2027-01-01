@@ -34,6 +34,12 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2027-01-01 #67] `v2.1.53` (`versionCode 67`) 조리대기 5분 경과 시 3초 알림 팝업 자동 표시
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{DeliveryEventPopup.kt,RideStateBus.kt,LocalAccessibilityService.kt,RideTrackerService.kt}}`, `README.md`
+- **내용**:
+  - `RideStateBus`에 건별 조리대기 카운터(`currentCookOrderElapsedSec`)와 5분(300초) 경과 1회 알림 상태(`cookWaitFiveMinAlerted`, 연속 픽업·상태 전환 시 자동 초기화)를 추가.
+  - `RideTrackerService` 1초 타이머에서 조리대기가 5분에 도달하면 `DeliveryEventPopup.showCookWaitAlert()`로 **`[조리5분] ⏰ 조리대기 5분 경과`** 팝업(플랫폼·매장명·주문번호 포함)을 3초 동안 띄웠다가 자동 닫힘(`계속표시` 설정과 무관하게 3초 후 자동 종료, 화면 꺼짐 시 화면을 켠 직후 표시).
+
 ### [2027-01-01 #66] `v2.1.52` (`versionCode 66`) 배달 중 추가 수락 콜 제시금액 합산 누락 및 건수 불일치 오경보 수정
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,LocalAccessibilityService.kt}}`, `README.md`
 - **원인**: 배달 진행 중 쿠팡 상단 미니 콜 배너(`X,XXX원 | X.Xkm 주문 N건`) 포맷이 `extractOfferFeeAndOrders`의 줄 끝 앵커(`^...원$`) 및 `stopIdx` 조기 중단에 걸려 파싱되지 않고, 단독 `수락`/`추가 수락` 클릭·배달 추가 토스트·중간 합류 대기 시간(20초 만료)에서 추가 콜 제시금액이 누락됨. 또한 사이클 완료 시 `expectedOrders`(2건)와 실제 완료 건수(3건)를 대조하지 않아 2건 제시액 vs 3건 합계를 비교하며 거짓 금액차이 경보가 발생함.
