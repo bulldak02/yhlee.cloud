@@ -34,6 +34,14 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2027-01-01 #65] `v2.1.51` (`versionCode 65`) 배민 새 날 어제 캐시 `오늘 수입` 가짜 1건 기록 차단 및 연도 경계 미래 날짜 방지
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/LocalAccessibilityService.kt}`, `README.md`
+- **원인**: 새 날(06:00 이후) 배민커넥트 첫 실행 시 지도 하단 `오늘 수입`이 `0원`으로 갱신되기 전 잠깐 노출되는 어제 캐시 금액을 `cacheBaeminMapTodayIncome → syncBaeminFromMapTodayIncome`이 즉시 오늘 `1건`으로 저장하고, `0원` 감지 시 스캔 루프가 즉시 종료되지 않는 허점이 있었음. 또한 `inferYear`가 `today.plusDays(7)`까지 당해연도로 허용해 연초 과거 내역이 미래 날짜로 잡힐 수 있었음.
+- **내용**:
+  - `오늘 수입`이 `0원`일 때 즉시 스캔 종료 및 당일 0원 확인 플래그(`baeminMapZeroSeenDate`) 기록, 프로모션/등급 문구 경계 강화.
+  - 당일 `0원` 확인·배민 완료 이력이 없을 때는 어제 금액과 동일한 캐시 값을 즉시 무시하고, 새 비제로 금액도 3초 이상 유지될 때만(`>= 1,000원`) 반영하도록 차단.
+  - `inferYear` 미래 허용 기준을 `today.plusDays(7)`에서 `today`로 조여 미래 날짜 오기입 방지.
+
 ### [2026-12-31 #64] `v2.1.50` (`versionCode 64`) 연속 후속콜 뒤 지도 복귀 시 배달료·사이클 합계 뻥튀기 및 다중 운행 사이클 키 충돌 수정
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/LocalAccessibilityService.kt}`, `README.md`
 - **원인**: 연속 후속콜을 수행하는 동안 대기 지도 화면을 거치지 않아 `lastCoupangTodayMapPay` / `lastBaeminTodayMapPay` 기준값이 오래된 상태로 남고, 마지막 건 완료 후 지도로 복귀할 때 지도 증가분(`pay - prevSameDayPay`)에 이전 완료 배너 건들의 금액이 통째로 합산되어 단일 배달료·사이클 합계가 크게 부풀려짐. 또한 같은 날 오전/오후 2회 이상 운행 시 `event_key`(`cycle|날짜|순번`)가 충돌해 이전 세션 사이클 행이 덮어써짐.

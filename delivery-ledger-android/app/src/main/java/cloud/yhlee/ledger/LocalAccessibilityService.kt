@@ -111,6 +111,11 @@ class LocalAccessibilityService : AccessibilityService() {
     private var fastEarningsRetryUntilMs: Long = 0L
     private var lastBaeminTodayMapDate: String = ""
     private var lastBaeminTodayMapPay: Int = 0
+    private var lastBaeminPrevDayMapPay: Int = 0
+    private var baeminMapZeroSeenDate: String = ""
+    private var baeminMapCandidateDate: String = ""
+    private var baeminMapCandidatePay: Int = 0
+    private var baeminMapCandidateFirstSeenAtMs: Long = 0L
     private var baeminMapBaselineFresh: Boolean = false
     private var baeminKnownFeeSumSinceMap: Int = 0
     private var baeminUnpricedSinceMap: Int = 0
@@ -2588,7 +2593,7 @@ class LocalAccessibilityService : AccessibilityService() {
     }
 
     private fun syncBaeminFromMapTodayIncome(todayStr: String, mapPay: Int, nowMs: Long) {
-        if (mapPay <= 0) return
+        if (mapPay < 1_000) return
         val prevSameDay = lastBaeminLiveDate == todayStr
         val prevCount = if (prevSameDay) lastBaeminLiveCount else 0
         val prevPay = if (prevSameDay) lastBaeminLivePay else 0
@@ -2668,13 +2673,67 @@ class LocalAccessibilityService : AccessibilityService() {
         if (idx < 0) return
         val window = lines.subList(idx, minOf(lines.size, idx + 5))
         for (line in window) {
-            if (line.contains("최대") || line.contains("+") || line.contains("프로모션") || line.contains("미션") || line.contains("추가")) {
+            if (line.contains("최대") || line.contains("+") || line.contains("프로모션") || line.contains("미션") ||
+                line.contains("추가") || line.contains("골드") || line.contains("실버") || line.contains("브론즈") ||
+                line.contains("이번 주기") || line.contains("내 소식받기") || line.contains("/건")
+            ) {
                 break
             }
             val pay = WON_REGEX.find(line)?.groupValues?.get(1)?.replace(",", "")?.toIntOrNull()
-            if (pay != null && pay > 0) {
+            if (pay != null) {
                 val todayStr = baeminBusinessDate().toString()
+                if (pay == 0) {
+                    if (lastBaeminTodayMapDate.isNotBlank() && lastBaeminTodayMapDate != todayStr && lastBaeminTodayMapPay > 0) {
+                        lastBaeminPrevDayMapPay = lastBaeminTodayMapPay
+                    }
+                    baeminMapZeroSeenDate = todayStr
+                    baeminMapCandidateDate = ""
+                    baeminMapCandidatePay = 0
+                    baeminMapCandidateFirstSeenAtMs = 0L
+                    baeminMapBaselineFresh = true
+                    if (lastBaeminTodayMapDate != todayStr || lastBaeminTodayMapPay != 0) {
+                        lastBaeminTodayMapDate = todayStr
+                        lastBaeminTodayMapPay = 0
+                        baeminKnownFeeSumSinceMap = 0
+                        baeminUnpricedSinceMap = 0
+                        getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                            .edit()
+                            .putString(KEY_BAEMIN_MAP_DATE, todayStr)
+                            .putInt(KEY_BAEMIN_MAP_PAY, 0)
+                            .apply()
+                    }
+                    return
+                }
                 val sameDay = lastBaeminTodayMapDate == todayStr
+                if (!sameDay && lastBaeminTodayMapDate.isNotBlank() && lastBaeminTodayMapPay > 0) {
+                    lastBaeminPrevDayMapPay = lastBaeminTodayMapPay
+                }
+                // 새 날 배민 앱 첫 실행 시 어제 캐시 금액이 0.5~1초 깜빡일 때 가짜 1건 기록 차단
+                val yesterdayKnownPay = when {
+                    lastBaeminPrevDayMapPay > 0 -> lastBaeminPrevDayMapPay
+                    lastBaeminLiveDate.isNotBlank() && lastBaeminLiveDate != todayStr && lastBaeminLivePay > 0 -> lastBaeminLivePay
+                    else -> 0
+                }
+                val hasTodayLive = lastBaeminLiveDate == todayStr && lastBaeminLiveCount > 0
+                val hadRecentBaeminDeliver =
+                    lastBaeminDeliveryEventAtMs > 0L && (nowMs - lastBaeminDeliveryEventAtMs) in 0..300_000L
+                if (!hasTodayLive && !hadRecentBaeminDeliver && baeminMapZeroSeenDate != todayStr) {
+                    if (yesterdayKnownPay > 0 && pay == yesterdayKnownPay) {
+                        return
+                    }
+                    if (baeminMapCandidateDate != todayStr || baeminMapCandidatePay != pay) {
+                        baeminMapCandidateDate = todayStr
+                        baeminMapCandidatePay = pay
+                        baeminMapCandidateFirstSeenAtMs = nowMs
+                        return
+                    }
+                    if (nowMs - baeminMapCandidateFirstSeenAtMs < 3_000L) {
+                        return
+                    }
+                }
+                baeminMapCandidateDate = ""
+                baeminMapCandidatePay = 0
+                baeminMapCandidateFirstSeenAtMs = 0L
                 val wasBaselineFresh = baeminMapBaselineFresh && sameDay
                 val prevSameDayPay = if (wasBaselineFresh) lastBaeminTodayMapPay else 0
                 val knownSinceMap = if (wasBaselineFresh) baeminKnownFeeSumSinceMap else 0
@@ -3140,7 +3199,7 @@ class LocalAccessibilityService : AccessibilityService() {
         val today = LocalDate.now()
         val candidate = runCatching { LocalDate.of(today.year, month, day) }.getOrNull()
             ?: return today.year
-        return if (candidate.isAfter(today.plusDays(7))) today.year - 1 else today.year
+        return if (candidate.isAfter(today)) today.year - 1 else today.year
     }
 
     private fun collectVisibleTextAndCtas(

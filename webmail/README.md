@@ -181,6 +181,15 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2027-01-01 #149] 배민 새 날 어제 캐시 `오늘 수입` 가짜 1건 기록 차단, `inferYear` 미래 날짜 방지 및 웹 DB 과거 오기입 5건 정리 (`v2.1.51` · `v1.7.52`)
+- **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/LocalAccessibilityService.kt},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/RiderAccessibilityService.kt},README.md}`, `webmail/README.md`
+- **원인**: 새 날(06:00 이후) 배민커넥트 첫 실행 시 지도 하단 `오늘 수입`이 `0원`으로 새로고침되기 직전 잠깐 노출되는 어제 캐시 금액을 `cacheBaeminMapTodayIncome → syncBaeminFromMapTodayIncome`이 즉시 오늘 `1건`으로 저장하고, `0원`일 때 스캔 루프가 즉시 중단되지 않는 문제가 있었음. 또한 `inferYear`가 `today.plusDays(7)`까지 당해연도로 판정해 연초 과거 내역이 미래 날짜로 오기입될 수 있었음.
+- **조치 내용**:
+  - 양쪽 앱의 `cacheBaeminMapTodayIncome`에서 `0원` 감지 시 즉시 종료·`baeminMapZeroSeenDate` 기록 및 프로모션/등급 문구 경계 강화.
+  - 당일 `0원` 확인·배민 완료 이력이 없을 때는 어제 최종 금액과 동일한 캐시 값을 무시하고, 첫 비제로 금액도 3초 이상 동일 유지(`>= 1,000원`)될 때만 반영하도록 차단.
+  - `inferYear` 미래 허용 기준을 `today.plusDays(7)`에서 `today`로 조정하고, 웹 DB(`delivery-earnings/data/earnings.db`)에 `2026-12-01` 연도 추정 오류로 중복 저장돼 있던 `2027-01-01~06` 쿠팡 5건(실제 `2026-01-01~06`과 완전 중복 확인) 삭제 정리.
+- **검증**: 웹 DB `2027-01-01` 이후 오기입 0건 및 `2026-01-01~06` 원본 보존 확인, OPSEC 점검 후 `main` 푸시 및 GitHub Actions 양쪽 서명 APK(`v2.1.51` code 65 / `v1.7.52` code 71) 빌드·게시·DEX 검증.
+
 ### [2026-12-31 #148] 연속 후속콜 뒤 지도 복귀 시 배달료·사이클 합계 과다 집계 및 다중 운행 `event_key` 충돌 수정 (`v2.1.50` · `v1.7.51`)
 - **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/LocalAccessibilityService.kt},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/RiderAccessibilityService.kt},README.md}`, `webmail/README.md`
 - **원인**: 연속 후속콜을 수행하는 동안 대기 지도 화면을 거치지 않아 `lastCoupangTodayMapPay` / `lastBaeminTodayMapPay` 기준값이 오래된 상태로 남아, 이후 지도로 복귀할 때 지도 증가분(`pay - prevSameDayPay`)에 이미 배너로 집계된 직전 N건 금액이 통째로 합산되어 단건 배달료 및 사이클 합계가 크게 부풀려지는 버그 확인. 추가로 하루 다중 운행 시 `event_key`(`cycle|날짜|순번`) 충돌로 이전 세션 사이클 행이 덮어써지는 문제도 함께 발견.
