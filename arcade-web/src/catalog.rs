@@ -606,6 +606,7 @@ pub fn lookup_known_meta(stem: &str) -> Option<KnownMeta> {
 
         // PC DOS & Console Classics
         "uw2_kr" => m("대항해시대 2 (PC DOS 한글판)", "시뮬레이션", "Koei", 1994, "dos", None),
+        "loh2_kr" => m("영웅전설 2 (PC DOS 한글판)", "RPG", "Falcom / 만트라", 1995, "dos", None),
         "loh4_kr" => m("영웅전설 4: 주홍물방울 (PC DOS 한글판)", "RPG", "Falcom / 만트라", 1996, "dos", None),
         "unchartd" => m("대항해시대 (NES 미국판)", "시뮬레이션", "Koei", 1991, "nes", None),
         "newhoriz" => m("대항해시대 (SNES 미국판)", "시뮬레이션", "Koei", 1992, "snes", None),
@@ -1019,6 +1020,9 @@ mod tests {
         assert!(is_cps3_cd_stub("jojo", 129_241));
         assert!(!is_cps3_cd_stub("jojoba", 54_256_946));
         // PC DOS Korean classics
+        let loh2 = lookup_known_meta("loh2_kr").expect("loh2_kr metadata");
+        assert_eq!(loh2.core, "dos");
+        assert_eq!(loh2.genre, "RPG");
         let loh4 = lookup_known_meta("loh4_kr").expect("loh4_kr metadata");
         assert_eq!(loh4.core, "dos");
         assert_eq!(loh4.genre, "RPG");

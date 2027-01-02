@@ -44,6 +44,13 @@ docker compose up -d --build arcade-web
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 민감 정보(비밀번호, API 키, 토큰)는 이 문서에 기록하지 않는다.
 
+### [2027-01-02 #22] 영웅전설 2 (PC DOS 한글판) 패키징·등록 및 실구동 검증 (`dos/loh2_kr.zip`)
+- **변경 파일**: `src/catalog.rs`, `README.md`
+- **내용**:
+  - 외장 M.2 SSD의 `dos/loh2_kr/` 원본 폴더(`ED2/` + `CD/ED2.bin`·`ED2.cue` + `.jsdos/`)를 스캔 오염 방지용으로 `raw_backup/loh2_kr`로 안전 보관하고, `DOSBox-Pure`용 클린 아카이브 `dos/loh2_kr.zip`(1,044개 파일, `245.96 MB`, `CD/ED2.bin`은 O(1) 랜덤 시크를 위해 `ZIP_STORED` 저장·나머지 Deflate·`PLAY.BAT` 포함·AppleDouble `._*` 제거)을 생성.
+  - `catalog.rs`에 `loh2_kr` → `영웅전설 2 (PC DOS 한글판)`(`RPG`, `Falcom / 만트라`, `1995`, `dos`) 메타데이터 및 단위 테스트 추가, `media/snaps/loh2_kr.png` 인게임 썸네일 저장.
+- **검증**: `unzip -tq loh2_kr.zip`, `cargo test --release` 및 `arcade-web:arm64` 배포(`922 visible, 194 auto-hidden, 56 BIOS`, `health=200`, 비로그인 `401`), 실제 `dosbox_pure` WASM(Chrome 헤드리스)으로 `ED2.cue` `D:` 자동 마운트 → `C:\ED2\ED2.COM` 실행 → 타이틀(`서장 평화로운 날 / 처음부터 시작하기`) → 본편 인게임(엘아스타 침실·알현실) 진입 100% 실구동 확인.
+
 ### [2026-12-30 #21] PC DOS (`DOSBox-Pure`) 모바일 전용 실 키보드 터치 컨트롤러 탑재 (`player.js?v=8` · `app.js?v=12` · `styles.css?v=20261230a`)
 - **변경 파일**: `static/{player.html,player.js,styles.css,index.html,app.js}`, `README.md`
 - **원인 및 수정**:

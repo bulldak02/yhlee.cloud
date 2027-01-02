@@ -181,6 +181,11 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2027-01-02 #152] 오락실(`arcade.yhlee.cloud`) 영웅전설 2 (PC DOS 한글판) 패키징·등록 및 실구동 검증
+- **변경 파일**: `arcade-web/{src/catalog.rs,README.md}`, `webmail/README.md`
+- **내용**: 외장 M.2 SSD의 `dos/loh2_kr/` 원본을 `raw_backup/loh2_kr`로 이동 보관하고 `DOSBox-Pure`용 클린 ZIP(`dos/loh2_kr.zip`, `245.96 MB`, `CD/ED2.bin` 무압축 저장으로 WASM O(1) 시크 지원 + `PLAY.BAT`)을 생성. `catalog.rs`에 `loh2_kr` → `영웅전설 2 (PC DOS 한글판)`(`RPG`, `Falcom / 만트라`, `1995`, `dos`) 메타데이터·테스트를 등록하고 인게임 스냅샷 썸네일(`media/snaps/loh2_kr.png`)을 추가.
+- **검증**: `unzip -tq`, `cargo test --release` 및 `arcade-web:arm64` 배포(`922 visible, 194 auto-hidden, 56 BIOS`, `health=200`, 비로그인 `401`), 실제 `dosbox_pure` WASM(Chrome 헤드리스)으로 `ED2.cue` `D:` 자동 마운트 → `C:\ED2\ED2.COM` → `서장 평화로운 날` 본편(엘아스타) 진입 실구동 확인.
+
 ### [2027-01-01 #151] 조리대기 5분 경과 시 3초 오버레이 알림 팝업 추가 (`v2.1.53` · `v1.7.54`)
 - **변경 파일**: `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{DeliveryEventPopup.kt,RideStateBus.kt,LocalAccessibilityService.kt,RideTrackerService.kt}},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{DeliveryEventPopup.kt,RiderRideStateBus.kt,RiderAccessibilityService.kt,RiderRideService.kt}},README.md}`, `webmail/README.md`
 - **내용**: 양쪽 안드로이드 앱에 건별 조리대기 5분(300초) 경과 감지(`currentCookOrderElapsedSec`, `checkCookWaitFiveMinAlert`, 연속 매장 픽업·상태 전환 시 자동 리셋)와 주황색 강조 팝업 `DeliveryEventPopup.showCookWaitAlert()`(**`[조리5분] ⏰ 조리대기 5분 경과`**, 플랫폼·매장명·주문번호 표시, `durationMs = 3_000L` 3초 자동 닫힘, 화면 꺼짐 상태였다면 켠 직후 표시)를 추가.
