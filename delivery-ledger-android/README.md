@@ -34,6 +34,10 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2027-01-02 #70] `v2.1.56` (`versionCode 70`) 퀵 오버레이에 `📷 단속` 후면카메라 제보 아이콘 및 ON/OFF 토글 추가
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{QuickOverlayService.kt,MainActivity.kt}}`, `README.md`
+- **내용**: `delivery-rider-android` `v1.7.57`과 동일 패리티로 퀵 오버레이(자유 배치·묶음 바 모두 지원)에 **`📷 단속`** 후면카메라 제보 아이콘(탭: 제보/측정 취소, 길게: 직전 제보 취소, 위치 저장/초기화) 및 설정 ON/OFF 토글(`show_camera`, 기본 ON)을 추가.
+
 ### [2027-01-02 #69] `v2.1.55` (`versionCode 69`) 연도별 조회(`◀ 📆 연도 ▶`) 및 기간 직접 선택(`🗓 기간 선택`) 추가
 - **변경 파일**: `app/{build.gradle.kts,src/main/res/layout/activity_main.xml,src/main/java/cloud/yhlee/ledger/{MainActivity.kt,LocalLedgerDb.kt}}`, `README.md`
 - **내용**: `delivery-rider-android` `v1.7.56`과 동일 패리티로 홈 필터 바에 연도별 조회(`◀ | 📆 2027년 | ▶`)·기간 직접 선택(`🗓 기간 선택`, 시작/종료 달력 + 빠른 기간 프리셋)을 추가하고 연간 조회 시 전체 내역이 표시되도록 `LocalLedgerDb.listEarnings` 기본 상한을 `200→500`으로 확장.

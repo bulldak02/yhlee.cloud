@@ -36,6 +36,10 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2027-01-02 #74] `v1.7.57` (`versionCode 76`) 퀵 오버레이에 `📷 단속` 후면카메라 제보 아이콘 및 ON/OFF 토글 추가
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderQuickOverlayService.kt,MainActivity.kt}}`, `README.md`
+- **내용**: 퀵 오버레이(자유 배치·묶음 바 모두 지원)에 **`📷 단속`** 후면카메라 제보 버블(짧게 탭: 즉시/30초 GPS 자동 방향 제보 또는 측정 취소, 650ms 길게 누르기: 직전 제보 취소, 개별 위치 저장·초기화 지원)과 퀵 오버레이 설정 내 ON/OFF 체크박스(`show_camera`, 기본 ON)를 추가.
+
 ### [2027-01-02 #73] `v1.7.56` (`versionCode 75`) 연도별 조회(`◀ 📆 연도 ▶`) 및 기간 직접 선택(`🗓 기간 선택`) 추가
 - **변경 파일**: `app/{build.gradle.kts,src/main/res/layout/activity_main.xml,src/main/java/cloud/yhlee/rider/MainActivity.kt}`, `README.md`
 - **내용**:

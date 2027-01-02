@@ -10,7 +10,9 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
@@ -35,6 +37,7 @@ class RiderQuickOverlayService : Service() {
 
     private lateinit var wm: WindowManager
     private lateinit var audioManager: AudioManager
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val activeWindows = ArrayList<Pair<View, WindowManager.LayoutParams>>()
 
     override fun onCreate() {
@@ -75,6 +78,7 @@ class RiderQuickOverlayService : Service() {
 
     override fun onDestroy() {
         isShowing = false
+        mainHandler.removeCallbacksAndMessages(null)
         clearAllWindows()
         super.onDestroy()
     }
@@ -99,9 +103,10 @@ class RiderQuickOverlayService : Service() {
         }
         val showCoupang = isShowCoupang(this)
         val showBaemin = isShowBaemin(this)
+        val showCamera = isShowCamera(this)
         val showVolume = isShowVolume(this)
         val customApps = getCustomApps(this)
-        if (!showCoupang && !showBaemin && !showVolume && customApps.isEmpty()) {
+        if (!showCoupang && !showBaemin && !showCamera && !showVolume && customApps.isEmpty()) {
             stopSelf()
             return
         }
@@ -111,7 +116,7 @@ class RiderQuickOverlayService : Service() {
         val (screenW, screenH) = getScreenSizePx()
 
         if (getLayoutMode(this) == LAYOUT_DOCK) {
-            buildDockOverlay(showCoupang, showBaemin, showVolume, customApps, sizePx, alphaF, screenW, screenH)
+            buildDockOverlay(showCoupang, showBaemin, showCamera, showVolume, customApps, sizePx, alphaF, screenW, screenH)
         } else {
             if (showCoupang) {
                 val defX = ((screenW * 0.28f).toInt()).coerceAtLeast(dp(12))
@@ -160,6 +165,25 @@ class RiderQuickOverlayService : Service() {
                     screenW = screenW,
                     screenH = screenH,
                     touchTargets = listOf(btn to { launchTargetApp(PKG_BAEMIN, "배민커넥트") }),
+                    exactWindowSize = true
+                )
+            }
+            if (showCamera) {
+                val defX = ((screenW * 0.72f).toInt()).coerceIn(dp(12), (screenW - sizePx - dp(12)).coerceAtLeast(dp(12)))
+                val defY = ((screenH * 0.64f).toInt()).coerceAtLeast(dp(96))
+                val btn = createCameraBubble(sizePx)
+                addFloatingWindow(
+                    root = btn,
+                    posKey = KEY_POS_CAMERA,
+                    defX = defX,
+                    defY = defY,
+                    estW = sizePx,
+                    estH = sizePx,
+                    alphaF = alphaF,
+                    screenW = screenW,
+                    screenH = screenH,
+                    touchTargets = listOf(btn to { triggerCameraReport() }),
+                    longPressTargets = mapOf(btn to { undoLastCameraReport() }),
                     exactWindowSize = true
                 )
             }
@@ -234,6 +258,7 @@ class RiderQuickOverlayService : Service() {
     private fun buildDockOverlay(
         showCoupang: Boolean,
         showBaemin: Boolean,
+        showCamera: Boolean,
         showVolume: Boolean,
         customApps: List<String>,
         sizePx: Int,
@@ -272,6 +297,7 @@ class RiderQuickOverlayService : Service() {
         dock.addView(handle)
 
         val targets = ArrayList<Pair<View, (() -> Unit)?>>()
+        val longTargets = HashMap<View, () -> Unit>()
         targets.add(dock to null)
         targets.add(handle to null)
 
@@ -299,6 +325,12 @@ class RiderQuickOverlayService : Service() {
             )
             appViews.add(btn)
             targets.add(btn to { launchTargetApp(PKG_BAEMIN, "배민커넥트") })
+        }
+        if (showCamera) {
+            val btn = createCameraBubble(itemSize)
+            appViews.add(btn)
+            targets.add(btn to { triggerCameraReport() })
+            longTargets[btn] = { undoLastCameraReport() }
         }
         for (pkg in customApps) {
             val appName = getAppDisplayName(this, pkg)
@@ -424,8 +456,70 @@ class RiderQuickOverlayService : Service() {
             alphaF = alphaF,
             screenW = screenW,
             screenH = screenH,
-            touchTargets = targets
+            touchTargets = targets,
+            longPressTargets = longTargets
         )
+    }
+
+    private fun createCameraBubble(sizePx: Int): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(sizePx, sizePx)
+            minimumWidth = sizePx
+            minimumHeight = sizePx
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#BE123C"))
+                setStroke(dp(2), Color.parseColor("#FDA4AF"))
+            }
+            elevation = dp(6).toFloat()
+        }
+        val iconScale = (sizePx / dp(52).coerceAtLeast(1).toFloat()).coerceIn(0.75f, 1.25f)
+        val tvIcon = TextView(this).apply {
+            text = "📷"
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17f * iconScale)
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+        }
+        val tvLabel = TextView(this).apply {
+            text = "단속"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 9.5f * iconScale)
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+        }
+        box.addView(tvIcon)
+        box.addView(tvLabel)
+        return box
+    }
+
+    private fun triggerCameraReport() {
+        val i = Intent(this, RiderRideService::class.java).apply {
+            action = if (RiderRideService.isReportingCamera30s) {
+                RiderRideService.ACTION_CANCEL_CAMERA_REPORT
+            } else {
+                RiderRideService.ACTION_REPORT_CAMERA
+            }
+        }
+        runCatching {
+            if (!RiderRideStateBus.isRunning && !RiderRideService.isReportingCamera30s && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(i)
+            } else {
+                startService(i)
+            }
+        }.onFailure {
+            Toast.makeText(applicationContext, "후면단속 제보 실행에 실패했습니다.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun undoLastCameraReport() {
+        runCatching {
+            startService(Intent(this, RiderRideService::class.java).apply {
+                action = RiderRideService.ACTION_UNDO_LAST_CAMERA
+            })
+        }
     }
 
     private fun createAppBubble(
@@ -510,6 +604,7 @@ class RiderQuickOverlayService : Service() {
         screenW: Int,
         screenH: Int,
         touchTargets: List<Pair<View, (() -> Unit)?>>,
+        longPressTargets: Map<View, () -> Unit> = emptyMap(),
         exactWindowSize: Boolean = false
     ) {
         val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -539,11 +634,14 @@ class RiderQuickOverlayService : Service() {
         val dragSlopPx = dp(10).toFloat()
 
         for ((targetView, onTap) in touchTargets) {
+            val onLongPress = longPressTargets[targetView]
             var startX = 0
             var startY = 0
             var downRawX = 0f
             var downRawY = 0f
             var dragging = false
+            var longPressFired = false
+            var longPressTask: Runnable? = null
 
             targetView.setOnTouchListener { v, event ->
                 when (event.action) {
@@ -553,9 +651,23 @@ class RiderQuickOverlayService : Service() {
                         downRawX = event.rawX
                         downRawY = event.rawY
                         dragging = false
+                        longPressFired = false
+                        longPressTask?.let { mainHandler.removeCallbacks(it) }
                         if (onTap != null) {
                             v.scaleX = 0.91f
                             v.scaleY = 0.91f
+                        }
+                        if (onLongPress != null) {
+                            val r = Runnable {
+                                if (!dragging) {
+                                    longPressFired = true
+                                    v.scaleX = 1f
+                                    v.scaleY = 1f
+                                    onLongPress.invoke()
+                                }
+                            }
+                            longPressTask = r
+                            mainHandler.postDelayed(r, 650L)
                         }
                         true
                     }
@@ -565,6 +677,8 @@ class RiderQuickOverlayService : Service() {
                             val dy = event.rawY - downRawY
                             if (!dragging && hypot(dx.toDouble(), dy.toDouble()) > dragSlopPx) {
                                 dragging = true
+                                longPressTask?.let { mainHandler.removeCallbacks(it) }
+                                longPressTask = null
                                 if (onTap != null) {
                                     v.scaleX = 1f
                                     v.scaleY = 1f
@@ -581,18 +695,22 @@ class RiderQuickOverlayService : Service() {
                         true
                     }
                     MotionEvent.ACTION_UP -> {
+                        longPressTask?.let { mainHandler.removeCallbacks(it) }
+                        longPressTask = null
                         if (onTap != null) {
                             v.scaleX = 1f
                             v.scaleY = 1f
                         }
                         if (dragging) {
                             savePos(this, posKey, lp.x, lp.y)
-                        } else {
+                        } else if (!longPressFired) {
                             onTap?.invoke()
                         }
                         true
                     }
                     MotionEvent.ACTION_CANCEL -> {
+                        longPressTask?.let { mainHandler.removeCallbacks(it) }
+                        longPressTask = null
                         if (onTap != null) {
                             v.scaleX = 1f
                             v.scaleY = 1f
@@ -687,6 +805,7 @@ class RiderQuickOverlayService : Service() {
         private const val KEY_LAYOUT_MODE = "layout_mode"
         private const val KEY_SHOW_COUPANG = "show_coupang"
         private const val KEY_SHOW_BAEMIN = "show_baemin"
+        private const val KEY_SHOW_CAMERA = "show_camera"
         private const val KEY_SHOW_VOLUME = "show_volume"
         private const val KEY_CUSTOM_APPS = "custom_apps_csv"
         private const val KEY_VOLUME_STREAM = "volume_stream"
@@ -698,6 +817,7 @@ class RiderQuickOverlayService : Service() {
 
         private const val KEY_POS_COUPANG = "pos_coupang"
         private const val KEY_POS_BAEMIN = "pos_baemin"
+        private const val KEY_POS_CAMERA = "pos_camera"
         private const val KEY_POS_VOLUME = "pos_volume"
         private const val KEY_POS_DOCK = "pos_dock"
         private const val KEY_POS_CUSTOM_PREFIX = "pos_custom_"
@@ -741,6 +861,11 @@ class RiderQuickOverlayService : Service() {
         fun isShowBaemin(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_SHOW_BAEMIN, true)
         fun setShowBaemin(ctx: Context, show: Boolean) {
             prefs(ctx).edit().putBoolean(KEY_SHOW_BAEMIN, show).apply()
+        }
+
+        fun isShowCamera(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_SHOW_CAMERA, true)
+        fun setShowCamera(ctx: Context, show: Boolean) {
+            prefs(ctx).edit().putBoolean(KEY_SHOW_CAMERA, show).apply()
         }
 
         fun isShowVolume(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_SHOW_VOLUME, true)
@@ -840,6 +965,7 @@ class RiderQuickOverlayService : Service() {
             val ed = p.edit()
                 .remove("${KEY_POS_COUPANG}_x").remove("${KEY_POS_COUPANG}_y")
                 .remove("${KEY_POS_BAEMIN}_x").remove("${KEY_POS_BAEMIN}_y")
+                .remove("${KEY_POS_CAMERA}_x").remove("${KEY_POS_CAMERA}_y")
                 .remove("${KEY_POS_VOLUME}_x").remove("${KEY_POS_VOLUME}_y")
                 .remove("${KEY_POS_DOCK}_x").remove("${KEY_POS_DOCK}_y")
             for (k in p.all.keys) {
@@ -872,7 +998,7 @@ class RiderQuickOverlayService : Service() {
         fun shouldBeVisible(ctx: Context): Boolean {
             if (!isEnabled(ctx)) return false
             if (!Settings.canDrawOverlays(ctx.applicationContext)) return false
-            if (!isShowCoupang(ctx) && !isShowBaemin(ctx) && !isShowVolume(ctx) && getCustomApps(ctx).isEmpty()) return false
+            if (!isShowCoupang(ctx) && !isShowBaemin(ctx) && !isShowCamera(ctx) && !isShowVolume(ctx) && getCustomApps(ctx).isEmpty()) return false
             val snap = RiderRideStateBus.snapshot()
             if (isHideOnPause(ctx) && snap.isRunning && snap.phase == RiderPhase.PAUSED) return false
             return getDisplayMode(ctx) == MODE_ALWAYS || snap.isRunning

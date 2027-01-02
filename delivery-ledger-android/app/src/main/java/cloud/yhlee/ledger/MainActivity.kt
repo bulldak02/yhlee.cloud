@@ -3371,8 +3371,19 @@ class MainActivity : AppCompatActivity() {
                 QuickOverlayService.syncState(this@MainActivity)
             }
         }
+        val cbCamera = android.widget.CheckBox(this).apply {
+            text = "📷 후면단속 카메라 제보 (탭: 제보 · 길게: 직전 취소)"
+            setTextColor(Color.parseColor("#E2E8F0"))
+            textSize = 13f
+            isChecked = QuickOverlayService.isShowCamera(this@MainActivity)
+            setOnCheckedChangeListener { _, checked ->
+                QuickOverlayService.setShowCamera(this@MainActivity, checked)
+                QuickOverlayService.syncState(this@MainActivity)
+            }
+        }
         box.addView(cbCoupang)
         box.addView(cbBaemin)
+        box.addView(cbCamera)
         box.addView(cbVolume)
 
         // 다른 앱 추가 / 관리 섹션

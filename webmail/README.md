@@ -181,6 +181,11 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2027-01-02 #156] 양쪽 Android 퀵 오버레이에 `📷 단속` 후면카메라 제보 아이콘 및 ON/OFF 토글 추가 (`v2.1.56` · `v1.7.57`)
+- **변경 파일**: `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderQuickOverlayService.kt,MainActivity.kt}},README.md}`, `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{QuickOverlayService.kt,MainActivity.kt}},README.md}`, `webmail/README.md`
+- **내용**: 양쪽 안드로이드 앱의 플로팅 퀵 오버레이(자유 배치·묶음 바)에 **`📷 단속`** 후면카메라 제보 아이콘(원탭 제보·측정 중 탭 시 취소·650ms 길게 누르면 직전 제보 취소, 개별 좌표 저장·초기화 포함)과 `🎛️ 퀵 오버레이 설정` 내 ON/OFF 선택 토글(`show_camera`, 기본 ON)을 동일 패리티로 추가.
+- **검증**: 양쪽 코드 패리티·OPSEC 점검 후 `main` 푸시 및 GitHub Actions 양쪽 서명 APK(`v2.1.56` code 70 / `v1.7.57` code 76) 빌드·게시·DEX 검증.
+
 ### [2027-01-02 #155] 배달 대시보드 웹(`?v=20270102a`) 및 양쪽 Android 앱(`v2.1.55` · `v1.7.56`) 연도별 조회·기간 직접 선택 추가
 - **변경 파일**: `delivery-earnings/{src/handlers.rs,static/{index.html,styles.css,app.js},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/res/layout/activity_main.xml,src/main/java/cloud/yhlee/rider/MainActivity.kt},README.md}`, `delivery-ledger-android/{app/{build.gradle.kts,src/main/res/layout/activity_main.xml,src/main/java/cloud/yhlee/ledger/{MainActivity.kt,LocalLedgerDb.kt}},README.md}`, `webmail/README.md`
 - **내용**:
