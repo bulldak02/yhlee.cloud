@@ -35,7 +35,11 @@ RUN curl -fsSL "https://github.com/EmulatorJS/EmulatorJS/releases/download/v4.2.
          && curl -fsSL "https://cdn.emulatorjs.org/stable/data/cores/reports/dosbox_pure.json" -o /emu/dist/cores/reports/dosbox_pure.json; \
        fi \
     && sed -i 's/if(\["arcade","mame"\].includes(this.getCore(!0)))/if(["arcade","mame","dos"].includes(this.getCore(!0)))/' /emu/dist/emulator.min.js \
-    && grep -q 'if(\["arcade","mame","dos"\].includes(this.getCore(!0)))' /emu/dist/emulator.min.js \
+    && grep -qF 'if(["arcade","mame","dos"].includes(this.getCore(!0)))' /emu/dist/emulator.min.js \
+    && sed -i 's#this\.setupDisksMenu(),this\.gameManager\.getDiskCount()>1||(this\.diskParent\.style\.display="none"),this\.setupSettingsMenu()#this.setupSettingsMenu(),this.setupDisksMenu(),this.gameManager.getDiskCount()>1||(this.diskParent.style.display="none")#' /emu/dist/emulator.min.js \
+    && grep -qF 'this.setupSettingsMenu(),this.setupDisksMenu(),this.gameManager.getDiskCount()>1||(this.diskParent.style.display="none")' /emu/dist/emulator.min.js \
+    && sed -i 's#menuOptionChanged(t,e){this\.saveSettings(),this\.allSettings\[t\]=e,#menuOptionChanged(t,e){this.saveSettings(),this.allSettings||(this.allSettings={}),this.allSettings[t]=e,#' /emu/dist/emulator.min.js \
+    && grep -qF 'menuOptionChanged(t,e){this.saveSettings(),this.allSettings||(this.allSettings={}),this.allSettings[t]=e,' /emu/dist/emulator.min.js \
     && ls -lh /emu/dist /emu/dist/cores /emu/dist/cores/reports \
     && rm -rf /emu/raw
 

@@ -181,6 +181,11 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2027-01-02 #153] 오락실(`arcade.yhlee.cloud`) 초시공영웅전설 2 & 외전 북방밀사(2-CD) 등록 및 EmulatorJS 멀티디스크 버그 수정
+- **변경 파일**: `arcade-web/{Dockerfile,src/{catalog.rs,handlers.rs},static/{player.html,player.js},README.md}`, `webmail/README.md`
+- **내용**: 외장 M.2 SSD의 `dos/super2_dos/`·`dos/super2sp_dos/` 원본을 `raw_backup/`으로 보관하고 CUE 대소문자 보정·`.iso→.bin` 중복 디스크 정리·CD 이미지/OGG 무압축(`ZIP_STORED`)·최상단 `0_PLAY.BAT`(`/l` 옵션으로 SciTech 모드 분석 스킵)을 적용한 `dos/super2_dos.zip`(`301.98 MB`)·`dos/super2sp_dos.zip`(`455.02 MB`, 2-CD) 생성. 또한 멀티디스크 실행 시 `setupDisksMenu()`가 `this.allSettings` 초기화 전에 호출돼 `Failed to start game`으로 중단되던 EmulatorJS v4.2.3 업스트림 버그를 `Dockerfile`에서 패치하고 캐시 무효화(`player.js?v=9`, `emulator.min.js?v=20270102`, `.js/.css` `no-cache`)를 적용, `catalog.rs` 메타데이터·테스트 및 크롭 타이틀 썸네일 2종 추가.
+- **검증**: `zipfile.testzip()`, `node --check`, `cargo test --release`, `arcade-web:arm64` 배포(`924 visible, 194 auto-hidden, 56 BIOS`, `health=200`, 비로그인 `401`, 패치 2건 확인), 실제 `dosbox_pure` WASM(Chrome 헤드리스)으로 두 게임 모두 `C:\0_PLAY.BAT` → SVGA 타이틀·메뉴 진입(`disks=1` / `disks=2`) 실구동 검증 및 `docker builder prune -af`(`13.21 GB` 회수).
+
 ### [2027-01-02 #152] 오락실(`arcade.yhlee.cloud`) 영웅전설 2 (PC DOS 한글판) 패키징·등록 및 실구동 검증
 - **변경 파일**: `arcade-web/{src/catalog.rs,README.md}`, `webmail/README.md`
 - **내용**: 외장 M.2 SSD의 `dos/loh2_kr/` 원본을 `raw_backup/loh2_kr`로 이동 보관하고 `DOSBox-Pure`용 클린 ZIP(`dos/loh2_kr.zip`, `245.96 MB`, `CD/ED2.bin` 무압축 저장으로 WASM O(1) 시크 지원 + `PLAY.BAT`)을 생성. `catalog.rs`에 `loh2_kr` → `영웅전설 2 (PC DOS 한글판)`(`RPG`, `Falcom / 만트라`, `1995`, `dos`) 메타데이터·테스트를 등록하고 인게임 스냅샷 썸네일(`media/snaps/loh2_kr.png`)을 추가.

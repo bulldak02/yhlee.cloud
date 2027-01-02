@@ -44,6 +44,16 @@ docker compose up -d --build arcade-web
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 민감 정보(비밀번호, API 키, 토큰)는 이 문서에 기록하지 않는다.
 
+### [2027-01-02 #23] 초시공영웅전설 2 & 외전 북방밀사(2-CD) 패키징·등록 및 EmulatorJS 멀티디스크 부팅 버그 수정 (`player.js?v=9`)
+- **변경 파일**: `Dockerfile`, `src/{catalog.rs,handlers.rs}`, `static/{player.html,player.js}`, `README.md`
+- **내용**:
+  - 외장 M.2 SSD의 `dos/super2_dos/`·`dos/super2sp_dos/` 원본 폴더를 스캔 오염 방지용으로 `raw_backup/{super2_dos,super2sp_dos}`로 이동 보관하고, `DOSBox-Pure`용 클린 ZIP 2종을 생성:
+    - `dos/super2_dos.zip` (`301.98 MB`, 118개 파일): `CD/SUPER2.cue` 대소문자 보정(`Track01.bin` + `Track02..15.ogg`, O(1) 시크를 위해 CD 이미지·OGG `ZIP_STORED`), SciTech 모드 분석 프롬프트 생략용 `/l` 플래그(`0_PLAY.BAT`·`PLAY.BAT` → `SUPER2.EXE /l`, 시작 메뉴 최상단 고정).
+    - `dos/super2sp_dos.zip` (`455.02 MB`, 95개 파일, 2-CD): `CD/SUPERSP_1.cue`·`SUPERSP_2.cue` 대소문자 보정(`SUPERSP_1/2.bin` + OGG 33트랙 `ZIP_STORED`, `game.conf` 제외), `0_PLAY.BAT`·`PLAY.BAT` → `SUPERSP.EXE /l`.
+  - **EmulatorJS v4.2.3 멀티디스크 크래시 패치 (`Dockerfile`, `handlers.rs`, `player.js`, `player.html`)**: 2-CD 게임(`getDiskCount() > 1`) 실행 시 `setupDisksMenu()`가 `setupSettingsMenu()`보다 먼저 호출되어 `this.allSettings`가 `undefined`인 상태에서 `menuOptionChanged("disk", ...)`가 `TypeError`로 `Failed to start game`을 일으키던 업스트림 버그를 수정(`setupSettingsMenu()` 선행 호출 + `this.allSettings` 가드). `EJS_paths`·`loader.js?v=20270102`·`player.js?v=9` 캐시 무효화 및 `serve_emulatorjs` `.js/.css` `private, no-cache` 적용.
+  - `catalog.rs`에 `super2_dos`(`초시공영웅전설 2: 복수마신 (PC DOS 중문판)`, `RPG`, `UserJoy`, `1997`)·`super2sp_dos`(`초시공영웅전설 2 외전: 북방밀사 (PC DOS 중문판)`, `RPG`, `UserJoy`, `1998`) 메타데이터 및 단위 테스트 추가, `media/snaps/{super2_dos,super2sp_dos}.png` 크롭 타이틀 썸네일 저장.
+- **검증**: `zipfile.testzip()`, `node --check`, `cargo test --release` 및 `arcade-web:arm64` 배포(`924 visible, 194 auto-hidden, 56 BIOS`, `health=200`, 비로그인 `401`, 패치 2건 컨테이너 내 `grep` 확인), 실제 `dosbox_pure` WASM(Chrome 헤드리스)으로 두 게임 모두 `C:\0_PLAY.BAT` 실행 → SciTech 프롬프트 없이 SVGA 타이틀·메뉴 진입(`super2_dos` `disks=1`, `super2sp_dos` `disks=2` 디스크 스위처 인식) 실구동 확인, `docker builder prune -af`(`13.21 GB` 회수).
+
 ### [2027-01-02 #22] 영웅전설 2 (PC DOS 한글판) 패키징·등록 및 실구동 검증 (`dos/loh2_kr.zip`)
 - **변경 파일**: `src/catalog.rs`, `README.md`
 - **내용**:

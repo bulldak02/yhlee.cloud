@@ -608,6 +608,8 @@ pub fn lookup_known_meta(stem: &str) -> Option<KnownMeta> {
         "uw2_kr" => m("대항해시대 2 (PC DOS 한글판)", "시뮬레이션", "Koei", 1994, "dos", None),
         "loh2_kr" => m("영웅전설 2 (PC DOS 한글판)", "RPG", "Falcom / 만트라", 1995, "dos", None),
         "loh4_kr" => m("영웅전설 4: 주홍물방울 (PC DOS 한글판)", "RPG", "Falcom / 만트라", 1996, "dos", None),
+        "super2_dos" => m("초시공영웅전설 2: 복수마신 (PC DOS 중문판)", "RPG", "UserJoy", 1997, "dos", None),
+        "super2sp_dos" => m("초시공영웅전설 2 외전: 북방밀사 (PC DOS 중문판)", "RPG", "UserJoy", 1998, "dos", None),
         "unchartd" => m("대항해시대 (NES 미국판)", "시뮬레이션", "Koei", 1991, "nes", None),
         "newhoriz" => m("대항해시대 (SNES 미국판)", "시뮬레이션", "Koei", 1992, "snes", None),
         _ => None,
@@ -1026,5 +1028,13 @@ mod tests {
         let loh4 = lookup_known_meta("loh4_kr").expect("loh4_kr metadata");
         assert_eq!(loh4.core, "dos");
         assert_eq!(loh4.genre, "RPG");
+        let super2 = lookup_known_meta("super2_dos").expect("super2_dos metadata");
+        assert_eq!(super2.core, "dos");
+        assert_eq!(super2.genre, "RPG");
+        assert_eq!(super2.year, 1997);
+        let super2sp = lookup_known_meta("super2sp_dos").expect("super2sp_dos metadata");
+        assert_eq!(super2sp.core, "dos");
+        assert_eq!(super2sp.genre, "RPG");
+        assert_eq!(super2sp.year, 1998);
     }
 }

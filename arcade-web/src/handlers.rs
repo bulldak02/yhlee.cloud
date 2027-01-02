@@ -896,7 +896,8 @@ pub async fn serve_emulatorjs(
     let Some(full_path) = safe_resolve_under(&state.emulatorjs_dir, &rel_path) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let mime = match full_path.extension().and_then(|e| e.to_str()).unwrap_or("") {
+    let ext = full_path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let mime = match ext {
         "js" => "application/javascript; charset=utf-8",
         "css" => "text/css; charset=utf-8",
         "json" => "application/json; charset=utf-8",
@@ -906,12 +907,16 @@ pub async fn serve_emulatorjs(
         "png" => "image/png",
         _ => "application/octet-stream",
     };
+    let cache_control = match ext {
+        "js" | "css" => "private, no-cache",
+        _ => "private, max-age=86400",
+    };
     match tokio::fs::read(&full_path).await {
         Ok(bytes) => (
             StatusCode::OK,
             [
                 (header::CONTENT_TYPE, mime),
-                (header::CACHE_CONTROL, "private, max-age=86400"),
+                (header::CACHE_CONTROL, cache_control),
                 (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
             ],
             bytes,

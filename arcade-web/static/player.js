@@ -570,6 +570,9 @@
     window.EJS_gameUrl = finalRomUrl;
     window.EJS_gameName = String(gameName || "Arcade").slice(0, 80);
     window.EJS_pathtodata = `${window.location.origin}/emulatorjs/`;
+    window.EJS_paths = {
+      "emulator.min.js": `${window.location.origin}/emulatorjs/emulator.min.js?v=20270102`,
+    };
     window.EJS_language = "ko";
     window.EJS_startOnLoaded = true;
     window.EJS_color = "#8b5cf6";
@@ -722,7 +725,7 @@
     };
 
     const script = document.createElement("script");
-    script.src = "/emulatorjs/loader.js";
+    script.src = "/emulatorjs/loader.js?v=20270102";
     script.async = false;
     document.body.appendChild(script);
   }
