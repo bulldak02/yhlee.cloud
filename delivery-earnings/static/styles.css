@@ -1242,7 +1242,8 @@ input:focus, select:focus, textarea:focus {
 }
 
 .day-picker-inline,
-.month-picker-inline {
+.month-picker-inline,
+.year-picker-inline {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -1250,9 +1251,14 @@ input:focus, select:focus, textarea:focus {
 }
 
 .day-picker-inline input[type="date"],
-.month-picker-inline input[type="month"] {
+.month-picker-inline input[type="month"],
+.year-picker-inline select {
   padding: 5px 8px;
   font-size: 0.8rem;
+}
+
+.year-picker-inline select {
+  min-width: 84px;
 }
 
 .day-picker-inline .btn-sm {

@@ -2910,25 +2910,25 @@ pub async fn webhook_dashboard(
         Ok(v) => v,
         Err(err) => return internal_error(err),
     };
-    earnings.truncate(80);
+    earnings.truncate(400);
 
     let (mut fuel_logs, fuel_summary) = match db.list_fuel_logs(user_id, start_ref, end_ref) {
         Ok(v) => v,
         Err(err) => return internal_error(err),
     };
-    fuel_logs.truncate(50);
+    fuel_logs.truncate(150);
 
     let (mut maintenance_logs, maint_summary) = match db.list_maintenance_logs(user_id, start_ref, end_ref) {
         Ok(v) => v,
         Err(err) => return internal_error(err),
     };
-    maintenance_logs.truncate(50);
+    maintenance_logs.truncate(100);
 
     let (mut rides, ride_summary) = match db.list_ride_sessions(user_id, start_ref, end_ref) {
         Ok(v) => v,
         Err(err) => return internal_error(err),
     };
-    rides.truncate(50);
+    rides.truncate(150);
     for r in &mut rides {
         r.track_json.clear();
         r.events_json.clear();

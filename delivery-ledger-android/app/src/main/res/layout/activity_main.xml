@@ -643,6 +643,75 @@
                     app:cornerRadius="8dp" />
             </LinearLayout>
 
+            <!-- 연도별 조회 · 기간 직접 선택 바 (◀ | 📆 2027년 | ▶ | 🗓 기간 선택) -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPrevYear"
+                    android:layout_width="34dp"
+                    android:layout_height="36dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="0dp"
+                    android:text="◀"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="#1E293B"
+                    app:cornerRadius="8dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPickYear"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_marginHorizontal="4dp"
+                    android:layout_weight="1"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="4dp"
+                    android:text="📆 연도별"
+                    android:textColor="#E2E8F0"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="#131C31"
+                    app:cornerRadius="8dp"
+                    app:strokeColor="#334155"
+                    app:strokeWidth="1dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnNextYear"
+                    android:layout_width="34dp"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="6dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="0dp"
+                    android:text="▶"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="#1E293B"
+                    app:cornerRadius="8dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPickRange"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_weight="1.35"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="6dp"
+                    android:text="🗓 기간 선택"
+                    android:textColor="#E2E8F0"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="#131C31"
+                    app:cornerRadius="8dp"
+                    app:strokeColor="#334155"
+                    app:strokeWidth="1dp" />
+            </LinearLayout>
+
             <!-- KPI 요약 카드 -->
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"

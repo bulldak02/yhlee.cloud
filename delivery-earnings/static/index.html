@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>배달 수익 통합 대시보드 | 배민커넥트 · 쿠팡이츠</title>
-  <link rel="stylesheet" href="/styles.css?v=20261229b" />
+  <link rel="stylesheet" href="/styles.css?v=20270102a" />
 </head>
 <body>
   <div class="quick-bar-wrap">
@@ -430,6 +430,7 @@
         <button class="preset-btn" data-preset="yesterday" type="button">어제</button>
         <button class="preset-btn" data-preset="7d" type="button">최근 7일</button>
         <button class="preset-btn active" data-preset="month" type="button">이번 달</button>
+        <button class="preset-btn" data-preset="year" type="button">올해</button>
         <button class="preset-btn" data-preset="all" type="button">전체</button>
         <div class="day-picker-inline" role="group" aria-label="하루씩 이동">
           <button id="dash-prev-day" class="btn btn-sm btn-ghost" type="button" title="이전 날">&lt; 전날</button>
@@ -440,6 +441,11 @@
           <button id="dash-prev-month" class="btn btn-sm btn-ghost" type="button" title="이전 달">&lt;</button>
           <input type="month" id="filter-month" aria-label="월 선택" />
           <button id="dash-next-month" class="btn btn-sm btn-ghost" type="button" title="다음 달">&gt;</button>
+        </div>
+        <div class="year-picker-inline" role="group" aria-label="연도별 이동">
+          <button id="dash-prev-year" class="btn btn-sm btn-ghost" type="button" title="이전 해">&lt;</button>
+          <select id="filter-year" aria-label="연도 선택"></select>
+          <button id="dash-next-year" class="btn btn-sm btn-ghost" type="button" title="다음 해">&gt;</button>
         </div>
       </div>
       <div class="filter-inputs">
@@ -977,6 +983,7 @@
           <button class="preset-btn act-preset-btn" data-act-preset="yesterday" type="button">어제</button>
           <button class="preset-btn act-preset-btn active" data-act-preset="7d" type="button">최근 7일</button>
           <button class="preset-btn act-preset-btn" data-act-preset="month" type="button">이번 달</button>
+          <button class="preset-btn act-preset-btn" data-act-preset="year" type="button">올해</button>
           <button class="preset-btn act-preset-btn" data-act-preset="all" type="button">전체</button>
         </div>
         <div class="filter-inputs">
@@ -1833,6 +1840,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/app.js?v=20261231a"></script>
+  <script src="/app.js?v=20270102a"></script>
 </body>
 </html>

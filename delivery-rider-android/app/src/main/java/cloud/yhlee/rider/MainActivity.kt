@@ -67,7 +67,7 @@ class MainActivity : AppCompatActivity() {
         DUMP_LOGS
     }
 
-    private enum class PeriodFilter { TODAY, YESTERDAY, DAYS_7, MONTH, ALL, SINGLE_DAY }
+    private enum class PeriodFilter { TODAY, YESTERDAY, DAYS_7, MONTH, YEAR, CUSTOM_RANGE, ALL, SINGLE_DAY }
     private enum class DashTab { EARNINGS, CALENDAR, FUEL, MAINT, RIDES }
 
     private lateinit var store: SecureStore
@@ -78,6 +78,9 @@ class MainActivity : AppCompatActivity() {
     private var currentPeriod: PeriodFilter = PeriodFilter.MONTH
     private var currentTab: DashTab = DashTab.EARNINGS
     private var selectedDay: LocalDate = LocalDate.now()
+    private var selectedYear: Int = LocalDate.now().year
+    private var customStartDate: LocalDate = LocalDate.now().withDayOfMonth(1)
+    private var customEndDate: LocalDate = LocalDate.now()
     private var calendarMonth: YearMonth = YearMonth.now()
     private var currentDashData: ApiClient.WebDashboardData? = null
     private var calendarMonthData: ApiClient.WebDashboardData? = null
@@ -109,6 +112,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnFilterMonth: Button
     private lateinit var btnFilterAll: Button
     private lateinit var btnPickDay: Button
+    private lateinit var btnPickYear: Button
+    private lateinit var btnPickRange: Button
 
     private lateinit var tvPeriodLabel: TextView
     private lateinit var tvNetAfterFuel: TextView
@@ -330,6 +335,8 @@ class MainActivity : AppCompatActivity() {
         btnFilterMonth = findViewById(R.id.btn_filter_month)
         btnFilterAll = findViewById(R.id.btn_filter_all)
         btnPickDay = findViewById(R.id.btn_pick_day)
+        btnPickYear = findViewById(R.id.btn_pick_year)
+        btnPickRange = findViewById(R.id.btn_pick_range)
 
         tvPeriodLabel = findViewById(R.id.tv_period_label)
         tvNetAfterFuel = findViewById(R.id.tv_net_after_fuel)
@@ -499,6 +506,27 @@ class MainActivity : AppCompatActivity() {
                 selectPeriod(PeriodFilter.SINGLE_DAY)
             }, base.year, base.monthValue - 1, base.dayOfMonth).show()
         }
+
+        // 연도별 탐색 및 커스텀 기간 선택
+        findViewById<Button>(R.id.btn_prev_year).setOnClickListener {
+            selectedYear = if (currentPeriod == PeriodFilter.YEAR) {
+                (selectedYear - 1).coerceAtLeast(2020)
+            } else {
+                LocalDate.now().year - 1
+            }
+            selectPeriod(PeriodFilter.YEAR)
+        }
+        findViewById<Button>(R.id.btn_next_year).setOnClickListener {
+            val maxYear = LocalDate.now().year + 1
+            selectedYear = if (currentPeriod == PeriodFilter.YEAR) {
+                (selectedYear + 1).coerceAtMost(maxYear)
+            } else {
+                LocalDate.now().year
+            }
+            selectPeriod(PeriodFilter.YEAR)
+        }
+        btnPickYear.setOnClickListener { showYearPickerDialog() }
+        btnPickRange.setOnClickListener { showCustomRangeDialog() }
 
         // 하단 5종 탭
         tabEarnings.setOnClickListener { selectTab(DashTab.EARNINGS) }
@@ -926,6 +954,8 @@ class MainActivity : AppCompatActivity() {
             PeriodFilter.YESTERDAY -> today.minusDays(1).toString() to today.minusDays(1).toString()
             PeriodFilter.DAYS_7 -> today.minusDays(6).toString() to today.toString()
             PeriodFilter.MONTH -> today.withDayOfMonth(1).toString() to today.toString()
+            PeriodFilter.YEAR -> LocalDate.of(selectedYear, 1, 1).toString() to LocalDate.of(selectedYear, 12, 31).toString()
+            PeriodFilter.CUSTOM_RANGE -> customStartDate.toString() to customEndDate.toString()
             PeriodFilter.ALL -> null to null
             PeriodFilter.SINGLE_DAY -> selectedDay.toString() to selectedDay.toString()
         }
@@ -936,8 +966,157 @@ class MainActivity : AppCompatActivity() {
         PeriodFilter.YESTERDAY -> "어제 순수익"
         PeriodFilter.DAYS_7 -> "최근 7일 순수익"
         PeriodFilter.MONTH -> "이번 달 순수익"
+        PeriodFilter.YEAR -> "${selectedYear}년 전체 순수익"
+        PeriodFilter.CUSTOM_RANGE -> "${formatCompactRange(customStartDate, customEndDate)} 순수익"
         PeriodFilter.ALL -> "전체 누적 순수익"
         PeriodFilter.SINGLE_DAY -> "${formatShortDay(selectedDay)} 하루 순수익"
+    }
+
+    private fun formatCompactRange(start: LocalDate, end: LocalDate): String {
+        val sameYear = start.year == end.year && start.year == LocalDate.now().year
+        return if (sameYear) {
+            String.format(Locale.US, "%02d.%02d~%02d.%02d", start.monthValue, start.dayOfMonth, end.monthValue, end.dayOfMonth)
+        } else {
+            String.format(
+                Locale.US,
+                "%02d.%02d.%02d~%02d.%02d.%02d",
+                start.year % 100, start.monthValue, start.dayOfMonth,
+                end.year % 100, end.monthValue, end.dayOfMonth
+            )
+        }
+    }
+
+    private fun showYearPickerDialog() {
+        val nowYear = LocalDate.now().year
+        val years = (nowYear downTo minOf(2023, nowYear - 4)).toList()
+        val labels = years.map { y ->
+            when (y) {
+                nowYear -> "${y}년 (올해)"
+                nowYear - 1 -> "${y}년 (작년)"
+                else -> "${y}년"
+            }
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("📆 연도별 조회")
+            .setItems(labels) { _, which ->
+                selectedYear = years[which]
+                selectPeriod(PeriodFilter.YEAR)
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    private fun showCustomRangeDialog() {
+        val dp = resources.displayMetrics.density
+        var tmpStart = customStartDate
+        var tmpEnd = customEndDate
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((18 * dp).toInt(), (14 * dp).toInt(), (18 * dp).toInt(), (8 * dp).toInt())
+        }
+
+        val btnStart = MaterialButton(this).apply {
+            text = "시작일: $tmpStart"
+            setTextColor(Color.WHITE)
+            backgroundTintList = ColorStateList.valueOf(Color.parseColor("#1E293B"))
+            cornerRadius = (10 * dp).toInt()
+        }
+        val btnEnd = MaterialButton(this).apply {
+            text = "종료일: $tmpEnd"
+            setTextColor(Color.WHITE)
+            backgroundTintList = ColorStateList.valueOf(Color.parseColor("#1E293B"))
+            cornerRadius = (10 * dp).toInt()
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (6 * dp).toInt() }
+        }
+        fun syncLabels() {
+            btnStart.text = "시작일: $tmpStart"
+            btnEnd.text = "종료일: $tmpEnd"
+        }
+
+        btnStart.setOnClickListener {
+            DatePickerDialog(this, { _, y, m, d ->
+                tmpStart = LocalDate.of(y, m + 1, d)
+                if (tmpStart.isAfter(tmpEnd)) tmpEnd = tmpStart
+                syncLabels()
+            }, tmpStart.year, tmpStart.monthValue - 1, tmpStart.dayOfMonth).show()
+        }
+        btnEnd.setOnClickListener {
+            DatePickerDialog(this, { _, y, m, d ->
+                tmpEnd = LocalDate.of(y, m + 1, d)
+                if (tmpEnd.isBefore(tmpStart)) tmpStart = tmpEnd
+                syncLabels()
+            }, tmpEnd.year, tmpEnd.monthValue - 1, tmpEnd.dayOfMonth).show()
+        }
+        root.addView(btnStart)
+        root.addView(btnEnd)
+
+        val quickTitle = TextView(this).apply {
+            text = "빠른 기간 선택"
+            textSize = 12f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, (12 * dp).toInt(), 0, (4 * dp).toInt())
+        }
+        root.addView(quickTitle)
+
+        val today = LocalDate.now()
+        val presets = listOf(
+            "올해" to (LocalDate.of(today.year, 1, 1) to LocalDate.of(today.year, 12, 31)),
+            "작년" to (LocalDate.of(today.year - 1, 1, 1) to LocalDate.of(today.year - 1, 12, 31)),
+            "최근 30일" to (today.minusDays(29) to today),
+            "최근 90일" to (today.minusDays(89) to today),
+            "작년 상반기" to (LocalDate.of(today.year - 1, 1, 1) to LocalDate.of(today.year - 1, 6, 30)),
+            "작년 하반기" to (LocalDate.of(today.year - 1, 7, 1) to LocalDate.of(today.year - 1, 12, 31))
+        )
+        for (chunk in presets.chunked(2)) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = (4 * dp).toInt() }
+            }
+            for ((idx, pair) in chunk.withIndex()) {
+                val (label, range) = pair
+                val b = MaterialButton(this).apply {
+                    text = label
+                    textSize = 11.5f
+                    setTextColor(Color.parseColor("#E2E8F0"))
+                    backgroundTintList = ColorStateList.valueOf(Color.parseColor("#334155"))
+                    cornerRadius = (8 * dp).toInt()
+                    layoutParams = LinearLayout.LayoutParams(0, (36 * dp).toInt(), 1f).apply {
+                        if (idx == 0) rightMargin = (6 * dp).toInt()
+                    }
+                    setPadding(0, 0, 0, 0)
+                    setOnClickListener {
+                        tmpStart = range.first
+                        tmpEnd = range.second
+                        syncLabels()
+                    }
+                }
+                row.addView(b)
+            }
+            root.addView(row)
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("🗓 기간 직접 선택")
+            .setView(root)
+            .setPositiveButton("조회") { _, _ ->
+                if (tmpStart.isAfter(tmpEnd)) {
+                    customStartDate = tmpEnd
+                    customEndDate = tmpStart
+                } else {
+                    customStartDate = tmpStart
+                    customEndDate = tmpEnd
+                }
+                selectPeriod(PeriodFilter.CUSTOM_RANGE)
+            }
+            .setNegativeButton("취소", null)
+            .show()
     }
 
     private fun formatShortDay(d: LocalDate): String {
@@ -968,6 +1147,16 @@ class MainActivity : AppCompatActivity() {
             "📅 하루 날짜 선택"
         }
         tint(btnPickDay, currentPeriod == PeriodFilter.SINGLE_DAY, "#1D4ED8", "#131C31")
+
+        btnPickYear.text = "📆 ${selectedYear}년"
+        tint(btnPickYear, currentPeriod == PeriodFilter.YEAR, "#1D4ED8", "#131C31")
+
+        btnPickRange.text = if (currentPeriod == PeriodFilter.CUSTOM_RANGE) {
+            "🗓 ${formatCompactRange(customStartDate, customEndDate)}"
+        } else {
+            "🗓 기간 선택"
+        }
+        tint(btnPickRange, currentPeriod == PeriodFilter.CUSTOM_RANGE, "#1D4ED8", "#131C31")
 
         tint(tabEarnings, currentTab == DashTab.EARNINGS, "#0D9488")
         tint(tabCalendar, currentTab == DashTab.CALENDAR, "#7C3AED")
@@ -1047,12 +1236,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderEfficiencyMetrics(d: ApiClient.WebDashboardData) {
         val snap = RiderRideStateBus.snapshot()
+        val today = LocalDate.now()
         val includeLive = snap.isRunning && (
             currentPeriod == PeriodFilter.TODAY ||
                 currentPeriod == PeriodFilter.DAYS_7 ||
                 currentPeriod == PeriodFilter.MONTH ||
                 currentPeriod == PeriodFilter.ALL ||
-                (currentPeriod == PeriodFilter.SINGLE_DAY && selectedDay == LocalDate.now())
+                (currentPeriod == PeriodFilter.YEAR && selectedYear == today.year) ||
+                (currentPeriod == PeriodFilter.CUSTOM_RANGE && !today.isBefore(customStartDate) && !today.isAfter(customEndDate)) ||
+                (currentPeriod == PeriodFilter.SINGLE_DAY && selectedDay == today)
             )
         val totalSec = d.rideDurationSec + (if (includeLive) snap.durationSec else 0L)
         val totalDist = d.rideDistanceKm + (if (includeLive) snap.distanceKm else 0.0)

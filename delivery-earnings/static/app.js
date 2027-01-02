@@ -45,12 +45,42 @@ function parseIsoDateLocal(iso) {
   return new Date(y, m - 1, d);
 }
 
+function populateYearFilterOptions() {
+  const sel = el("filter-year");
+  if (!sel) return;
+  const nowYear = new Date().getFullYear();
+  sel.innerHTML = "";
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = "연도별";
+  sel.appendChild(placeholder);
+  for (let y = nowYear + 1; y >= Math.min(2023, nowYear - 4); y--) {
+    const opt = document.createElement("option");
+    opt.value = String(y);
+    opt.textContent = `${y}년`;
+    sel.appendChild(opt);
+  }
+}
+
+function ensureYearOption(year) {
+  const sel = el("filter-year");
+  if (!sel) return;
+  const yStr = String(year);
+  if (!Array.from(sel.options).some((o) => o.value === yStr)) {
+    const opt = document.createElement("option");
+    opt.value = yStr;
+    opt.textContent = `${yStr}년`;
+    sel.appendChild(opt);
+  }
+}
+
 function applyDayFilter(dateObj) {
   const iso = toIsoDate(dateObj);
   el("filter-day").value = iso;
   el("filter-start").value = iso;
   el("filter-end").value = iso;
   el("filter-month").value = "";
+  if (el("filter-year")) el("filter-year").value = "";
 
   const now = new Date();
   const todayIso = toIsoDate(now);
@@ -58,7 +88,7 @@ function applyDayFilter(dateObj) {
   yest.setDate(yest.getDate() - 1);
   const yesterdayIso = toIsoDate(yest);
 
-  document.querySelectorAll(".preset-btn").forEach((btn) => {
+  document.querySelectorAll("#dashboard-view .preset-btn").forEach((btn) => {
     const active =
       (iso === todayIso && btn.dataset.preset === "today") ||
       (iso === yesterdayIso && btn.dataset.preset === "yesterday");
@@ -71,12 +101,28 @@ function applyMonthFilter(year, month) {
   const ym = `${year}-${String(month).padStart(2, "0")}`;
   el("filter-month").value = ym;
   el("filter-day").value = "";
+  if (el("filter-year")) el("filter-year").value = "";
   el("filter-start").value = `${ym}-01`;
   el("filter-end").value = `${ym}-${String(lastDay).padStart(2, "0")}`;
-  document.querySelectorAll(".preset-btn").forEach((btn) => {
+  document.querySelectorAll("#dashboard-view .preset-btn").forEach((btn) => {
     const now = new Date();
     const isCurrentMonth = year === now.getFullYear() && month === now.getMonth() + 1;
     btn.classList.toggle("active", isCurrentMonth && btn.dataset.preset === "month");
+  });
+}
+
+function applyYearFilter(year) {
+  const y = Number(year);
+  if (!Number.isInteger(y) || y < 2000 || y > 2100) return;
+  ensureYearOption(y);
+  if (el("filter-year")) el("filter-year").value = String(y);
+  el("filter-day").value = "";
+  el("filter-month").value = "";
+  el("filter-start").value = `${y}-01-01`;
+  el("filter-end").value = `${y}-12-31`;
+  const now = new Date();
+  document.querySelectorAll("#dashboard-view .preset-btn").forEach((btn) => {
+    btn.classList.toggle("active", y === now.getFullYear() && btn.dataset.preset === "year");
   });
 }
 
@@ -93,10 +139,15 @@ function applyPreset(preset) {
     applyDayFilter(yest);
     return;
   }
+  if (preset === "year") {
+    applyYearFilter(now.getFullYear());
+    return;
+  }
 
   let start = "";
   let end = toIsoDate(now);
   el("filter-day").value = "";
+  if (el("filter-year")) el("filter-year").value = "";
 
   if (preset === "7d") {
     const d = new Date(now);
@@ -118,7 +169,7 @@ function applyPreset(preset) {
   el("filter-start").value = start;
   el("filter-end").value = end;
 
-  document.querySelectorAll(".preset-btn").forEach((btn) => {
+  document.querySelectorAll("#dashboard-view .preset-btn").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.preset === preset);
   });
 }
@@ -950,7 +1001,7 @@ function showToast(msg) {
 }
 
 function bindEvents() {
-  document.querySelectorAll(".preset-btn").forEach((btn) => {
+  document.querySelectorAll("#dashboard-view .preset-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       applyPreset(btn.dataset.preset);
       fetchDashboard();
@@ -959,12 +1010,19 @@ function bindEvents() {
 
   ["filter-start", "filter-end", "filter-platform"].forEach((id) => {
     el(id).addEventListener("change", () => {
-      document.querySelectorAll(".preset-btn").forEach((b) => b.classList.remove("active"));
+      document.querySelectorAll("#dashboard-view .preset-btn").forEach((b) => b.classList.remove("active"));
       if (id === "filter-start" || id === "filter-end") {
         el("filter-month").value = "";
         const s = el("filter-start").value;
         const e = el("filter-end").value;
         el("filter-day").value = s && s === e ? s : "";
+        if (el("filter-year")) {
+          const m = s && e && s.endsWith("-01-01") && e.endsWith("-12-31") && s.slice(0, 4) === e.slice(0, 4)
+            ? s.slice(0, 4)
+            : "";
+          if (m) ensureYearOption(Number(m));
+          el("filter-year").value = m;
+        }
       }
       fetchDashboard();
     });
@@ -1034,6 +1092,26 @@ function bindEvents() {
       y += 1;
     }
     applyMonthFilter(y, m);
+    fetchDashboard();
+  });
+
+  el("filter-year")?.addEventListener("change", () => {
+    const y = Number(el("filter-year").value);
+    if (!y) return;
+    applyYearFilter(y);
+    fetchDashboard();
+  });
+
+  el("dash-prev-year")?.addEventListener("click", () => {
+    const cur = Number(el("filter-year").value) || new Date().getFullYear();
+    applyYearFilter(cur - 1);
+    fetchDashboard();
+  });
+
+  el("dash-next-year")?.addEventListener("click", () => {
+    const cur = Number(el("filter-year").value);
+    const nextY = cur ? cur + 1 : new Date().getFullYear();
+    applyYearFilter(nextY);
     fetchDashboard();
   });
 
@@ -1658,6 +1736,7 @@ async function scanSingleDataUrl(base64Data, pdfPasswordOverride = null) {
   });
 }
 
+populateYearFilterOptions();
 applyPreset("month");
 bindEvents();
 bindAuthEvents();
@@ -5017,6 +5096,9 @@ function applyActivityPreset(preset) {
   } else if (preset === "month") {
     start = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
     end = todayIso;
+  } else if (preset === "year") {
+    start = `${now.getFullYear()}-01-01`;
+    end = `${now.getFullYear()}-12-31`;
   }
   if (el("act-start")) el("act-start").value = start;
   if (el("act-end")) el("act-end").value = end;

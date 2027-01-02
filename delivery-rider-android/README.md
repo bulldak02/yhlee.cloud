@@ -36,6 +36,12 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2027-01-02 #73] `v1.7.56` (`versionCode 75`) 연도별 조회(`◀ 📆 연도 ▶`) 및 기간 직접 선택(`🗓 기간 선택`) 추가
+- **변경 파일**: `app/{build.gradle.kts,src/main/res/layout/activity_main.xml,src/main/java/cloud/yhlee/rider/MainActivity.kt}`, `README.md`
+- **내용**:
+  - 홈 필터 바 하단에 **연도별 조회 바(`◀ | 📆 2027년 | ▶`)**와 **기간 직접 선택(`🗓 기간 선택`)** 버튼을 추가(`PeriodFilter.YEAR`, `PeriodFilter.CUSTOM_RANGE`).
+  - `◀`/`▶` 원탭으로 작년·올해 전환, `📆 연도` 탭으로 연도 목록 선택, `🗓 기간 선택`에서 시작일/종료일 `DatePickerDialog` 및 빠른 기간 단축(`올해`·`작년`·`최근 30일`·`최근 90일`·`작년 상반기`·`작년 하반기`) 지원, 당일 포함 구간 실시간 시급(`includeLive`) 연동.
+
 ### [2027-01-02 #72] `v1.7.55` (`versionCode 74`) 상단 운행 알림 배너에 오늘 총 금액 실시간 표시
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,RiderRideService.kt,RiderAccessibilityService.kt,RiderFloatingHudService.kt}}`, `README.md`
 - **내용**:

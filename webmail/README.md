@@ -181,6 +181,13 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2027-01-02 #155] 배달 대시보드 웹(`?v=20270102a`) 및 양쪽 Android 앱(`v2.1.55` · `v1.7.56`) 연도별 조회·기간 직접 선택 추가
+- **변경 파일**: `delivery-earnings/{src/handlers.rs,static/{index.html,styles.css,app.js},README.md}`, `delivery-rider-android/{app/{build.gradle.kts,src/main/res/layout/activity_main.xml,src/main/java/cloud/yhlee/rider/MainActivity.kt},README.md}`, `delivery-ledger-android/{app/{build.gradle.kts,src/main/res/layout/activity_main.xml,src/main/java/cloud/yhlee/ledger/{MainActivity.kt,LocalLedgerDb.kt}},README.md}`, `webmail/README.md`
+- **내용**:
+  - 웹(`delivery.yhlee.cloud`): 대시보드 필터 바에 **`올해`** 프리셋과 **연도별 이동(`< [연도 선택] >`)**, 콜·사이클 분석 탭에 `올해` 프리셋을 추가하고 `/api/webhook/dashboard` 목록 상한을 연간 조회에 맞게 확장(`earnings 400`, `fuel/rides 150`, `maint 100`).
+  - 양쪽 Android 앱: 홈 필터 바 하단에 **`◀ | 📆 연도 | ▶` + `🗓 기간 선택`** 바를 추가(`PeriodFilter.YEAR` / `CUSTOM_RANGE`, 시작일·종료일 달력 + 빠른 기간 6종 프리셋, 당일 포함 구간 실시간 시급 연동, 로컬 DB `listEarnings` 상한 500건 확장).
+- **검증**: `node --check`, `delivery-earnings:arm64` 빌드(`cargo test --release`)·배포(`health=200`, `?v=20270102a`), OPSEC 점검 후 `main` 푸시 및 GitHub Actions 양쪽 서명 APK(`v2.1.55` code 69 / `v1.7.56` code 75) 빌드·게시·DEX 검증.
+
 ### [2027-01-02 #154] 상단 운행 알림 배너 오늘 총 금액 실시간 표시 (`v2.1.54` · `v1.7.55`) 및 웹 DB 1월 오파밍 5건 정리
 - **변경 파일**: `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,RiderRideService.kt,RiderAccessibilityService.kt,RiderFloatingHudService.kt}},README.md}`, `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,RideTrackerService.kt,LocalAccessibilityService.kt,FloatingHudService.kt}},README.md}`, `webmail/README.md`
 - **내용**:

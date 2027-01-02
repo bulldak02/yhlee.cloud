@@ -34,6 +34,13 @@ cargo run --release
 
 > 전체 서버 스택(`caddy`, `webmail`, `sendmail`, `dovecot`, `rspamd`, `http`, `rocky-dns`)의 통합 인수인계 기록은 `../webmail/README.md`를 함께 참고한다. 민감 정보(비밀번호, API 키, 토큰)는 이 문서에 절대 기록하지 않는다.
 
+### [2027-01-02 #38] 연도별 조회(`< 2027년 >` · `올해`) 추가 및 모바일 연간 대시보드 목록 상한 확장 (`?v=20270102a`)
+- **변경 파일**: `src/handlers.rs`, `static/{index.html,styles.css,app.js}`, `README.md`
+- **내용**:
+  - 대시보드 필터 바에 **`올해`** 프리셋 버튼과 **연도별 이동 바(`< [연도 선택] >`, `#dash-prev-year`/`#filter-year`/`#dash-next-year`)**를 추가하고, `📊 콜·사이클 분석` 탭에도 `올해` 프리셋을 추가(기존 `시작일`~`종료일` 커스텀 기간 선택과 상호 동기화).
+  - `GET /api/webhook/dashboard`의 목록 반환 상한을 연간 조회에 맞게 확장(`earnings 80→400`, `fuel_logs 50→150`, `maintenance_logs 50→100`, `rides 50→150`).
+- **검증**: `node --check static/app.js`, `docker compose up -d --build delivery-earnings` (`cargo test --release` 통과), 라이브 HTTPS(`health=200`, `app.js?v=20270102a`, `styles.css?v=20270102a`) 확인.
+
 ### [2026-12-31 #37] 사이클 완료 누적 조리대기 시간 저장·표시 (`?v=20261231a`)
 - **변경 파일**: `src/db.rs`, `static/{index.html,app.js}`, `README.md`
 - **내용**:

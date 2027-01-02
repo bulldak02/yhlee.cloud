@@ -696,7 +696,7 @@ class LocalLedgerDb(context: Context) : SQLiteOpenHelper(context.applicationCont
         )
     }
 
-    fun listEarnings(startDate: String?, endDate: String?, limit: Int = 200): List<EarningRecord> {
+    fun listEarnings(startDate: String?, endDate: String?, limit: Int = 500): List<EarningRecord> {
         val out = ArrayList<EarningRecord>()
         val whereClause = buildDateWhere(startDate, endDate)
         val args = buildDateArgs(startDate, endDate)

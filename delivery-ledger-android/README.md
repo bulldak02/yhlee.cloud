@@ -34,6 +34,10 @@ DOCKER_BUILDKIT=1 docker build \
 
 > 전체 스택 통합 메모는 `../webmail/README.md`를 함께 참고한다. 비밀번호·시크릿·토큰 등 민감 정보는 절대 기록하지 않는다.
 
+### [2027-01-02 #69] `v2.1.55` (`versionCode 69`) 연도별 조회(`◀ 📆 연도 ▶`) 및 기간 직접 선택(`🗓 기간 선택`) 추가
+- **변경 파일**: `app/{build.gradle.kts,src/main/res/layout/activity_main.xml,src/main/java/cloud/yhlee/ledger/{MainActivity.kt,LocalLedgerDb.kt}}`, `README.md`
+- **내용**: `delivery-rider-android` `v1.7.56`과 동일 패리티로 홈 필터 바에 연도별 조회(`◀ | 📆 2027년 | ▶`)·기간 직접 선택(`🗓 기간 선택`, 시작/종료 달력 + 빠른 기간 프리셋)을 추가하고 연간 조회 시 전체 내역이 표시되도록 `LocalLedgerDb.listEarnings` 기본 상한을 `200→500`으로 확장.
+
 ### [2027-01-02 #68] `v2.1.54` (`versionCode 68`) 상단 운행 알림 배너에 오늘 총 금액 실시간 표시
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,RideTrackerService.kt,LocalAccessibilityService.kt,FloatingHudService.kt}}`, `README.md`
 - **내용**: `delivery-rider-android` `v1.7.55`와 동일 패리티로 `RideStateBus`에 오늘 총 수익(`todayTotalWon`)·건수(`todayDeliveries`) 상태를 추가하고, `RideTrackerService` 상단 운행 알림 배너에 **`총 XX,XXX원 · 상태 · 운행시간 · 주행거리`**(`BigTextStyle` 지원)를 표시. 운행 시작·단계 전환·15초 주기·배달 완료·로컬 DB 저장 시 `LocalLedgerDb.getSummary(today, today)`로 즉시 갱신.
