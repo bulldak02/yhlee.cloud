@@ -36,6 +36,12 @@ ADB_LIBUSB=1 ~/.local/bin/adb install -r ./out/delivery-rider-notifier.apk
 
 > 민감 정보(비밀번호, 키스토어 암호, 토큰, 실제 개인 정보)는 이 문서에 기록하지 않는다.
 
+### [2027-01-02 #72] `v1.7.55` (`versionCode 74`) 상단 운행 알림 배너에 오늘 총 금액 실시간 표시
+- **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,RiderRideService.kt,RiderAccessibilityService.kt,RiderFloatingHudService.kt}}`, `README.md`
+- **내용**:
+  - `RiderRideStateBus`에 오늘 총 수익(`todayTotalWon`, 서버 `/api/webhook/today-summary` 기준값 + 배달 완료 즉시 가산 델타, 날짜 변경 시 자동 초기화·지연 응답 역행 방지) 및 오늘 건수(`todayDeliveries`)를 추가.
+  - `RiderRideService` 상단 고정 알림 배너(`buildNotification()`)에 **`총 XX,XXX원 · 상태 · 운행시간 · 주행거리`**(`BigTextStyle` 지원)를 표시하고, 운행 시작·단계 전환·30초 주기·배달 완료·화면/미션 동기화 시 자동 갱신되도록 연동(`RiderFloatingHudService`와 상태 공유).
+
 ### [2027-01-01 #71] `v1.7.54` (`versionCode 73`) 조리대기 5분 경과 시 3초 알림 팝업 자동 표시
 - **변경 파일**: `app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{DeliveryEventPopup.kt,RiderRideStateBus.kt,RiderAccessibilityService.kt,RiderRideService.kt}}`, `README.md`
 - **내용**: `delivery-ledger-android` `v2.1.53`과 동일 패리티로 조리대기 상태가 건당 5분(300초)에 도달하면 **`[조리5분] ⏰ 조리대기 5분 경과`** 팝업(플랫폼·매장명·주문번호 표시)을 3초간 띄웠다가 자동 닫히도록 구현.

@@ -1847,7 +1847,9 @@ class LocalAccessibilityService : AccessibilityService() {
             lastDeliveryPopupCycleCookWaitSec = outcome.cycleCookWaitSec
             lastDeliveryPopupCycleNextAnchored = outcome.cycleNextAnchored
             val feeStatus = if (feeWon > 0) {
-                RideStateBus.recordDeliveryFeeForCycle(feeWon, outcome.cycleCompleted, outcome.cycleSeq)
+                RideStateBus.recordDeliveryFeeForCycle(feeWon, outcome.cycleCompleted, outcome.cycleSeq).also {
+                    RideTrackerService.refreshSummaryIfRunning(applicationContext)
+                }
             } else {
                 RideStateBus.getCycleFeeStatus(outcome.cycleCompleted, outcome.cycleSeq)
             }
@@ -1967,6 +1969,7 @@ class LocalAccessibilityService : AccessibilityService() {
                     isCompletedCycle = lastDeliveryPopupCycleCompleted,
                     completedCycleSeq = lastDeliveryPopupCycleSeq
                 )
+                RideTrackerService.refreshSummaryIfRunning(applicationContext)
                 lastDeliveryPopupCycleFeeWon = feeStatus.actualFeeWon
                 lastDeliveryPopupCycleExpectedFeeWon = feeStatus.expectedFeeWon
                 val orders = lastDeliveryPopupOrders.coerceAtLeast(RideStateBus.snapshot().completedOrders)
@@ -2107,6 +2110,7 @@ class LocalAccessibilityService : AccessibilityService() {
                     isCompletedCycle = lastDeliveryPopupCycleCompleted,
                     completedCycleSeq = lastDeliveryPopupCycleSeq
                 )
+                RideTrackerService.refreshSummaryIfRunning(applicationContext)
                 lastDeliveryPopupCycleFeeWon = feeStatus.actualFeeWon
                 lastDeliveryPopupCycleExpectedFeeWon = feeStatus.expectedFeeWon
                 val orders = lastDeliveryPopupOrders.coerceAtLeast(RideStateBus.snapshot().completedOrders)
@@ -2572,6 +2576,7 @@ class LocalAccessibilityService : AccessibilityService() {
             }
             if (changed > 0) {
                 db.addLog("배달화면", "ok", "$appLabel 로컬 저장: ${parts.joinToString(", ")}")
+                RideTrackerService.refreshSummaryIfRunning(applicationContext)
                 BackupManager.writeAutoSnapshot(applicationContext, store.getUsername())
             }
         }
@@ -2602,6 +2607,7 @@ class LocalAccessibilityService : AccessibilityService() {
             }
             if (addedCount > 0) {
                 db.addLog("미션화면", "ok", "$appLabel 미션보상금 저장: ${parts.joinToString(", ")}")
+                RideTrackerService.refreshSummaryIfRunning(applicationContext)
                 BackupManager.writeAutoSnapshot(applicationContext, store.getUsername())
             }
         }
@@ -2847,6 +2853,7 @@ class LocalAccessibilityService : AccessibilityService() {
                             isCompletedCycle = lastDeliveryPopupCycleCompleted,
                             completedCycleSeq = lastDeliveryPopupCycleSeq
                         )
+                        RideTrackerService.refreshSummaryIfRunning(applicationContext)
                         lastDeliveryPopupCycleFeeWon = feeStatus.actualFeeWon
                         lastDeliveryPopupCycleExpectedFeeWon = feeStatus.expectedFeeWon
                         val orders = lastDeliveryPopupOrders.coerceAtLeast(RideStateBus.snapshot().completedOrders)

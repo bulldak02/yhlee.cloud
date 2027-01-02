@@ -23,6 +23,7 @@ import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import java.time.LocalDate
 import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -83,8 +84,10 @@ class RiderFloatingHudService : Service() {
             if (store.isLoggedIn() && now - lastServerFetchMs >= fetchIntervalMs) {
                 lastServerFetchMs = now
                 bgExecutor.execute {
+                    val fetchStarted = System.currentTimeMillis()
                     ApiClient.fetchTodaySummary(store.getServerUrl(), store.getWebhookToken())?.let {
                         cachedToday = it
+                        RiderRideStateBus.updateTodaySummary(LocalDate.now().toString(), it.todayNet, it.todayDeliveries, fetchStarted)
                     }
                 }
             }

@@ -91,7 +91,9 @@ data class LiveRiderSnapshot(
     val lastLng: Double?,
     val nearestCameraLabel: String,
     val nearestCameraDistM: Int,
-    val nearestCameraSpeed: Int
+    val nearestCameraSpeed: Int,
+    val todayTotalWon: Long = 0L,
+    val todayDeliveries: Int = 0
 )
 
 object RiderRideStateBus {
@@ -118,6 +120,11 @@ object RiderRideStateBus {
     private var deliveringSec: Long = 0L
     private var distanceKm: Double = 0.0
     private var completedOrders: Int = 0
+    private var todaySummaryDate: String = ""
+    private var syncedTodayWon: Long = 0L
+    private var syncedTodayDeliveries: Int = 0
+    private var localDeltaSinceSyncWon: Long = 0L
+    private var lastLocalFeeAddedAtMs: Long = 0L
     private var currentSpeedKmh: Int = 0
     private var lastLat: Double? = null
     private var lastLng: Double? = null
@@ -310,8 +317,45 @@ object RiderRideStateBus {
         cycleLoggedCookWaitSec += cookWaitSec.coerceAtMost(3_600L)
     }
 
+    private fun ensureTodaySummaryDateLocked(today: String) {
+        if (todaySummaryDate != today) {
+            todaySummaryDate = today
+            syncedTodayWon = 0L
+            syncedTodayDeliveries = 0
+            localDeltaSinceSyncWon = 0L
+            lastLocalFeeAddedAtMs = 0L
+        }
+    }
+
+    fun updateTodaySummary(
+        dateStr: String,
+        netWon: Long,
+        deliveries: Int,
+        fetchStartedAtMs: Long = System.currentTimeMillis()
+    ) = synchronized(lock) {
+        val today = dateStr.ifBlank { LocalDate.now().toString() }
+        ensureTodaySummaryDateLocked(today)
+        val safeNet = netWon.coerceAtLeast(0L)
+        val safeDel = deliveries.coerceAtLeast(0)
+        val prevEffective = syncedTodayWon + localDeltaSinceSyncWon
+        syncedTodayWon = safeNet
+        syncedTodayDeliveries = safeDel
+        if (fetchStartedAtMs >= lastLocalFeeAddedAtMs || safeNet >= prevEffective) {
+            localDeltaSinceSyncWon = 0L
+        }
+    }
+
+    private fun addLiveDeliveryFeeLocked(feeWon: Int) {
+        if (feeWon <= 0) return
+        val today = LocalDate.now().toString()
+        ensureTodaySummaryDateLocked(today)
+        localDeltaSinceSyncWon += feeWon.toLong()
+        lastLocalFeeAddedAtMs = System.currentTimeMillis()
+    }
+
     fun recordDeliveryFeeForCycle(feeWon: Int, isCompletedCycle: Boolean, completedCycleSeq: Int): CycleFeeStatus = synchronized(lock) {
         val add = feeWon.coerceAtLeast(0)
+        if (add > 0) addLiveDeliveryFeeLocked(add)
         if (isCompletedCycle) {
             if (completedCycleSeq > 0 && completedCycleSeq == lastCompletedCycleSeq) {
                 if (add > 0) {
@@ -1349,7 +1393,17 @@ object RiderRideStateBus {
             lastLng = lastLng,
             nearestCameraLabel = nearestCameraLabel,
             nearestCameraDistM = nearestCameraDistM,
-            nearestCameraSpeed = nearestCameraSpeed
+            nearestCameraSpeed = nearestCameraSpeed,
+            todayTotalWon = if (todaySummaryDate == LocalDate.now().toString()) {
+                (syncedTodayWon + localDeltaSinceSyncWon).coerceAtLeast(0L)
+            } else {
+                0L
+            },
+            todayDeliveries = if (todaySummaryDate == LocalDate.now().toString()) {
+                syncedTodayDeliveries
+            } else {
+                0
+            }
         )
     }
 

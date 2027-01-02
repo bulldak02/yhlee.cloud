@@ -389,7 +389,10 @@ class FloatingHudService : Service() {
         val snap = RideStateBus.snapshot()
         val today = LocalDate.now().toString()
         val sum = if (forceDbReload || cachedTodaySummary == null) {
-            db.getSummary(today, today).also { cachedTodaySummary = it }
+            db.getSummary(today, today).also {
+                cachedTodaySummary = it
+                RideStateBus.updateTodaySummary(today, it.totalNet, it.totalDeliveries)
+            }
         } else {
             cachedTodaySummary!!
         }

@@ -113,7 +113,7 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
             }
             tickCount++
             if (tickCount % 15 == 0) {
-                updateNotification()
+                refreshTodaySummaryAsync()
                 bgExecutor.execute { saveLiveDraftSync(applicationContext) }
             }
             handler.postDelayed(this, 1000L)
@@ -165,8 +165,16 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
                     )
                 }
                 updateNotification()
+                refreshTodaySummaryAsync()
                 QuickOverlayService.syncState(applicationContext)
                 bgExecutor.execute { saveLiveDraftSync(applicationContext) }
+                return START_STICKY
+            }
+            ACTION_REFRESH_SUMMARY -> {
+                if (RideStateBus.isRunning) {
+                    updateNotification()
+                    refreshTodaySummaryAsync()
+                }
                 return START_STICKY
             }
             ACTION_REPORT_CAMERA -> {
@@ -195,6 +203,7 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
                     navEngine.reset()
                     tickCount = 0
                     startForeground(NOTIF_ID, buildNotification())
+                    refreshTodaySummaryAsync()
                     startLocationUpdates()
                     reloadCamerasAsync(syncServer = true)
                     handler.removeCallbacks(ticker)
@@ -759,6 +768,18 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
             .build()
     }
 
+    private fun refreshTodaySummaryAsync() {
+        bgExecutor.execute {
+            val startedMs = System.currentTimeMillis()
+            val today = LocalDate.now().toString()
+            val sum = runCatching { db.getSummary(today, today) }.getOrNull() ?: return@execute
+            RideStateBus.updateTodaySummary(today, sum.totalNet, sum.totalDeliveries, startedMs)
+            handler.post {
+                if (RideStateBus.isRunning) updateNotification()
+            }
+        }
+    }
+
     private fun buildNotification(): Notification {
         val snap = RideStateBus.snapshot()
         val openIntent = PendingIntent.getActivity(
@@ -767,12 +788,15 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
+        val dispOrders = maxOf(snap.completedOrders, snap.todayDeliveries)
+        val fmtWon = String.format(Locale.KOREA, "%,d", snap.todayTotalWon)
         val camPart = if (snap.nearestCameraDistM in 1..400) " · ⚠️후면단속 ${snap.nearestCameraDistM}m" else ""
-        val content = "${snap.phase.label} · ${formatMin(snap.durationSec)} · ${String.format(Locale.US, "%.1f", snap.distanceKm)}km$camPart"
+        val content = "총 ${fmtWon}원 · ${snap.phase.label} · ${formatMin(snap.durationSec)} · ${String.format(Locale.US, "%.1f", snap.distanceKm)}km$camPart"
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_scooter)
-            .setContentTitle("배달장부 운행 중 (${snap.completedOrders}건)")
+            .setContentTitle("배달장부 운행 중 (${dispOrders}건)")
             .setContentText(content)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(content))
             .setOngoing(true)
             .setContentIntent(openIntent)
             .build()
@@ -822,7 +846,19 @@ class RideTrackerService : Service(), LocationListener, TextToSpeech.OnInitListe
         const val ACTION_CANCEL_CAMERA_REPORT = "cloud.yhlee.ledger.RIDE_CANCEL_CAM"
         const val ACTION_UNDO_LAST_CAMERA = "cloud.yhlee.ledger.RIDE_UNDO_CAM"
         const val ACTION_RELOAD_CAMERAS = "cloud.yhlee.ledger.RIDE_RELOAD_CAMS"
+        const val ACTION_REFRESH_SUMMARY = "cloud.yhlee.ledger.RIDE_REFRESH_SUMMARY"
         const val EXTRA_PHASE = "phase"
+
+        fun refreshSummaryIfRunning(context: Context) {
+            if (!RideStateBus.isRunning) return
+            runCatching {
+                context.startService(
+                    Intent(context, RideTrackerService::class.java).apply {
+                        action = ACTION_REFRESH_SUMMARY
+                    }
+                )
+            }
+        }
 
         private const val REPORT_WINDOW_MS = 30_000L
 

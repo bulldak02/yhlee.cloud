@@ -1794,7 +1794,9 @@ class RiderAccessibilityService : AccessibilityService() {
             lastDeliveryPopupCycleCookWaitSec = outcome.cycleCookWaitSec
             lastDeliveryPopupCycleNextAnchored = outcome.cycleNextAnchored
             val feeStatus = if (feeWon > 0) {
-                RiderRideStateBus.recordDeliveryFeeForCycle(feeWon, outcome.cycleCompleted, outcome.cycleSeq)
+                RiderRideStateBus.recordDeliveryFeeForCycle(feeWon, outcome.cycleCompleted, outcome.cycleSeq).also {
+                    RiderRideService.refreshSummaryIfRunning(applicationContext, fetchServer = false)
+                }
             } else {
                 RiderRideStateBus.getCycleFeeStatus(outcome.cycleCompleted, outcome.cycleSeq)
             }
@@ -1913,6 +1915,7 @@ class RiderAccessibilityService : AccessibilityService() {
                     isCompletedCycle = lastDeliveryPopupCycleCompleted,
                     completedCycleSeq = lastDeliveryPopupCycleSeq
                 )
+                RiderRideService.refreshSummaryIfRunning(applicationContext, fetchServer = false)
                 lastDeliveryPopupCycleFeeWon = feeStatus.actualFeeWon
                 lastDeliveryPopupCycleExpectedFeeWon = feeStatus.expectedFeeWon
                 val orders = lastDeliveryPopupOrders.coerceAtLeast(RiderRideStateBus.snapshot().completedOrders)
@@ -2053,6 +2056,7 @@ class RiderAccessibilityService : AccessibilityService() {
                     isCompletedCycle = lastDeliveryPopupCycleCompleted,
                     completedCycleSeq = lastDeliveryPopupCycleSeq
                 )
+                RiderRideService.refreshSummaryIfRunning(applicationContext, fetchServer = false)
                 lastDeliveryPopupCycleFeeWon = feeStatus.actualFeeWon
                 lastDeliveryPopupCycleExpectedFeeWon = feeStatus.expectedFeeWon
                 val orders = lastDeliveryPopupOrders.coerceAtLeast(RiderRideStateBus.snapshot().completedOrders)
@@ -2671,6 +2675,7 @@ class RiderAccessibilityService : AccessibilityService() {
                         val detail = res.reason ?: "동기화 완료"
                         db.addLog("배달화면", res.status, "$appLabel: $detail ($summary)", occurredAt)
                         notifyServerSynced()
+                        RiderRideService.refreshSummaryIfRunning(applicationContext, fetchServer = true)
                     }
                 }
                 is WebhookSendResult.RetryableFailure -> {
@@ -2733,6 +2738,7 @@ class RiderAccessibilityService : AccessibilityService() {
                         val detail = res.reason ?: "미션 적립 완료"
                         db.addLog("미션화면", res.status, "$appLabel: $detail ($summary)", occurredAt)
                         notifyServerSynced()
+                        RiderRideService.refreshSummaryIfRunning(applicationContext, fetchServer = true)
                     }
                 }
                 is WebhookSendResult.RetryableFailure -> {
@@ -2989,6 +2995,7 @@ class RiderAccessibilityService : AccessibilityService() {
                             isCompletedCycle = lastDeliveryPopupCycleCompleted,
                             completedCycleSeq = lastDeliveryPopupCycleSeq
                         )
+                        RiderRideService.refreshSummaryIfRunning(applicationContext, fetchServer = false)
                         lastDeliveryPopupCycleFeeWon = feeStatus.actualFeeWon
                         lastDeliveryPopupCycleExpectedFeeWon = feeStatus.expectedFeeWon
                         val orders = lastDeliveryPopupOrders.coerceAtLeast(RiderRideStateBus.snapshot().completedOrders)

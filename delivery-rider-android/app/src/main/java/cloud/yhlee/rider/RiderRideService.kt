@@ -115,6 +115,9 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
                 updateNotification()
                 bgExecutor.execute { saveLiveDraftSync(applicationContext) }
             }
+            if (tickCount % 30 == 0) {
+                refreshTodaySummaryAsync()
+            }
             handler.postDelayed(this, 1000L)
         }
     }
@@ -164,8 +167,18 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
                     )
                 }
                 updateNotification()
+                refreshTodaySummaryAsync()
                 RiderQuickOverlayService.syncState(applicationContext)
                 bgExecutor.execute { saveLiveDraftSync(applicationContext) }
+                return START_STICKY
+            }
+            ACTION_REFRESH_SUMMARY -> {
+                if (RiderRideStateBus.isRunning) {
+                    updateNotification()
+                    if (intent.getBooleanExtra(EXTRA_FETCH_SERVER, true)) {
+                        refreshTodaySummaryAsync()
+                    }
+                }
                 return START_STICKY
             }
             ACTION_REPORT_CAMERA -> {
@@ -194,6 +207,7 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
                     navEngine.reset()
                     tickCount = 0
                     startForeground(NOTIF_ID, buildNotification())
+                    refreshTodaySummaryAsync()
                     startLocationUpdates()
                     reloadCamerasAsync(syncServer = true)
                     handler.removeCallbacks(ticker)
@@ -780,6 +794,23 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
             .build()
     }
 
+    private fun refreshTodaySummaryAsync() {
+        bgExecutor.execute {
+            if (!store.isLoggedIn()) return@execute
+            val startedMs = System.currentTimeMillis()
+            val stats = ApiClient.fetchTodaySummary(store.getServerUrl(), store.getWebhookToken()) ?: return@execute
+            RiderRideStateBus.updateTodaySummary(
+                dateStr = LocalDate.now().toString(),
+                netWon = stats.todayNet,
+                deliveries = stats.todayDeliveries,
+                fetchStartedAtMs = startedMs
+            )
+            handler.post {
+                if (RiderRideStateBus.isRunning) updateNotification()
+            }
+        }
+    }
+
     private fun buildNotification(): Notification {
         val snap = RiderRideStateBus.snapshot()
         val openIntent = PendingIntent.getActivity(
@@ -788,12 +819,15 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
+        val dispOrders = maxOf(snap.completedOrders, snap.todayDeliveries)
+        val fmtWon = String.format(Locale.KOREA, "%,d", snap.todayTotalWon)
         val camPart = if (snap.nearestCameraDistM in 1..400) " · ⚠️후면단속 ${snap.nearestCameraDistM}m" else ""
-        val content = "${snap.phase.label} · ${formatMin(snap.durationSec)} · ${String.format(Locale.US, "%.1f", snap.distanceKm)}km$camPart"
+        val content = "총 ${fmtWon}원 · ${snap.phase.label} · ${formatMin(snap.durationSec)} · ${String.format(Locale.US, "%.1f", snap.distanceKm)}km$camPart"
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_scooter)
-            .setContentTitle("웹 연동 운행 중 (${snap.completedOrders}건)")
+            .setContentTitle("웹 연동 운행 중 (${dispOrders}건)")
             .setContentText(content)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(content))
             .setOngoing(true)
             .setContentIntent(openIntent)
             .build()
@@ -843,7 +877,21 @@ class RiderRideService : Service(), LocationListener, TextToSpeech.OnInitListene
         const val ACTION_CANCEL_CAMERA_REPORT = "cloud.yhlee.rider.RIDE_CANCEL_CAM"
         const val ACTION_UNDO_LAST_CAMERA = "cloud.yhlee.rider.RIDE_UNDO_CAM"
         const val ACTION_RELOAD_CAMERAS = "cloud.yhlee.rider.RIDE_RELOAD_CAMS"
+        const val ACTION_REFRESH_SUMMARY = "cloud.yhlee.rider.RIDE_REFRESH_SUMMARY"
         const val EXTRA_PHASE = "phase"
+        const val EXTRA_FETCH_SERVER = "fetch_server"
+
+        fun refreshSummaryIfRunning(context: Context, fetchServer: Boolean = true) {
+            if (!RiderRideStateBus.isRunning) return
+            runCatching {
+                context.startService(
+                    Intent(context, RiderRideService::class.java).apply {
+                        action = ACTION_REFRESH_SUMMARY
+                        putExtra(EXTRA_FETCH_SERVER, fetchServer)
+                    }
+                )
+            }
+        }
 
         private const val REPORT_WINDOW_MS = 30_000L
 

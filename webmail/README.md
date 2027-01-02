@@ -181,6 +181,13 @@ HTTPS로 제공한다. `docker_http/conf/httpd.conf`로 디렉터리 리스팅(`
 - 새 항목은 날짜와 순번을 붙여 최상단에 추가하고, 변경 파일·변경 이유·보안/운영 영향·실행한 검증·남은 작업 또는 배포 절차를 기록한다.
 - 비밀값, 비밀번호, 액세스 토큰, 실제 사용자 메일 주소, 로컬 OS 절대경로, 공인/내부 IP 등 민감 정보는 이 문서에 절대 기록하지 않는다(상세 Git 체크리스트는 루트 `AGENTS.md` 참고).
 
+### [2027-01-02 #154] 상단 운행 알림 배너 오늘 총 금액 실시간 표시 (`v2.1.54` · `v1.7.55`) 및 웹 DB 1월 오파밍 5건 정리
+- **변경 파일**: `delivery-rider-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/rider/{RiderRideStateBus.kt,RiderRideService.kt,RiderAccessibilityService.kt,RiderFloatingHudService.kt}},README.md}`, `delivery-ledger-android/{app/{build.gradle.kts,src/main/java/cloud/yhlee/ledger/{RideStateBus.kt,RideTrackerService.kt,LocalAccessibilityService.kt,FloatingHudService.kt}},README.md}`, `webmail/README.md`
+- **내용**:
+  - 양쪽 안드로이드 앱의 상단 고정 운행 알림 배너(`RiderRideService`·`RideTrackerService`)에 **`총 XX,XXX원 · 상태 · 운행시간 · 주행거리`**(`BigTextStyle` 포함)를 실시간 표시하도록 추가. 웹앱은 `/api/webhook/today-summary` 기준값 + 배달 완료 즉시 로컬 델타 합산(동기화 완료 시 서버 권위값으로 정합화), 로컬앱은 `LocalLedgerDb.getSummary(today, today)` + 배달 완료 즉시 반영으로 양쪽 모두 무지연·다중 운행 합산·날짜 롤오버 대응.
+  - `delivery-earnings/data/earnings.db`에 남아 있던 `2027-01-02~06` 과거 쿠팡 중복 오파밍 4건 및 `2027-01-01` 배민 어제 캐시 오수집 1건(총 5건)을 컨테이너 정지 상태에서 삭제·WAL 체크포인트(`PRAGMA integrity_check=ok`) 후 재기동(실제 `2027-01-01` 쿠팡 26건·`157,249원` 및 `2026-01-01~06` 원본 보존 확인).
+- **검증**: 양쪽 코드 패리티·OPSEC 점검 후 `main` 푸시 및 GitHub Actions 양쪽 서명 APK(`v2.1.54` code 68 / `v1.7.55` code 74) 빌드·게시·DEX 검증.
+
 ### [2027-01-02 #153] 오락실(`arcade.yhlee.cloud`) 초시공영웅전설 2 & 외전 북방밀사(2-CD) 등록 및 EmulatorJS 멀티디스크 버그 수정
 - **변경 파일**: `arcade-web/{Dockerfile,src/{catalog.rs,handlers.rs},static/{player.html,player.js},README.md}`, `webmail/README.md`
 - **내용**: 외장 M.2 SSD의 `dos/super2_dos/`·`dos/super2sp_dos/` 원본을 `raw_backup/`으로 보관하고 CUE 대소문자 보정·`.iso→.bin` 중복 디스크 정리·CD 이미지/OGG 무압축(`ZIP_STORED`)·최상단 `0_PLAY.BAT`(`/l` 옵션으로 SciTech 모드 분석 스킵)을 적용한 `dos/super2_dos.zip`(`301.98 MB`)·`dos/super2sp_dos.zip`(`455.02 MB`, 2-CD) 생성. 또한 멀티디스크 실행 시 `setupDisksMenu()`가 `this.allSettings` 초기화 전에 호출돼 `Failed to start game`으로 중단되던 EmulatorJS v4.2.3 업스트림 버그를 `Dockerfile`에서 패치하고 캐시 무효화(`player.js?v=9`, `emulator.min.js?v=20270102`, `.js/.css` `no-cache`)를 적용, `catalog.rs` 메타데이터·테스트 및 크롭 타이틀 썸네일 2종 추가.
